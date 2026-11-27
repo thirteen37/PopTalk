@@ -1,0 +1,115 @@
+import Foundation
+import PoptalkCore
+
+// `pipeline --model claude-cli:MODEL` (#133): the training-data teacher through the Claude Code CLI (`claude -p`, the
+// owner's login; no API key), in batches (TeacherBatch). Rows run through the app's Pipeline with E4B's prompts and
+// guards, as the E4B teacher's do; only the completion is Claude's. Rounds: run every row with replies from the cache;
+// each model call a row still needs is a miss; answer the misses in batches into the cache; repeat until no misses (a
+// follow-up call or a rejected reply gets another round). Rows still unanswered come out as label "error".
+
+/// One reply per file, keyed by TeacherBatch.Call.key, so reruns cost no calls.
+struct ReplyCache: Sendable {
+    let dir: URL
+    func get(_ c: TeacherBatch.Call) -> String? { try? String(contentsOf: dir.appendingPathComponent(c.key + ".txt"), encoding: .utf8) }
+    func put(_ c: TeacherBatch.Call, _ reply: String) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? reply.write(to: dir.appendingPathComponent(c.key + ".txt"), atomically: true, encoding: .utf8)
+    }
+}
+
+struct TeacherMiss: Error {}
+
+final class Misses: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [String: TeacherBatch.Call] = [:]
+    func add(_ c: TeacherBatch.Call) { lock.withLock { calls[c.key] = c } }
+    var all: [TeacherBatch.Call] { lock.withLock { Array(calls.values).sorted { $0.key < $1.key } } }
+}
+
+struct CLIError: Error, CustomStringConvertible { var description: String }
+
+/// One `claude -p` call: `system` as the whole system prompt, `input` on stdin, no tools, MCP, CLAUDE.md, memory or
+/// session; `--safe-mode` keeps the login (`--bare` would need an API key). Returns the reply text; logs token counts.
+@Sendable func claudeCall(model: String, system: String, input: String) async throws -> String {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-claude-\(UUID())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    p.arguments = ["claude", "-p", "--model", model, "--safe-mode", "--tools", "", "--strict-mcp-config",
+                   "--no-session-persistence", "--output-format", "json", "--system-prompt", system]
+    p.currentDirectoryURL = dir
+    var env = ProcessInfo.processInfo.environment
+    env["CLAUDECODE"] = nil  // set inside a Claude Code session; the child is its own session
+    env["CLAUDE_CODE_ENTRYPOINT"] = nil
+    p.environment = env
+    let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+    (p.standardInput, p.standardOutput, p.standardError) = (stdin, stdout, stderr)
+    try p.run()
+    async let out = Task.detached { stdout.fileHandleForReading.readDataToEndOfFile() }.value
+    async let err = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
+    stdin.fileHandleForWriting.write(Data(input.utf8))
+    try? stdin.fileHandleForWriting.close()
+    let killer = Task.detached { try await Task.sleep(for: .seconds(900)); p.terminate() }
+    let (o, e) = await (out, err)
+    p.waitUntilExit()
+    killer.cancel()
+    guard p.terminationStatus == 0,
+          let env = try? JSONSerialization.jsonObject(with: o) as? [String: Any], env["is_error"] as? Bool != true,
+          let result = env["result"] as? String else {
+        let msg = (try? JSONSerialization.jsonObject(with: o) as? [String: Any])?["result"] as? String
+        throw CLIError(description: "claude exit \(p.terminationStatus): \((msg ?? String(decoding: e, as: UTF8.self)).prefix(300))")
+    }
+    let u = env["usage"] as? [String: Any] ?? [:]
+    let n = { (k: String) in u[k] as? Int ?? 0 }
+    FileHandle.standardError.write(Data(String(format: "  call: in %d (+%d cached) out %d tokens, $%.3f\n", n("input_tokens"),
+        n("cache_read_input_tokens") + n("cache_creation_input_tokens"), n("output_tokens"), env["total_cost_usd"] as? Double ?? 0).utf8))
+    return result
+}
+
+/// A failed call (not a malformed reply) gets two more tries, 30 s and 120 s later; then the run stops. The cache
+/// keeps what finished, so a rerun picks up there.
+func claudeRun(model: String) -> TeacherBatch.Run {
+    { system, input in
+        var last: Error?
+        for wait in [0, 30, 120] {
+            if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+            do { return try await claudeCall(model: model, system: system, input: input) } catch {
+                last = error
+                FileHandle.standardError.write(Data("  \(error)\n".utf8))
+            }
+        }
+        throw last!
+    }
+}
+
+@MainActor func claudePipeline(_ items: [Item], model: String, emit: (PipelineOut) -> Void) async throws {
+    let cache = ReplyCache(dir: URL(fileURLWithPath: opt("--cache") ?? "training/out/claude-cache"))
+    let size = opt("--batch").flatMap(Int.init) ?? 25, jobs = opt("--jobs").flatMap(Int.init) ?? 4
+    var budget = opt("--max-batches").flatMap(Int.init)  // a dry run: at most this many calls in all
+    var outs: [String: PipelineOut] = [:]
+    for round in 1...5 {
+        let misses = Misses()
+        for it in items where outs[it.id] == nil {
+            let before = misses.all.count
+            let complete: Pipeline.Complete = { _, messages, json, _ in
+                let c = TeacherBatch.Call(model: model, system: messages.first { $0.role == "system" }?.content ?? "",
+                                          user: messages.last { $0.role == "user" }?.content ?? "", json: json)
+                if let r = cache.get(c) { return r }
+                misses.add(c)
+                throw TeacherMiss()
+            }
+            let out = try await runPipeline(it, model: ModelSettings.e4b, complete: complete)
+            if misses.all.count == before { outs[it.id] = out }
+        }
+        let todo = misses.all
+        FileHandle.standardError.write(Data("round \(round): \(outs.count)/\(items.count) rows done, \(todo.count) calls to make\n".utf8))
+        guard !todo.isEmpty, round < 5, budget ?? 1 > 0 else { break }
+        let stats = try await TeacherBatch.answer(todo, size: size, jobs: jobs, maxCalls: budget, run: claudeRun(model: model),
+                                                  store: { cache.put($0, $1) })
+        budget = budget.map { $0 - stats.calls }
+        FileHandle.standardError.write(Data(("round \(round): \(stats.calls) batch calls, \(stats.answered) replies, "
+            + "\(stats.rejected) rejected, \(stats.malformed) malformed\n").utf8))
+    }
+    for it in items { emit(outs[it.id] ?? PipelineOut(id: it.id, label: "error", output: "no teacher reply")) }
+}
