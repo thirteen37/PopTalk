@@ -330,8 +330,25 @@ def test_report_and_golden_with_fake_scorer(tmp_path, capsys):
     fake = lambda req, qi: [0.5] * max(1, len(req.questions[qi].options))
     calib = {"noul": ([0.5, 0.5], [1, 0])}
     assert report(fake, TRAIN / "term_pairs_heldout.jsonl", TRAIN / "fidelity_pairs_heldout.jsonl", calib) is not None
-    assert "FAIL" in capsys.readouterr().out
+    o = capsys.readouterr().out
+    assert "FAIL" in o and "n/a" in o and "calibration: not evaluated" in o
+    assert all(n in o for n in ("term AUC", "term precision@0.5", "term recall@0.5", "fidelity AUC", "ECE choice"))
     out = tmp_path / "g.jsonl"
     n = golden_scores(fake, GOLDEN, out)
     rows = [json.loads(l) for l in out.read_text().splitlines()]
     assert n == len(rows) > 0 and rows[0]["qi"] == 0 and rows[0]["probabilities"]
+
+
+def test_golden_expected_and_order(tmp_path):
+    g = tmp_path / "g.jsonl"
+    qs = [Question("score", "s?", []), Question("rank", "r?", ["a", "b", "c"]), Question("choice", "c?", ["a", "b"])]
+    g.write_text(json.dumps({"request": {"state": "x", "questions": [q.__dict__ for q in qs]}, "qi": 0, "expected": 99}) + "\n"
+                 + json.dumps({"request": {"state": "x", "questions": [q.__dict__ for q in qs]}, "qi": 1, "order": [9]}) + "\n"
+                 + json.dumps({"request": {"state": "x", "questions": [q.__dict__ for q in qs]}, "qi": 2}) + "\n")
+    fake = lambda req, qi: {0: [0.5, 0.25, 0.25], 1: [0.0, 1.0, 1.0], 2: [0.3, 0.7]}[qi]
+    out = tmp_path / "o.jsonl"
+    golden_scores(fake, g, out)
+    a, b, c = [json.loads(l) for l in out.read_text().splitlines()]
+    assert a["expected"] == pytest.approx(1.75) and "order" not in a
+    assert b["order"] == [1, 2, 0] and sum(b["probabilities"]) == pytest.approx(1) and "expected" not in b
+    assert c["probabilities"] == [0.3, 0.7] and "order" not in c and "expected" not in c

@@ -8,11 +8,13 @@ decider_features.hidden_at (Task 4) and is not built yet. Prints counts and metr
 import argparse
 import ast
 import json
+import math
 from pathlib import Path
 
 from decider_request import Question, Request
 
 HERE = Path(__file__).parent
+KINDS = ("noul", "choice", "score", "rank")
 LEVELS = ("verbatim", "clean", "polished")
 
 
@@ -94,20 +96,30 @@ def report(score_fn, term_path, fid_path, calib: dict) -> list[tuple]:
     term = (_noul_probs(score_fn, transfer_requests(term_path)), transfer_labels(term_path))
     fid = (_noul_probs(score_fn, transfer_requests(fid_path)), transfer_labels(fid_path))
     rows = gate_table({k: ece(*v) for k, v in calib.items()}, term, fid)
+    rows += [(f"ECE {k}", None, "<= 0.05", "n/a") for k in KINDS if k not in calib]
     for name, v, bar, ok in rows:
-        print(f"{name:24} {v:7.3f}  {bar:9} {'PASS' if ok else 'FAIL'}")
+        val = "calibration: not evaluated" if v is None else f"{v:7.3f}"
+        print(f"{name:24} {val}  {bar:9} {ok if ok == 'n/a' else 'PASS' if ok else 'FAIL'}")
     return rows
 
 
 def golden_scores(score_fn, golden_path, out_path) -> int:
-    """One line per golden line: {qi, probabilities, expected?, order?}. Returns the line count."""
+    """One line per golden line: {qi, probabilities, expected? (score), order? (rank)}, both computed here. Returns the line count."""
     n = 0
     with open(out_path, "w") as out:
         for line in Path(golden_path).read_text().splitlines():
             g = json.loads(line)
             req = Request(g["request"]["state"], [Question(**q) for q in g["request"]["questions"]])
-            row = {"qi": g["qi"], "probabilities": score_fn(req, g["qi"])}
-            row.update({k: g[k] for k in ("expected", "order") if k in g})
+            kind, p = req.questions[g["qi"]].kind, score_fn(req, g["qi"])
+            row = {"qi": g["qi"]}
+            if kind == "rank":  # scorer returns raw scores
+                m = max(p)
+                e = [math.exp(x - m) for x in p]
+                row["order"] = sorted(range(len(p)), key=lambda i: (-e[i], i))
+                p = [x / sum(e) for x in e]
+            elif kind == "score":
+                row["expected"] = sum((i + 1) * x for i, x in enumerate(p))
+            row["probabilities"] = p
             out.write(json.dumps(row) + "\n"); n += 1
     return n
 
