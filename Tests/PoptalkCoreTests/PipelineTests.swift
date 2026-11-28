@@ -416,6 +416,12 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
     #expect(r.outcome == .nothing)
 }
 
+@Test func rewordedEchoOfWordNotInSelectionPastesNothing() async {
+    let r = await pipeline(reply: edit("correct", "Change big meeting to lunch."))
+        .run(req("change the big meeting to lunch", selection: "See you on Tuesday after lunch"))
+    #expect(r.outcome == .nothing)
+}
+
 @Test func echoedShouldBeSplicesTheUtterancesY() async {
     let r = await pipeline(reply: edit("replace", "Noon should be one."))
         .run(req("noon should be one", selection: "Lunch is at noon in the hall"))

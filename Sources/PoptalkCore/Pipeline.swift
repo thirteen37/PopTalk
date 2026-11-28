@@ -438,7 +438,13 @@ extension Pipeline {
     /// selection if that shows up.
     static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
         guard let said = changeParts(utterance) else { return reply }
-        let echo = changeParts(reply).map { $0.x.caseInsensitiveCompare(said.x) == .orderedSame } ?? false
+        // A change-shaped reply is an echo if its X is the utterance's, or it's mostly the utterance's words (reworded).
+        let echo = changeParts(reply).map { r in
+            let words = SpeechMetrics.words(reply)
+            let (heard, shown) = (Set(SpeechMetrics.words(utterance)), Set(SpeechMetrics.words(selection)))
+            return r.x.caseInsensitiveCompare(said.x) == .orderedSame
+                || words.count(where: heard.contains) > words.count(where: shown.contains)
+        } ?? false
         let x = said.x
         guard echo || shortReplies && SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
         else { return reply }
