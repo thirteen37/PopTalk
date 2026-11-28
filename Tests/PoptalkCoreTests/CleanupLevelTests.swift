@@ -124,15 +124,52 @@ private func level(_ bundleID: String?, _ domain: String?, _ profiles: [AppProfi
     // The rest of the prepass runs at every level.
     let n = "about seventy five thousand users"
     #expect(Pipeline.dictationPrepass(n, cleanup: .verbatim) == Pipeline.dictationPrepass(n) && Pipeline.dictationPrepass(n) != n)
-    // A level model at Verbatim is sent the cue; any model without levels, or another level, still gets it cancelled.
-    let verbatim = Request(transcript: said, selection: nil, context: ScreenSnapshot(), cleanup: .verbatim)
-    #expect(await prompts(model: "adapters/candidate", levels: true, [verbatim]).allSatisfy { $0.contains("Scratch that.") })
-    #expect(await prompts(model: "adapters/candidate", [verbatim]).allSatisfy { !$0.contains("Scratch that") })
+    // Another level still gets it cancelled before the model.
     let polished = Request(transcript: said, selection: nil, context: ScreenSnapshot(), cleanup: .polished)
     #expect(await prompts(model: "adapters/candidate", levels: true, [polished]).allSatisfy { !$0.contains("Scratch that") })
-    // Everything cancelled is nothing at Clean, but the model's at Verbatim.
-    let all = Request(transcript: "Lunch is on me. Scratch that.", selection: nil, context: ScreenSnapshot(), cleanup: .verbatim)
-    #expect(await prompts(model: "adapters/candidate", levels: true, [all]).count == 1)
+}
+
+// Verbatim skips spokenNumbers' corrected-small-number step too (#106): "three actually 20" stays as said.
+@Test func verbatimPrepassKeepsACorrectedSmallNumber() {
+    let said = "Book a table for three actually twenty people."
+    #expect(Pipeline.dictationPrepass(said) == "Book a table for 3 actually 20 people.")
+    #expect(Pipeline.dictationPrepass(said, cleanup: .verbatim) == "Book a table for three actually 20 people.")
+    #expect(Pipeline.dictationPrepass(said, cleanup: .polished) == Pipeline.dictationPrepass(said))
+}
+
+private func verbatim(_ transcript: String, model: String = ModelSettings.fineTune, levels: Bool? = nil,
+                      skipGate: Bool = false) async -> (PipelineResult, calls: Int) {
+    let seen = Seen()
+    var features = DictationFeatures()
+    features.skipGate = skipGate
+    var p = Pipeline(complete: { _, m, _, _ in seen.user.append(m[1].content); return "Cleaned." },
+                     vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")),
+                     cleanupModel: model, editModel: model, features: features)
+    if let levels { p.levels = levels }
+    let r = await p.run(Request(transcript: transcript, selection: nil,
+                                context: ScreenSnapshot(text: "Notes:", cursorOffset: 6), cleanup: .verbatim))
+    return (r, seen.user.count)
+}
+
+// Verbatim dictation never calls the cleanup model, whatever the model: it inserts the transcript after the hesitation
+// strip and the prepass without its self-correction steps, spaced at the cursor.
+@Test func verbatimDictationSkipsTheModel() async {
+    let said = "So um like the demo is on Friday. Scratch that. I mean it's basically on Monday."
+    let kept = " So like the demo is on Friday. Scratch that. I mean it's basically on Monday."
+    for (model, levels) in [(ModelSettings.fineTune, nil), (ModelSettings.e4b, nil), ("adapters/candidate", true)] as [(String, Bool?)] {
+        for skipGate in [false, true] {
+            let (r, calls) = await verbatim(said, model: model, levels: levels, skipGate: skipGate)
+            #expect(calls == 0, "\(model)")
+            #expect(r.outcome == .insert(kept, label: "Dictated"))
+            #expect(r.skippedLLM && !r.degraded && r.rejectedBy == nil && r.skipGateStop == nil)
+        }
+    }
+    // A lone cancel stays too, rather than inserting nothing.
+    #expect(await verbatim("Lunch is on me. Scratch that.").0.outcome == .insert(" Lunch is on me. Scratch that.", label: "Dictated"))
+    #expect(await verbatim("um uh").0.outcome == .nothing)
+    // Voice edits on a selection still go to the model at Verbatim.
+    let edit = Request(transcript: "make it shorter", selection: "Hello there.", context: ScreenSnapshot(), cleanup: .verbatim)
+    #expect(await prompts(model: ModelSettings.fineTune, [edit]).count == 1)
 }
 
 // #96 step 2: the E4B teacher (PoptalkDatagen pipeline, `levels` on) gets the tag plus a rule saying what it means;
@@ -150,6 +187,6 @@ private func level(_ bundleID: String?, _ domain: String?, _ profiles: [AppProfi
     #expect(Prompts.e4bLevelRules[.clean] == nil)
     let clean = Request(transcript: "hello there", selection: nil, context: ScreenSnapshot())
     #expect(await prompts(model: ModelSettings.e4b, levels: true, [clean]) == prompts(model: ModelSettings.e4b, [clean]))
-    let verbatim = Request(transcript: "hello there", selection: nil, context: ScreenSnapshot(), cleanup: .verbatim)
-    #expect(await prompts(model: ModelSettings.e4b, levels: true, [verbatim]).allSatisfy { $0.contains("<style cleanup=\"verbatim\"/>") })
+    let polished = Request(transcript: "hello there", selection: nil, context: ScreenSnapshot(), cleanup: .polished)
+    #expect(await prompts(model: ModelSettings.e4b, levels: true, [polished]).allSatisfy { $0.contains("<style cleanup=\"polished\"/>") })
 }

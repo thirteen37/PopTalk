@@ -14,7 +14,8 @@ extension Pipeline {
     /// - "minus"/"negative" before a number → "-5" (ASCII), except after a number or "plus or" ("ten minus two").
     /// - A run that isn't one number stays as said: "one two three", "twelve fifty", "nineteen ninety nine".
     ///   A run can't start with hundred/thousand: "a hundred times".
-    /// - A 0–9 word corrected to digits goes to digits too: "three actually twenty" → "3 actually 20" (`correctedSmall`).
+    /// - A 0–9 word corrected to digits goes to digits too: "three actually twenty" → "3 actually 20" (`correctedSmall`,
+    ///   its own prepass step, `correctSmallNumbers`).
     /// - Never half a phrase (#125): a run next to number words it can't absorb ("twenty oh five", "twelve dollars fifty",
     ///   "ten twelve and fourteen") leaves the whole phrase as words, for the model to write.
     public static func spokenNumbers(_ s: String) -> String {
@@ -140,7 +141,12 @@ extension Pipeline {
             out += s[done..<start] + text
             done = end
         }
-        return (out + s[done...]).replacing(correctedSmall) { "\(number[$0.1.lowercased()]!.value)" }
+        return out + s[done...]
+    }
+
+    /// The `correctedSmall` prepass step, after `spokenNumbers`; Verbatim skips it (#96).
+    public static func correctSmallNumbers(_ s: String) -> String {
+        s.replacing(correctedSmall) { "\(number[$0.1.lowercased()]!.value)" }
     }
 
     /// #106: a 0–9 word corrected to digits ("three actually 20") goes to digits too: v6 misreads the mixed form and

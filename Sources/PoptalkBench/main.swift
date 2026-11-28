@@ -18,7 +18,8 @@ import PoptalkSpeech
 //     [--context-off text,ocr,title,vocab]   (#96: blank those sources in every case, as an app profile turning them off)
 //     [--guards -name,…]   (#108: turn off Pipeline.guardNames steps, or -prepass/-repairs/-rejects. Result files get
 //       a -guards suffix, -model with every repair and reject off: training/bench.zsh's model-only pass)
-//     [--levels]   (#96: send cases' `cleanup` level tag to the cleanup model, as if in ModelSettings.levelModels; -levels suffix)
+//     [--levels]   (#96: send cases' `cleanup` level tag to the cleanup model, as if in ModelSettings.levelModels; -levels suffix.
+//       Verbatim cases skip the model with or without it, as in the app)
 // --provider raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
 // Cases with `speak` or `audio` (`--filter 's-*'`) run end to end: Parakeet → CTC boosting from the
 // case's context → Pipeline. `speak` audio is cached in bench/audio-cache/.

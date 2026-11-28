@@ -4,7 +4,8 @@ public struct Request: Sendable {
     public var transcript: String
     public var selection: String?
     public var context: ScreenSnapshot
-    /// The press's resolved cleanup level (#96); dictations only, and only for `Pipeline.levels` models.
+    /// The press's resolved cleanup level (#96); dictations only. Verbatim skips the cleanup model for every model;
+    /// Polished reaches only `Pipeline.levels` models.
     public var cleanup: CleanupLevel
     /// The press's `boostTerms` over `context` (with screen terms), worked out once by the app (#149); nil: `run`
     /// works them out.
@@ -87,7 +88,7 @@ public struct Pipeline: Sendable {
     /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): MLX only; nil skips it.
     public var fidelityScore: YesNoScore?
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
-    /// Otherwise every dictation is sent and checked as Clean.
+    /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
 
     public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], cleanupModel: String, editModel: String,
@@ -130,14 +131,16 @@ public struct Pipeline: Sendable {
             let fixed = !recase ? [] : Self.termsWritten(from: transcript, to: recased, terms: Self.recaseCandidates(recaseWith),
                                                          saved: saved + Self.recaseCandidates(saved))
             let off = features.guardsOff
-            let level = levels ? r.cleanup : .clean
+            // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
+            let verbatim = r.cleanup == .verbatim
+            let level = levels || verbatim ? r.cleanup : .clean
             let transcript = Self.dictationPrepass(recased, off: off, cleanup: level)
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
             let space = Self.leadingSpace(r.context)
             // Near misses count screen terms either way: the model still sees the screen.
             let gateStart = Date()
-            let gate = !features.skipGate ? nil
+            let gate = !features.skipGate || verbatim ? nil
                 : (stop: Self.skipGateStop(said: r.transcript, transcript: transcript, terms: Self.recaseCandidates(terms)),
                    seconds: Date().timeIntervalSince(gateStart))
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false) -> PipelineResult {
@@ -146,7 +149,7 @@ public struct Pipeline: Sendable {
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
                 return res
             }
-            if let gate, gate.stop == nil { return result(.insert(space + transcript, label: "Dictated"), skippedLLM: true) }
+            if verbatim || gate.map({ $0.stop == nil }) == true { return result(.insert(space + transcript, label: "Dictated"), skippedLLM: true) }
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
@@ -350,7 +353,10 @@ extension Pipeline {
         ("spokenFormatting", spokenFormatting),  // #48
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
+        ("correctedSmall", correctSmallNumbers),  // #106
     ]
+    /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
+    static let selfCorrections: Set = ["spokenCancel", "correctedSmall"]
     public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String) -> String)] = [
         ("stripChatter", { out, _ in stripChatter(out) }),
         ("restoreMarks", { restoreMarks($0, transcript: $1) }),
@@ -380,9 +386,10 @@ extension Pipeline {
     }
 
     /// The `prepass` steps not in `off`. PoptalkDatagen render uses it too, so training transcripts match production.
-    /// Verbatim (#96) skips spokenCancel: the cue and what it cancels stay, like a self-correction.
+    /// Verbatim (#96) skips `selfCorrections`: a cancel cue and what it cancels stay, like any self-correction.
     public static func dictationPrepass(_ s: String, off: Set<String> = [], cleanup: CleanupLevel = .clean) -> String {
-        prepass.filter { !off.contains($0.name) && !(cleanup == .verbatim && $0.name == "spokenCancel") }.reduce(s) { $1.run($0) }
+        let off = cleanup == .verbatim ? off.union(selfCorrections) : off
+        return prepass.filter { !off.contains($0.name) }.reduce(s) { $1.run($0) }
     }
 
     /// The utterance explicitly asks to add text rather than replace the selection.

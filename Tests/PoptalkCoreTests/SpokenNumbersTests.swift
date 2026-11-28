@@ -3,7 +3,7 @@ import Testing
 @testable import PoptalkCore
 
 // #59: spoken numbers → digits (inverse text normalization), house style.
-private let n = Pipeline.spokenNumbers
+private func n(_ s: String) -> String { Pipeline.correctSmallNumbers(Pipeline.spokenNumbers(s)) }
 
 @Test(arguments: [
     // The report.
