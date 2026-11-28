@@ -55,9 +55,12 @@ public struct AppProfile: Codable, Identifiable, Equatable, Sendable {
     public var off: Set<ContextSource> = []
     /// nil: the global level. Optional, so profiles saved before it decode.
     public var cleanup: CleanupLevel?
+    /// Treat the app as a terminal (#152); nil: automatic (`Terminal.isTerminal`). App-only profiles only.
+    public var terminal: Bool?
 
-    public init(bundleID: String = "", domain: String = "", off: Set<ContextSource> = [], cleanup: CleanupLevel? = nil) {
-        (self.bundleID, self.domain, self.off, self.cleanup) = (bundleID, domain, off, cleanup)
+    public init(bundleID: String = "", domain: String = "", off: Set<ContextSource> = [], cleanup: CleanupLevel? = nil,
+                terminal: Bool? = nil) {
+        (self.bundleID, self.domain, self.off, self.cleanup, self.terminal) = (bundleID, domain, off, cleanup, terminal)
     }
 
     /// The host part of what a user typed: "https://Mail.Example.com/inbox" → "mail.example.com", "*.example.com" →
@@ -152,17 +155,17 @@ public enum AppProfiles {
     }
 
     /// Turns every screen source off (or back on) in `bundleID`'s app-only profile, adding it, or dropping it once it
-    /// turns nothing off and sets no level.
+    /// turns nothing off and sets no level or terminal.
     public static func setScreenOff(_ on: Bool, bundleID: String, in profiles: inout [AppProfile]) {
         guard let i = profiles.firstIndex(where: { $0.matchesAppOnly(bundleID) }) else {
             if on { profiles.append(AppProfile(bundleID: bundleID, off: ContextSource.screen)) }
             return
         }
         if on { profiles[i].off.formUnion(ContextSource.screen) } else { profiles[i].off.subtract(ContextSource.screen) }
-        if profiles[i].off.isEmpty, profiles[i].cleanup == nil { profiles.remove(at: i) }
+        if profiles[i].off.isEmpty, profiles[i].cleanup == nil, profiles[i].terminal == nil { profiles.remove(at: i) }
     }
 }
 
-private extension AppProfile {
+extension AppProfile {
     func matchesAppOnly(_ b: String) -> Bool { domain.isEmpty && bundleID.lowercased() == b.lowercased() }
 }

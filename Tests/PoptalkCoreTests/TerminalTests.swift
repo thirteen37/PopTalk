@@ -72,33 +72,20 @@ private let t0 = Date(timeIntervalSince1970: 1000)
     }
 }
 
-@Test func overridesBeatTheListAndDetection() {
-    let o = ["com.apple.Terminal": false, "com.example.Shell": true]
-    #expect(!Terminal.isTerminal("com.apple.Terminal", overrides: o, detected: true))  // a removed built-in
-    #expect(Terminal.isTerminal("com.example.Shell", overrides: o, detected: false))  // user-added
-    #expect(Terminal.isTerminal("com.googlecode.iterm2", overrides: o, detected: false))  // built-in
-    #expect(Terminal.isTerminal("com.example.Vt", overrides: o, detected: true))  // detected
-    #expect(!Terminal.isTerminal("com.example.Editor", overrides: o, detected: false))
-    #expect(!Terminal.isTerminal("com.example.Vt", overrides: ["com.example.Vt": false], detected: true))  // a removed detected app
+@Test func appOnlyProfileOverridesTheListAndDetection() {
+    let p = [AppProfile(bundleID: "com.apple.Terminal", terminal: false), AppProfile(bundleID: "com.example.Shell", terminal: true),
+             AppProfile(bundleID: "com.example.Vt", off: [.ocr])]  // terminal nil: automatic
+    #expect(!Terminal.isTerminal("com.apple.Terminal", profiles: p, detected: true))  // a built-in turned off
+    #expect(Terminal.isTerminal("COM.EXAMPLE.SHELL", profiles: p, detected: false))  // turned on; IDs match case-blind
+    #expect(Terminal.isTerminal("com.googlecode.iterm2", profiles: p, detected: false))  // built-in
+    #expect(Terminal.isTerminal("com.example.Vt", profiles: p, detected: true))  // detected
+    #expect(!Terminal.isTerminal("com.example.Vt", profiles: p, detected: false))
+    #expect(!Terminal.isTerminal("com.example.Vt", profiles: [AppProfile(bundleID: "com.example.Vt", terminal: false)], detected: true))
 }
 
-@Test func overridesStoreOnlyChanges() {
-    let d = UserDefaults(suiteName: "poptalk-test-\(UUID())")!
-    #expect(Terminal.overrides(d).isEmpty)  // the built-in list isn't copied in
-    Terminal.set("com.apple.Terminal", false, in: d)
-    Terminal.set("com.example.Shell", true, in: d)
-    #expect(Terminal.overrides(d) == ["com.apple.Terminal": false, "com.example.Shell": true])
-    Terminal.set("com.apple.Terminal", true, in: d)  // a built-in added back is the default again
-    #expect(Terminal.overrides(d) == ["com.example.Shell": true])
-    #expect(Terminal.isTerminal("com.apple.Terminal", overrides: Terminal.overrides(d), detected: false))
-    Terminal.set("com.example.Shell", false, in: d)
-    #expect(Terminal.overrides(d) == ["com.example.Shell": false])
-    d.set(Data("junk".utf8), forKey: Terminal.overridesKey)
-    #expect(Terminal.overrides(d).isEmpty)
-}
-
-@Test func listsAppsTreatedAsTerminals() {
-    let o = ["com.apple.Terminal": false, "com.example.Shell": true, "com.example.Gone": false]
-    let listed = Terminal.listed(overrides: o, detected: ["com.example.Vt", "com.example.Gone"])
-    #expect(listed == Terminal.bundleIDs.subtracting(["com.apple.Terminal"]).union(["com.example.Shell", "com.example.Vt"]))
+@Test func appAndDomainProfilesNeverAffectTerminals() {
+    let p = [AppProfile(bundleID: "com.apple.Terminal", domain: "example.com", terminal: false),
+             AppProfile(domain: "example.com", terminal: true)]
+    #expect(Terminal.isTerminal("com.apple.Terminal", profiles: p, detected: false))
+    #expect(!Terminal.isTerminal("com.example.Editor", profiles: p, detected: false))
 }

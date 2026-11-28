@@ -530,7 +530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Bundle ID → `Terminal.detect` (#92).
     private var terminalApps: [String: Bool] = [:]
 
-    /// Whether `app` is a terminal: the user's Settings override (#152), else the bundle-ID list, else
+    /// Whether `app` is a terminal: its app profile's Terminal setting (#152), else the bundle-ID list, else
     /// `Terminal.detect`, started off the main thread the first time an app is seen (on activation, see launch).
     @discardableResult private func isTerminal(_ app: NSRunningApplication) -> Bool {
         guard let id = app.bundleIdentifier else { return false }
@@ -538,14 +538,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let listed = Terminal.contains(id)
             terminalApps[id] = listed
             if !listed, let url = app.bundleURL {
-                Task { @MainActor in
-                    let found = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value
-                    terminalApps[id] = found
-                    if found { status.detectedTerminals.insert(id) }  // listed in Settings
-                }
+                Task { @MainActor in terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value }
             }
         }
-        return Terminal.isTerminal(id, overrides: Terminal.overrides(.standard), detected: terminalApps[id] ?? false)
+        return Terminal.isTerminal(id, profiles: AppProfiles.load(.standard), detected: terminalApps[id] ?? false)
     }
 
     /// Like `terminalStamp`, for an app whose ⌘Z ignores PopTalk's paste (#93): it's then deleted directly (`takeBack`).
