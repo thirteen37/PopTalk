@@ -181,6 +181,21 @@ private func lines(_ store: HistoryStore) throws -> [Data] {
     #expect(ModelCallRecorder.current == nil)  // outside a wrapped call MLXProvider's report is a no-op
 }
 
+@Test func modelCallRecorderKeepsTheFirstTokenTimeOfTheCall() async throws {
+    let calls = ModelCallRecorder()
+    _ = try await calls.wrap { _, _, _, _ in
+        try await Task.sleep(for: .milliseconds(20))
+        await Task { ModelCallRecorder.current?.firstToken() }.value
+        try await Task.sleep(for: .milliseconds(20))
+        ModelCallRecorder.current?.firstToken()  // later chunks don't move it
+        return "ok"
+    }("m", [], false, 1)
+    let t = try #require(calls.call?.firstTokenSeconds)
+    #expect(t >= 0.02 && t < 0.04)
+    _ = try await calls.wrap { _, _, _, _ in "ok" }("m", [], false, 1)
+    #expect(calls.call?.firstTokenSeconds == nil)
+}
+
 @Test func requestPromptStatsAreOptionalAndRoundTrip() throws {
     var r = sample()
     (r.kind, r.promptTokens, r.sharedPrefix) = ("dictation", 120, 100)

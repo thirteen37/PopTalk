@@ -373,6 +373,8 @@ public final class ModelCallRecorder: @unchecked Sendable {
         /// providers that report them (MLX).
         public var promptTokens: Int?
         public var sharedPrefix: Int?
+        /// Seconds from the call to its first reply chunk; set by providers that stream (MLX). PoptalkBench only (#156).
+        public var firstTokenSeconds: Double?
     }
 
     /// The recorder of the call in progress, for the provider to report prompt stats to; nil outside `wrap`.
@@ -380,6 +382,7 @@ public final class ModelCallRecorder: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _call: Call?
+    private var start = Date()
     public var call: Call? { lock.withLock { _call } }
 
     public init() {}
@@ -388,9 +391,14 @@ public final class ModelCallRecorder: @unchecked Sendable {
         lock.withLock { _call?.promptTokens = tokens; _call?.sharedPrefix = shared }
     }
 
+    /// The first reply chunk arrived; later calls keep the first time.
+    public func firstToken() {
+        lock.withLock { if _call?.firstTokenSeconds == nil { _call?.firstTokenSeconds = Date().timeIntervalSince(start) } }
+    }
+
     public func wrap(_ complete: @escaping Pipeline.Complete) -> Pipeline.Complete {
         { [self] model, messages, json, timeout in
-            lock.withLock { _call = Call(model: model, messages: messages, kind: json ? "edit" : "dictation") }
+            lock.withLock { (_call, start) = (Call(model: model, messages: messages, kind: json ? "edit" : "dictation"), Date()) }
             let reply = try await Self.$current.withValue(self) { try await complete(model, messages, json, timeout) }
             lock.withLock { _call?.reply = reply }
             return reply
