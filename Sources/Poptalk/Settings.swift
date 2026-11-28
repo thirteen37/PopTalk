@@ -475,10 +475,11 @@ private struct AppProfilesView: View {
 
     private var profiles: [AppProfile] { (try? JSONDecoder().decode([AppProfile].self, from: data)) ?? [] }
 
-    /// Apps treated as terminals (#152), by name.
+    /// Apps treated as terminals (#152), by name: built-in and detected ones when installed, user-added ones always.
     private var terminals: [String] {
         let o = (try? JSONDecoder().decode([String: Bool].self, from: terminalData)) ?? [:]
         return Terminal.listed(overrides: o, detected: status.detectedTerminals)
+            .filter { o[$0] == true || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
             .sorted { appName($0).localizedCompare(appName($1)) == .orderedAscending }
     }
 
@@ -521,13 +522,13 @@ private struct AppProfilesView: View {
                     }
                 }
             }
-            .frame(height: 140)
+            .frame(height: 100)
             Button("Add…", action: addTerminal)
             Text("In a terminal, PopTalk undoes and edits a dictation with backspaces, since ⌘Z there isn't a text undo. Terminals PopTalk recognizes are listed; add one it misses.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding()
-        .frame(width: SettingsView.width, height: 620)
+        .frame(width: SettingsView.width, height: 540)
         .sheet(item: $editing) { p in
             ProfileSheet(draft: p, others: profiles) { new in
                 save(profiles.contains { $0.id == new.id } ? profiles.map { $0.id == new.id ? new : $0 } : profiles + [new])
