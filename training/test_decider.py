@@ -142,3 +142,106 @@ def test_pick_cap_and_pick():
     meta = [("a", "choice", f"a{i}") for i in range(1000)] + [("b", "noul", f"b{i}") for i in range(50)]
     got = pick(meta, 2000, 1)  # per-source cap 60: the 50-row source is kept whole, the 1000-row one is cut to 60
     assert sum(i[0] == "b" for i in got) == 50 and sum(i[0] == "a" for i in got) == 60
+
+
+# ---- heads, losses, calibration, export (Task 5) ----
+import json as _json  # noqa: E402
+
+import mlx.core as mx  # noqa: E402
+import numpy as np  # noqa: E402
+from safetensors.numpy import save_file  # noqa: E402
+
+from decider_heads import (NoulHead, OptionHead, choice_loss, export, fit_temperature, load_heads, noul_loss,  # noqa: E402
+                           rank_loss, score_loss)
+from decider_train import check_disjoint, load_features, train_heads  # noqa: E402
+
+
+def _lse(x):
+    return float(np.log(np.exp(x).sum()))
+
+
+def test_pl_loss_three_items():
+    want = -(2 - _lse([2, 1, 0])) - (1 - _lse([1, 0]))
+    got = rank_loss(mx.array([[2., 1., 0.]]), mx.array([[.6, .3, .1]]), mx.ones((1, 3), dtype=mx.bool_))
+    assert abs(got.item() - want) < 1e-5
+    # ties broken by option index: equal targets rank as 0, 1, 2
+    tie = rank_loss(mx.array([[2., 1., 0.]]), mx.array([[1 / 3] * 3]), mx.ones((1, 3), dtype=mx.bool_))
+    assert abs(tie.item() - want) < 1e-5
+
+
+def test_losses_basic():
+    m = mx.ones((1, 3), dtype=mx.bool_)
+    s, t = mx.array([[0., 0., 0.]]), mx.array([[1., 0., 0.]])
+    assert abs(choice_loss(s, t, m).item() - np.log(3)) < 1e-5
+    # EMD term: all mass on bin 0 vs uniform prediction: cdf diff |1/3-1|+|2/3-1|+0 = 1; 0.5 weight
+    assert abs(score_loss(s, t, m).item() - (np.log(3) + 0.5)) < 1e-5
+    assert abs(noul_loss(mx.array([0.]), mx.array([0.3])).item() - np.log(2)) < 1e-5
+
+
+def test_temperature_recovers_known_T():
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=(4000, 4))
+    p = np.exp(z) / np.exp(z).sum(1, keepdims=True)
+    y = np.array([rng.choice(4, p=r) for r in p])
+    t = np.eye(4)[y]
+    assert abs(fit_temperature(z * 3, t) - 3) < 0.2
+
+
+def test_heads_learn_separable_synthetic():
+    rng = np.random.default_rng(1)
+    N, K, H = 256, 3, 8
+    X = rng.normal(size=(N, K, H)).astype(np.float32)
+    y = rng.integers(0, K, N)
+    X[np.arange(N), y, 0] += 4  # class = the option whose dim 0 is large
+    fin = rng.normal(size=(N, H)).astype(np.float32)
+    for mlp in (False, True):
+        head = train_heads(X, fin, y, H, mlp=mlp, steps=200)
+        pred = np.array(head(mx.array(X), mx.array(fin))).argmax(1)
+        assert (pred == y).mean() > 0.95, mlp
+
+
+@pytest.mark.parametrize("mlp", [False, True])
+def test_export_roundtrip(tmp_path, mlp):
+    H = 8
+    nh, oh = NoulHead(H), OptionHead(H, mlp)
+    x, f = mx.random.normal((2, 3, H)), mx.random.normal((2, H))
+    d = export(tmp_path, nh, oh, base="e2b", layer="final", temperature=dict(noul=1., choice=2., score=1., rank=1.))
+    from safetensors.numpy import load_file
+    w = load_file(str(d / "heads.safetensors"))
+    keys = {"noul.weight", "noul.bias"} | ({"option.0.weight", "option.0.bias", "option.2.weight", "option.2.bias"}
+                                          if mlp else {"option.weight", "option.bias"})
+    assert set(w) == keys
+    nh2, oh2, c = load_heads(d)
+    assert np.array_equal(np.array(oh(x, f)), np.array(oh2(x, f)))
+    assert np.array_equal(np.array(nh(f)), np.array(nh2(f)))
+    assert c["head"] == ("mlp" if mlp else "linear") and c["marker"] == MARKER and c["markerId"] == MARKER_ID
+    assert c["promptVersion"] == "decider-v1" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "e2b"
+    assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final"
+
+
+def test_check_disjoint():
+    tr = [{"id": "a", "group_id": "g1"}]
+    check_disjoint(tr, [{"id": "b", "group_id": "g2"}])
+    for bad in ({"id": "a", "group_id": "g9"}, {"id": "z", "group_id": "g1"}):
+        with pytest.raises(ValueError):
+            check_disjoint(tr, [bad])
+    with pytest.raises(ValueError):
+        check_disjoint([{"id": "a", "example_id": "e"}], [{"id": "b", "example_id": "e"}])
+
+
+def test_load_features_synthetic_shards(tmp_path):
+    H = 4
+    d = tmp_path / "e2b"
+    d.mkdir()
+    # row 0: 2 options + final; row 1 split across shards: option 1 + final in shard 1, option 0 in shard 0
+    def shard(n, row, slot, h):
+        save_file({"h_20": h.astype(np.float16),
+                  "row": np.array(row, np.int32), "slot": np.array(slot, np.int32)}, str(d / f"train-{n:03d}.safetensors"))
+    h = np.arange(5 * H, dtype=np.float32).reshape(5, H)
+    shard(0, [0, 0, 0, 1], [1, 0, -1, 0], h[:4])
+    shard(1, [1, 1], [1, -1], h[3:5])
+    feats = load_features(tmp_path, "e2b", "train", 20)
+    o0, f0 = feats[0]
+    assert np.array_equal(o0, h[[1, 0]]) and np.array_equal(f0, h[2])
+    o1, f1 = feats[1]
+    assert np.array_equal(o1, h[[3, 3]]) and np.array_equal(f1, h[4])
