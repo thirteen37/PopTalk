@@ -47,6 +47,17 @@ if args.count >= 3, args[1] == "--pipeline" {
     exit(0)
 }
 
+// A second copy (another path, `open -n`) would add a second menu bar icon and hotkey: it reopens the running one,
+// which opens Settings (#154), and quits. Before the delegate, so it can't clear the running one's busy marker. A
+// failed reopen (a stale or quitting instance, #107) launches as usual.
+if let id = Bundle.main.bundleIdentifier,
+   let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+       .first(where: { $0 != .current && !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }),
+   let url = other.bundleURL,
+   (try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())) != nil {
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

@@ -932,6 +932,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppProfiles.save(profiles, to: .standard)
     }
 
+    /// Launching PopTalk while it runs (Finder, Spotlight, `open -a`) opens Settings, as the menu item does (#154).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
     @objc private func showSettings() {
         // Lands on the problem when there is one.
         openSettings(at: status.value.needsAttention ? (status.value.missing.isEmpty ? .models : .permissions) : nil)
