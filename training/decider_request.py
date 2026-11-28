@@ -2,7 +2,11 @@
 
 One chat prompt per (request, question): `<state>` first, then the question suffix, so every question of a request
 shares the token prefix through `</state>` (cacheable). Each option ends in MARKER; a final MARKER closes the suffix.
-The text format is a contract: the Swift port is tested against decider_golden.jsonl.
+The text format is a contract: the Swift port is tested against decider_golden.jsonl (messages, ids, marker positions).
+
+State cap: user text is escaped first, then, if its tokens (add_special_tokens=False) exceed the cap, it becomes
+decode(first cap//2 tokens) + " […] " + decode(last cap//2 tokens). A cut inside a multi-byte character decodes to
+U+FFFD, as the tokenizer's decode does. The cap counts state tokens only; the joiner and the rest of the prompt add to it.
 """
 import re
 import shutil
@@ -57,8 +61,19 @@ def validate(q: Question):
         raise ValueError(f"bad {q.kind} question with {n} options")
 
 
-def prefix_messages(state: str) -> list[dict]:
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"<state>{escape(state)}</state>"}]
+def truncate(tok, state: str, cap: int = STATE_CAP_TOKENS) -> str:
+    """Keep the head and tail of an over-long state, dropping the middle."""
+    ids = tok.encode(state, add_special_tokens=False)
+    if len(ids) <= cap:
+        return state
+    return tok.decode(ids[:cap // 2]) + " […] " + tok.decode(ids[len(ids) - cap // 2:])
+
+
+def prefix_messages(state: str, tok=None, cap: int = STATE_CAP_TOKENS) -> list[dict]:
+    """Escape, then cap (only when a tokenizer is given), so escaping can't push the state past the cap."""
+    state = escape(state)
+    state = truncate(tok, state, cap) if tok else state
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"<state>{state}</state>"}]
 
 
 def question_suffix(q: Question) -> str:
@@ -66,24 +81,15 @@ def question_suffix(q: Question) -> str:
     return f"<question>{escape(q.question)}</question>{opts}\n{MARKER}"
 
 
-def build_messages(req: Request, qi: int) -> list[dict]:
+def build_messages(req: Request, qi: int, tok=None, cap: int = STATE_CAP_TOKENS) -> list[dict]:
     q = req.questions[qi]
     validate(q)
-    sys_, user = prefix_messages(req.state)
+    sys_, user = prefix_messages(req.state, tok, cap)
     return [sys_, {"role": "user", "content": f"{user['content']}\n{question_suffix(q)}"}]
 
 
-def truncate(tok, state: str) -> str:
-    """Keep the head and tail of an over-long state, dropping the middle."""
-    ids = tok.encode(state, add_special_tokens=False)
-    if len(ids) <= STATE_CAP_TOKENS:
-        return state
-    h = STATE_CAP_TOKENS // 2
-    return tok.decode(ids[:h]) + " […] " + tok.decode(ids[-h:])
-
-
-def render(tok, req: Request, qi: int) -> tuple[list[int], list[int]]:
-    msgs = build_messages(Request(truncate(tok, req.state), req.questions), qi)
+def render(tok, req: Request, qi: int, cap: int = STATE_CAP_TOKENS) -> tuple[list[int], list[int]]:
+    msgs = build_messages(req, qi, tok, cap)
     text = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
     ids = tok.encode(text, add_special_tokens=False)  # the template already emits <bos>
     return ids, [i for i, t in enumerate(ids) if t == MARKER_ID]

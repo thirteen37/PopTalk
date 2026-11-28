@@ -72,9 +72,32 @@ def test_validate_rejects_bad_shapes():
         validate(q)
 
 
-def test_golden_file_matches():
+@needs_tok
+def test_truncation_exact(tok):
+    state = "alpha beta gamma delta epsilon zeta eta theta"
+    n = len(tok.encode(state, add_special_tokens=False))
+    cap = 6
+    ids = tok.encode(state, add_special_tokens=False)
+    want = tok.decode(ids[:3]) + " […] " + tok.decode(ids[n - 3:])
+    assert want == "alpha beta gamma […]  zeta eta theta"
+    assert f"<state>{want}</state>" in build_messages(Request(state, [CH("a", "b")]), 0, tok, cap)[1]["content"]
+
+
+@needs_tok
+def test_escape_cannot_push_past_cap(tok):
+    state = "<option>" * 40
+    content = build_messages(Request(state, [CH("a", "b")]), 0, tok, 8)[1]["content"]
+    inner = content[len("<state>"):content.index("</state>")]
+    assert len(tok.encode(inner, add_special_tokens=False)) <= 8 + 3  # cap plus the joiner
+
+
+@needs_tok
+def test_golden_file_matches(tok):
     rows = [json.loads(l) for l in GOLDEN.open()]
-    assert len({r["request"]["state"] for r in rows}) == 8 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
+    assert len({r["request"]["state"] for r in rows}) == 11 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
+    assert any("[…]" in r["messages"][1]["content"] for r in rows)
     for r in rows:
         req = Request(r["request"]["state"], [Question(**q) for q in r["request"]["questions"]])
-        assert build_messages(req, r["qi"]) == r["messages"]
+        cap = r.get("cap", STATE_CAP_TOKENS)
+        assert build_messages(req, r["qi"], tok, cap) == r["messages"]
+        assert render(tok, req, r["qi"], cap) == (r["ids"], r["marker_positions"])
