@@ -30,8 +30,6 @@ enum Settings {
 final class StatusModel {
     var value = AppStatus() { didSet { if value != oldValue { onChange() } } }
     @ObservationIgnored var onChange: () -> Void = {}
-    /// Apps `Terminal.detect` found this run, for Settings → Apps → Terminals (#152).
-    var detectedTerminals: Set<String> = []
 
     /// macOS sends no notification when a permission is granted: callers poll.
     func refreshPermissions() {
@@ -112,7 +110,7 @@ struct SettingsView: View {
             switch tab {
             case .general: general
             case .context: context
-            case .apps: AppProfilesView(status: status)
+            case .apps: AppProfilesView()
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
@@ -468,20 +466,10 @@ private struct TermSheet: View {
 
 /// Per-app profiles (#96): the context sources an app or website turns off, on top of Context. On this Mac only.
 private struct AppProfilesView: View {
-    let status: StatusModel
     @AppStorage(AppProfiles.key) private var data = Data()
-    @AppStorage(Terminal.overridesKey) private var terminalData = Data()
     @State private var editing: AppProfile?
 
     private var profiles: [AppProfile] { (try? JSONDecoder().decode([AppProfile].self, from: data)) ?? [] }
-
-    /// Apps treated as terminals (#152), by name: built-in and detected ones when installed, user-added ones always.
-    private var terminals: [String] {
-        let o = (try? JSONDecoder().decode([String: Bool].self, from: terminalData)) ?? [:]
-        return Terminal.listed(overrides: o, detected: status.detectedTerminals)
-            .filter { o[$0] == true || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
-            .sorted { appName($0).localizedCompare(appName($1)) == .orderedAscending }
-    }
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -510,25 +498,9 @@ private struct AppProfilesView: View {
             }
             Text("A profile turns context sources off in one app, on one website, or both; the most specific one applies. Sources off in Context stay off everywhere. Password fields, password managers and private windows are never read.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Terminals").font(.headline).padding(.top)
-            List {
-                ForEach(terminals, id: \.self) { id in
-                    HStack {
-                        Image(nsImage: appIcon(id))
-                        Text(appName(id)).help(id)
-                        Spacer()
-                        Button { Terminal.set(id, false, in: .standard) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help("Remove")
-                    }
-                }
-            }
-            .frame(height: 100)
-            Button("Add…", action: addTerminal)
-            Text("In a terminal, PopTalk undoes and edits a dictation with backspaces, since ⌘Z there isn't a text undo. Terminals PopTalk recognizes are listed; add one it misses.")
-                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding()
-        .frame(width: SettingsView.width, height: 540)
+        .frame(width: SettingsView.width, height: 400)
         .sheet(item: $editing) { p in
             ProfileSheet(draft: p, others: profiles) { new in
                 save(profiles.contains { $0.id == new.id } ? profiles.map { $0.id == new.id ? new : $0 } : profiles + [new])
@@ -538,20 +510,11 @@ private struct AppProfilesView: View {
 
     private func save(_ p: [AppProfile]) { AppProfiles.save(p, to: .standard) }
 
-    private func addTerminal() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        if panel.runModal() == .OK, let id = panel.url.flatMap({ Bundle(url: $0)?.bundleIdentifier }) {
-            Terminal.set(id, true, in: .standard)
-        }
-    }
-
     private func summary(_ p: AppProfile) -> String {
         let off = ContextSource.allCases.filter(p.off.contains).map(\.label)
         let sources = ContextSource.screen.isSubset(of: p.off) ? "Screen not read"
             : off.isEmpty ? "Nothing off" : "Off: " + off.joined(separator: ", ")
-        return sources + (p.cleanup.map { " · Cleanup: \($0.displayName)" } ?? "")
+        return sources + (p.cleanup.map { " · Cleanup: \($0.displayName)" } ?? "") + (p.terminal.map { " · Terminal: \($0 ? "On" : "Off")" } ?? "")
     }
 }
 
@@ -562,6 +525,11 @@ private struct ProfileSheet: View {
     let save: (AppProfile) -> Void
     @Environment(\.dismiss) private var dismiss
     private let global = ContextSources(.standard)
+    /// What Terminal's Automatic resolves to for the draft's app (#152); nil while `Terminal.detect` runs.
+    @State private var automatic: Bool?
+
+    /// Terminal applies to app-only profiles (`Terminal.isTerminal`).
+    private var appOnly: Bool { !draft.bundleID.isEmpty && AppProfile.host(draft.domain).isEmpty }
 
     /// Running apps with a Dock icon, and the draft's app.
     private var apps: [String] {
@@ -622,12 +590,25 @@ private struct ProfileSheet: View {
                 } footer: {
                     if !cleanupTakesLevels { Text(levelsNote).font(.footnote).foregroundStyle(.secondary) }
                 }
+                if appOnly {
+                    Section {
+                        Picker("Terminal", selection: $draft.terminal) {
+                            Text(automatic.map { "Automatic (\($0 ? "yes" : "no"))" } ?? "Automatic").tag(Bool?.none)
+                            Text("On").tag(Bool?.some(true))
+                            Text("Off").tag(Bool?.some(false))
+                        }
+                    } footer: {
+                        Text("In a terminal, PopTalk undoes and edits with backspaces, since ⌘Z isn't a text undo there.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
             .formStyle(.grouped)
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(others.contains { $0.id == draft.id } ? "Save" : "Add") {
                     draft.domain = AppProfile.host(draft.domain)
+                    if !appOnly { draft.terminal = nil }
                     save(draft)
                     dismiss()
                 }
@@ -638,6 +619,14 @@ private struct ProfileSheet: View {
         }
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: draft.bundleID) {
+            automatic = nil
+            let id = draft.bundleID
+            guard !id.isEmpty else { return }
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            let found = await Task.detached { Terminal.contains(id) || url.map { Terminal.detect(bundleID: id, at: $0) } ?? false }.value
+            if !Task.isCancelled { automatic = found }
+        }
     }
 
     private func choose() {

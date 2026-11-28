@@ -98,6 +98,12 @@ private let browserOff = AppProfile(bundleID: "com.example.Browser", off: [.wind
     #expect(try JSONDecoder().decode(AppProfile.self, from: json) == mailOff)
 }
 
+@Test func profileSavedBeforeTerminalDecodes() throws {
+    let json = Data(#"{"id":"\#(UUID())","bundleID":"com.example.Mail","domain":"","off":["ocr"]}"#.utf8)
+    let p = try JSONDecoder().decode(AppProfile.self, from: json)
+    #expect(p.bundleID == "com.example.Mail" && p.off == [.ocr] && p.terminal == nil && p.cleanup == nil)
+}
+
 @Test func domainsAreNormalizedForMatching() {
     #expect(AppProfile.host(" https://Mail.Example.com/inbox?x=1 ") == "mail.example.com")
     #expect(AppProfile.host("*.example.com") == "example.com")
@@ -123,6 +129,10 @@ private let browserOff = AppProfile(bundleID: "com.example.Browser", off: [.wind
     #expect(profiles.isEmpty)  // it turned nothing else off
     AppProfiles.setScreenOff(true, bundleID: "com.example.Notes", in: &profiles)
     #expect(profiles.map(\.bundleID) == ["com.example.Notes"] && profiles[0].domain.isEmpty)
+    profiles = [AppProfile(bundleID: "com.example.Shell", terminal: true)]
+    AppProfiles.setScreenOff(true, bundleID: "com.example.Shell", in: &profiles)
+    AppProfiles.setScreenOff(false, bundleID: "com.example.Shell", in: &profiles)
+    #expect(profiles.count == 1 && profiles[0].terminal == true)  // it still sets Terminal
 }
 
 // The domain is its own source; the prompt's window attribute is what it was when it rode in the title.
