@@ -3,7 +3,7 @@
 #   training/bench.zsh <model id or local dir> [edit model] [--flag ...]
 #   (edit model defaults to the cleanup model; trailing --flags go to PoptalkBench, e.g. --dictation-prompt-file F)
 # 1. Ship gate: the full Pipeline on d-*, e-*, l-* (cleanup levels, #96: a level model needs --levels, else every
-#    case is sent as Clean), s-* and held-out h-*.
+#    case is sent as Clean; Verbatim cases skip the model either way), s-* and held-out h-*.
 # 2. Model only: d-*, e-*, l-* and h-* again with every repair and reject off (`--guards -repairs,-rejects`; the prepass
 #    stays, it shapes the model's input), so no repair or raw fallback hides what the model did. Its result files end
 #    in -model: compare them with other -model files only.

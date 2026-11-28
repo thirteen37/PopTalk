@@ -39,7 +39,8 @@ public struct BenchCase: Decodable, Sendable {
     /// The intended written text, the reference for the final WER when it differs from what is said
     /// (self-corrections, spoken formatting); defaults to `transcript`.
     public var written: String?
-    /// The cleanup level the case dictates at (#96); Clean when absent. Sent only to `Pipeline.levels` models.
+    /// The cleanup level the case dictates at (#96); Clean when absent. Sent only to `Pipeline.levels` models;
+    /// Verbatim skips the model at any (`Pipeline.run`).
     public var cleanup: CleanupLevel?
     public var hasAudio: Bool { speak != nil || audio != nil }
 

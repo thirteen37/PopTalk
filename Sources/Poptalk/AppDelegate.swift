@@ -685,7 +685,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let store = store
         return Task {
             let (context, profile) = await ctx.value
-            guard (await sel?.value ?? "").isEmpty, !Task.isCancelled else { return }
+            // Verbatim never calls the cleanup model (#96).
+            guard (await sel?.value ?? "").isEmpty, profile.cleanup != .verbatim, !Task.isCancelled else { return }
             let p = Pipeline(complete: { _, _, _, _ in "" }, vocabulary: store, cleanupModel: models.cleanupModel, editModel: models.editModel)
             let (a, b) = p.dictationPrefix(context: context, cleanup: profile.cleanup)
             try? await MLXProvider.prefill(models.cleanupModel, a, b)  // logs "hold prefill" when it stored one

@@ -252,9 +252,8 @@ struct SettingsView: View {
                 Picker("Cleanup level", selection: $cleanupLevel) {
                     ForEach(CleanupLevel.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-                .disabled(!cleanupTakesLevels)
             } footer: {
-                Text(cleanupTakesLevels ? cleanupLevel.note + " Apps can set their own." : levelsNote)
+                Text(cleanupLevel.note + " Apps can set their own." + (cleanupLevel == .polished && !cleanupTakesLevels ? " " + levelsNote : ""))
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if showAdvanced {
@@ -586,7 +585,6 @@ private struct ProfileSheet: View {
                         Text("Same as Settings").tag(CleanupLevel?.none)
                         ForEach(CleanupLevel.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
                     }
-                    .disabled(!cleanupTakesLevels)
                 } footer: {
                     if !cleanupTakesLevels { Text(levelsNote).font(.footnote).foregroundStyle(.secondary) }
                 }
@@ -652,9 +650,10 @@ private extension ContextSource {
     }
 }
 
-/// The cleanup model takes the level tag (#96); otherwise both level pickers are greyed out with `levelsNote`.
+/// The cleanup model takes the level tag (#96); otherwise Polished cleans as Clean, and the pickers say so in `levelsNote`.
+/// Verbatim skips the model, so it works with any.
 private var cleanupTakesLevels: Bool { ModelSettings.levelModels.contains(Settings.selection.cleanupModel) }
-private let levelsNote = "The current model always uses Clean. Levels need a model trained for them."
+private let levelsNote = "Polished needs a model trained for it; the current model cleans it as Clean."
 
 private extension CleanupLevel {
     var note: String {

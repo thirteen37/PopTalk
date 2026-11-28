@@ -32,6 +32,7 @@ extension ContextSources {
 /// How much a dictation cleanup changes (#96, "Cleanup level"): Verbatim keeps word fillers and self-corrections as
 /// said, Clean (the default) removes them, Polished also fixes grammar and homophones. Sent to the model as a prompt
 /// tag only for models trained on it (`ModelSettings.levelModels`); hesitations go at every level (`stripHesitations`).
+/// Verbatim skips the cleanup model at any model: the transcript after the prepass, less its self-correction steps.
 public enum CleanupLevel: String, Codable, CaseIterable, Sendable {
     case verbatim, clean, polished
 

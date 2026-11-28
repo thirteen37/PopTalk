@@ -10,7 +10,7 @@ public enum ModelSettings {
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
 
     /// Model ids and adapter dirs trained on the cleanup-level tag (#96): only these get `<style cleanup=…/>`.
-    /// None yet; PoptalkBench `--levels` sends it to an unmarked candidate.
+    /// None yet; PoptalkBench `--levels` sends it to an unmarked candidate. Verbatim needs none: it skips the model.
     public static let levelModels: Set<String> = []
 
     /// The MLX models offered by name in Settings; any other id is "Custom".
