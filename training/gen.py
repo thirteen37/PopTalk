@@ -14,6 +14,8 @@
                           and d-short-sidebar (#116), in out/v7/
   gen.py teach8 / build8 / split8   E2B v8 (#96): v7's items plus the same dictations at Verbatim and Polished
                           (the cleanup-level section), in out/v8/; teach8 → the E4B teacher's Verbatim inputs
+  gen.py write10 / teach10 / build10 / split10   E2B v10 (#155): v7's items plus Claude-written change-one-word
+                          edits (the v10 section), in out/v10/ (make_data_v10.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -21,9 +23,12 @@ teacher's reply after checks. Items: {id, cat, transcript, selection?, context?,
 import difflib
 import html
 import json
+import os
 import random
 import re
+import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -2423,6 +2428,226 @@ def teacher_target(it, reply):
     return ej("edit", text)
 
 
+# ---------- v10: change one word in a passage (#155) ----------
+# Over a multi-sentence selection, v7 answers "change X to Y", "replace X with Y", "swap X for Y" or "X should be Y"
+# with the instruction itself, lightly cleaned up, or with only Y. v10 is v7's items, byte for byte, plus rows that
+# Claude writes, inputs and targets both (#133's claude -p, no GPU):
+#   write10  Claude writes selections and utterances (OUT10/write/<kind>-NN.json, one per call: a rerun is free)
+#   teach10  → OUT10/teach.jsonl, answered by `PoptalkDatagen pipeline --model claude-cli:…` on E4B's edit prompt
+#   build10  v7's items plus the replies v10_target accepts; split10 is split7's
+# e-change-word      correct: the selection with only X's span changed, the rest byte for byte
+# e-change-misheard  the same, X as said a near miss of the selection's word (inflection, compound, sound-alike)
+# e-change-whole     contrast: the instruction is about the whole selection ("change this to formal", "replace this
+#                    with …"), an edit or a replace, so the rows don't teach a splice there
+# Size: ~4% of v7's 15,048 train rows (~600; v7's e-replace is 367, e-correct-context 448), enough for a family of its
+# own without moving v7's mix. 17 change calls and 3 contrast calls of 40 rows leave room for the checks' drops.
+
+OUT10 = OUT / "v10"
+V10_CALLS = {"change": 17, "whole": 3}
+V10_ROWS = 40
+V10_TOPICS = ["a school bake sale", "a weekend hiking trip", "a dentist appointment", "a book club", "moving house",
+              "a youth soccer team", "a community garden", "a family reunion", "a car service", "a birthday party",
+              "an office move", "a volunteer shift", "a piano recital", "a farmers market stall", "a photography class",
+              "a neighborhood cleanup", "a wedding rehearsal", "a pet sitter's notes", "a road trip", "a team offsite",
+              "a software release note", "a gym schedule", "a recipe", "a museum visit", "a holiday rota",
+              "a charity run", "a home repair", "a library event", "a sales meeting", "a camping checklist"]
+V10_KINDS = ["days of the week", "clock times", "numbers and quantities", "months and dates", "first names",
+             "places and rooms", "everyday nouns", "two-word phrases", "adjectives", "verbs", "colors and sizes",
+             "invented product names"]
+V10_AVOID = ["workshop", "fern", "orchid", "cactus", "windowsill", "library closes", "cafe downstairs", "camping stove",
+             "gas grill", "tents", "cooler", "folding chairs", "butter", "olive oil", "flour", "golden brown",
+             "third floor", "fifth floor", "elevators", "front desk", "bus", "station", "towel", "sunscreen", "pool",
+             "umbrella", "hat", "Tuesday to Wednesday", "Friday to Saturday", "eight to nine"]
+V10_SYSTEM = """You write training data for a dictation app's voice editing. The user selects some text, then speaks \
+an instruction. Write rows as JSON only: {"rows": [...]}, no other text.
+
+Every selection: 2 to 4 complete sentences, 8 to 35 words in all (mostly 11 to 18), everyday made-up content like \
+an email, a note, a chat message or a document paragraph. Generic and invented: common first names only, no real \
+people, companies, addresses, emails, phone numbers or personal details. Vary sentence shapes and openings; no two \
+rows alike.
+
+Every utterance is how a speech recognizer writes what the user said: about half all lowercase with no punctuation \
+("oh can you change the blue one to green"), the rest in sentence case with commas and a final period or question \
+mark ("Actually, swap Monday for Thursday."). 3 to 12 words. Mix lead-ins (none, "oh", "um", "uh", "actually", \
+"can you", "could you", "please", "okay", "wait", "sorry"), and now and then a tail ("please", "instead", "thanks"). \
+Numbers in the utterance are said as words ("fifteen", "four thirty") unless a recognizer would write digits."""
+V10_CHANGE = """Write {n} rows. Each utterance changes one word or short phrase X of its selection to Y. Phrasings, \
+spread evenly: "change X to Y", "change X into Y", "replace X with Y", "swap X for Y", "swap X with Y", "X should \
+be Y", "X should say Y", and "the word X" inside any of them ("change the word X to Y"); a few past-tense \
+recognizer slips ("changed X to Y", "replaced X with Y"). X and Y are one or two words each, sometimes with their \
+article ("the red folder" to "the blue folder"). This call's topics: {topics}. This call's X and Y: mostly {kinds}, \
+and some of anything else.
+
+Rules:
+- "x_selection" is X exactly as it is written in the selection, and it occurs there exactly once as a whole word \
+or phrase. Y is not already in the selection.
+- Swapping in Y must keep the sentence correct with nothing else touched (a/an, singular/plural, verb agreement).
+- "y_written": Y as it must appear in the selection, in the selection's style (capitalized for a name, digits if \
+the selection writes that number in digits). The new text is the selection with x_selection replaced by \
+y_written; a capital at the start of a sentence stays.
+- About 1 row in 4 (exactly {misheard} of these {n}): X as said is a near miss of x_selection, as a recognizer \
+mishears it, and that exact form is not in the selection. Spread over: a different inflection ("meeting" for \
+"meetings", "book" for "booked"), a compound split or joined ("week end" for "weekend", "lunchbreak" for \
+"lunch break"), and a sound-alike or misspelled name or word ("Katie" for "Kaity", "serial" for "cereal"). Y \
+is then said in X's form as heard, and y_written fits the selection ("change the meeting to call" over \
+"meetings" → "calls").
+- Don't use these words or phrases: {avoid}.
+
+Each row: {{"selection": "...", "utterance": "...", "x_selection": "...", "x_said": "X as in the utterance", \
+"y_said": "Y as in the utterance", "y_written": "...", "misheard": "inflection" | "compound" | "soundalike" | null}}"""
+V10_WHOLE = """Write {n} rows where the utterance is about the WHOLE selection, not one word in it, though it uses \
+the same verbs. About half transform the selection: "change this to formal", "change it to sound friendlier", \
+"change this into bullet points", "change this to a numbered list", "change it to all caps", "change this to \
+Spanish", "this should be shorter", "it should be more polite", "swap this to a casual tone". The other half give \
+new text to put in its place: "replace this with see you on the sixth", "change this to thanks for coming", "swap \
+it for the meeting is canceled", "replace all of it with call me when you land", "change the whole thing to happy \
+birthday Sam". Use "this", "it", "that", "all of it", "the whole thing" or "everything" for the selection. \
+Topics: {topics}. Don't use these words or phrases: {avoid}.
+
+Each row: {{"selection": "...", "utterance": "...", "expect": "edit" | "replace", "new_text": "for replace: the \
+new text as it should be written, cleaned up (sentence case, punctuation); for edit: null"}}"""
+
+
+def claude_json(system, user):
+    """One `claude -p` call (no tools, MCP, CLAUDE.md or session, as ClaudeTeacher.swift does): the reply's JSON object."""
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    with tempfile.TemporaryDirectory() as d:
+        p = subprocess.run(["claude", "-p", "--model", os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), "--safe-mode",
+                            "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json",
+                            "--system-prompt", system], input=user, capture_output=True, text=True, cwd=d, env=env,
+                           timeout=1200)
+    res = json.loads(p.stdout or "{}")
+    if p.returncode or res.get("is_error") or "result" not in res:
+        raise RuntimeError(f"claude exit {p.returncode}: {(res.get('result') or p.stderr)[:300]}")
+    return json.loads(re.search(r"\{.*\}", res["result"], re.S).group(0))
+
+
+def v10_prompt(kind, k):
+    r = R(f"v10-{kind}-{k}")
+    topics = ", ".join(r.sample(V10_TOPICS, 3))
+    if kind == "whole":
+        return V10_WHOLE.format(n=V10_ROWS, topics=topics, avoid=", ".join(V10_AVOID))
+    kinds = ", ".join(V10_KINDS[(k + j) % len(V10_KINDS)] for j in (0, 1, 5))
+    return V10_CHANGE.format(n=V10_ROWS, topics=topics, kinds=kinds, misheard=V10_ROWS // 4, avoid=", ".join(V10_AVOID))
+
+
+def write10():
+    """Claude writes the v10 rows, 4 calls at a time; each call's file is kept, so only missing ones are made."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    todo = [(kind, k) for kind, n in V10_CALLS.items() for k in range(n) if not (OUT10 / "write" / f"{kind}-{k:02}.json").exists()]
+    def one(job):
+        for attempt in range(3):
+            try:
+                rows = claude_json(V10_SYSTEM, v10_prompt(*job))["rows"]
+                write(OUT10 / "write" / f"{job[0]}-{job[1]:02}.json", rows)
+                return
+            except (RuntimeError, ValueError, KeyError, AttributeError, subprocess.TimeoutExpired) as e:
+                print(f"write10 {job}: try {attempt + 1}: {e}", file=sys.stderr)
+        raise SystemExit(f"write10 {job}: no rows")
+    t = time.time()
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, todo))
+    print(f"write10: {len(todo)} claude calls in {time.time() - t:.0f} s", file=sys.stderr)
+
+
+def v10_span(sel, x):
+    """The one whole-word, case-insensitive match of x in sel, or None (none, or more than one)."""
+    ms = list(re.finditer(rf"(?<![\w']){re.escape(x)}(?![\w'])", sel, re.I)) if x else []
+    return ms[0] if len(ms) == 1 else None
+
+
+def v10_rule(kind, row):
+    """A written row's checked shape (the teacher's input `rule`), or None if it breaks the brief."""
+    sel, t = (row.get("selection") or "").strip(), (row.get("utterance") or "").strip()
+    if not (8 <= len(sel.split()) <= 35 and len(re.findall(r"[.!?](?:\s|$)", sel)) >= 2 and 2 <= len(t.split()) <= 14):
+        return None
+    if kind == "whole":
+        exp, new = row.get("expect"), (row.get("new_text") or "").strip()
+        return {"kind": "whole", "expect": exp, "new": new} if exp == "edit" or exp == "replace" and new else None
+    x, xs, ys, y = (row.get(k) or "" for k in ("x_selection", "x_said", "y_said", "y_written"))
+    heard, low = W.words(t), t.lower()
+    if not (v10_span(sel, x) and x in sel and y and not v10_span(sel, y) and y.lower() != x.lower()
+            and xs.lower() in low and ys.lower() in low and W.words(xs) and set(W.words(ys)) <= set(heard)):
+        return None
+    # Said otherwise: misheard (that form not in the selection), or a number said as words ("four thirty" for 4:30).
+    misheard = row.get("misheard") if xs.lower() != x.lower() else None
+    if xs.lower() != x.lower() and (v10_span(sel, xs) or not misheard and not re.search(r"\d", x)):
+        return None
+    return {"kind": "change", "x": x, "y": y, "misheard": misheard}
+
+
+def teach10():
+    """OUT10/teach.jsonl: the written rows that keep to the brief and share nothing with a bench or held-out case."""
+    r, checker, out, seen, dropped = R("v10-ctx"), Checker(), [], set(), Counter()
+    for f in sorted((OUT10 / "write").glob("*.json")):
+        kind = f.name.split("-")[0]
+        for row in jl(f):
+            rule = v10_rule(kind, row)
+            cat = "e-change-whole" if kind == "whole" else "e-change-misheard" if rule and rule["misheard"] else "e-change-word"
+            it = {"id": f"{cat}-{len(out)}", "cat": cat, "transcript": (row.get("utterance") or "").strip(),
+                  "selection": (row.get("selection") or "").strip(), "context": edit_ctx(r), "rule": rule}
+            why = ("brief" if not rule else "duplicate" if (it["transcript"], it["selection"]) in seen
+                   else "contaminated" if checker.reason(it) else None)
+            if why:
+                dropped[why] += 1
+                continue
+            seen.add((it["transcript"], it["selection"]))
+            out.append(it)
+    write(OUT10 / "teach.jsonl", out)
+    print(f"teach10: {dict(Counter(it['cat'] for it in out))}; dropped {dict(dropped)}", file=sys.stderr)
+
+
+def v10_target(it, reply):
+    """The teacher's reply as a target, or None. Change rows: the selection byte for byte apart from X's span, which
+    holds the written Y (any case), as a correct. Whole rows: the expected action, not the selection and not the
+    instruction; a replace says the written new text. Never vocabulary or remember."""
+    m = re.search(r"\{.*\}", reply or "", re.S)
+    try:
+        j = json.loads(m.group(0)) if m else {}
+    except json.JSONDecodeError:
+        return None
+    text, act, sel, rule = j.get("text") or "", j.get("action"), it["selection"], it["rule"]
+    if j.get("vocabulary") or j.get("remember") or not text.strip() or text == sel or W.words(text) == W.words(it["transcript"]):
+        return None
+    if rule["kind"] == "change":
+        i, k = v10_span(sel, rule["x"]).span()
+        tail = len(sel) - k
+        # Claude on E4B's prompt labels these "edit"; the text is what counts, and the target says correct (#155).
+        ok = (act in ("correct", "edit") and len(text) >= i + tail and text.startswith(sel[:i]) and text.endswith(sel[k:])
+              and text[i:len(text) - tail].lower() == rule["y"].lower())
+        return ej("correct", text) if ok else None
+    if act != rule["expect"] or re.match(r"(change|replace|swap)\b", text, re.I):
+        return None
+    if act == "replace" and W.words(text) != W.words(rule["new"]):
+        return None
+    return ej(act, text) if act == "replace" or 0.3 <= len(text) / len(sel) <= 3 else None
+
+
+def check_v10():
+    """`gen.py check`: v10_target keeps a one-span change and a whole-selection edit, and drops echoes and splices."""
+    sel = "The fair opens on Monday. Bring two chairs and a blanket."
+    it = {"selection": sel, "transcript": "oh change monday to friday",
+          "rule": v10_rule("change", {"selection": sel, "utterance": "oh change monday to friday", "x_selection": "Monday",
+                                      "x_said": "monday", "y_said": "friday", "y_written": "Friday"})}
+    good = sel.replace("Monday", "Friday")
+    assert v10_target(it, ej("correct", good)) == ej("correct", good)
+    assert v10_target(it, ej("edit", good)) == ej("correct", good)
+    for bad in [ej("correct", "Change Monday to Friday."), ej("correct", "Friday"), ej("replace", good),
+                ej("correct", good.replace("two", "three")), ej("correct", good + " "), ej("correct", good, {"text": "Friday", "aliases": ["monday"]})]:
+        assert v10_target(it, bad) is None, bad
+    mis = {"selection": "We booked the meetings for noon. Lunch is after.", "utterance": "change the meeting to call",
+           "x_selection": "meetings", "x_said": "meeting", "y_said": "call", "y_written": "calls", "misheard": "inflection"}
+    assert v10_rule("change", mis)["misheard"] == "inflection"
+    assert v10_rule("change", mis | {"x_said": "meetings", "utterance": "change the meetings to call"})["misheard"] is None
+    assert v10_rule("change", mis | {"selection": "We booked the meetings for noon. The meeting runs late."}) is None
+    whole = {"selection": sel, "transcript": "change this to formal", "rule": {"kind": "whole", "expect": "edit", "new": ""}}
+    assert v10_target(whole, ej("edit", "The fair will open on Monday. Please bring two chairs and a blanket."))
+    assert v10_target(whole, ej("correct", sel.replace("Monday", "formal"))) is None
+    assert v10_target(whole, ej("edit", "Change this to formal.")) is None
+    print("v10 check ok")
+
+
 # ---------- held-out eval ----------
 # Templates, sentences and phrasings below are used only here, never in training, so the held-out
 # set measures generalization to new wording (names and tools still come from the shared lexicon).
@@ -2675,6 +2900,7 @@ def main(cmd):
         check_as_said()
         check_sidebar()
         check_levels()
+        check_v10()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -2690,7 +2916,11 @@ def main(cmd):
         build(OUT, items, skipped, Path("training") / "manifest.json")
     elif cmd == "teach6":
         write(OUT6 / "teach.jsonl", m6_teach_items())
-    elif cmd in ("build6", "build7", "build8", "teach8"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
+    elif cmd == "write10":
+        write10()
+    elif cmd == "teach10":
+        teach10()
+    elif cmd in ("build6", "build7", "build8", "teach8", "build10"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
         global AS_SAID
         skipped, v7 = {}, cmd != "build6"
         AS_SAID = v7
@@ -2701,10 +2931,13 @@ def main(cmd):
             return
         if cmd == "build8":
             items += level_items(items)[0] + taught(OUT8, skipped, level_teacher)
-        build({"build6": OUT6, "build7": OUT7, "build8": OUT8}[cmd], items, skipped, Path("training") / f"manifest-v{cmd[-1]}.json")
-    elif cmd in ("split", "split6", "split7", "split8"):
+        if cmd == "build10":  # #155: v7's items, then the Claude-written change rows
+            items += taught(OUT10, skipped, lambda it, o: v10_target(it, o.get("reply") or ""))
+        build({"build6": OUT6, "build7": OUT7, "build8": OUT8, "build10": OUT10}[cmd], items, skipped,
+              Path("training") / f"manifest-v{cmd[5:]}.json")
+    elif cmd in ("split", "split6", "split7", "split8", "split10"):
         v = cmd[5:]
-        split({"": OUT, "6": OUT6, "7": OUT7, "8": OUT8}[v], Path("training") / f"samples{'-v' + v if v else ''}.jsonl", v in ("7", "8"),
+        split({"": OUT, "6": OUT6, "7": OUT7, "8": OUT8, "10": OUT10}[v], Path("training") / f"samples{'-v' + v if v else ''}.jsonl", v in ("7", "8", "10"),
               3 if v == "8" else 1)
     elif cmd == "heldout":
         keys = {(i["transcript"], i.get("selection")) for i in jl(OUT / "items.jsonl")}
