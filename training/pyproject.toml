@@ -3,7 +3,10 @@ name = "poptalk-training"
 version = "0.1.0"
 description = "Fine-tuning Gemma 4 E2B for Poptalk dictation cleanup and edits (#21)"
 requires-python = ">=3.12,<3.14"
-dependencies = ["mlx-lm[train]>=0.32.2"]
+dependencies = ["mlx-lm[train]>=0.32.2", "datasets"]
+
+[dependency-groups]
+dev = ["pytest"]
 
 [tool.uv]
 package = false
