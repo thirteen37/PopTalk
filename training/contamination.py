@@ -32,7 +32,10 @@ BLOCK = ["Priya", "Raman", "Marcus", "FluidAudio", "Fluid Audio", "Todoist", "Ku
          "Mireille", "Zentrix", "Imogen", "Brindle", "CloudNook", "Cloud Nook", "Corvel", "Lucan", "Pelham", "Okafor",
          "Wexford", "Beatriz", "Nadia", "Felix",
          # #96's l-* cases (cleanup levels)
-         "Quorbit", "Quor bit"]
+         "Quorbit", "Quor bit",
+         # #134's d-lookalike-* cases (screen names next to a real word)
+         "Driftr", "Brinely", "Harbr", "Quillo", "Tydeline", "Vellumo", "Larkwell", "Gimball", "Cindr", "Quiltr",
+         "Pantri", "WaterMarq"]
 BLOCK_RE = re.compile("|".join(rf"(?<!\w){re.escape(b)}(?!\w)" for b in BLOCK), re.IGNORECASE)
 
 
