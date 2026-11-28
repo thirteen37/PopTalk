@@ -16,6 +16,8 @@
                           (the cleanup-level section), in out/v8/; teach8 → the E4B teacher's Verbatim inputs
   gen.py write10 / teach10 / build10 / split10   E2B v10 (#155): v7's items plus Claude-written change-one-word
                           edits (the v10 section), in out/v10/ (make_data_v10.zsh)
+  gen.py teach-e4b-clean / build-e4b-clean / split-e4b-clean   E4B Clean adapter (#156): build7's items with
+                          Claude answering v7's teacher inputs, Clean rows only, in out/e4b-clean/ (make_data_e4b_clean.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -2648,6 +2650,59 @@ def check_v10():
     print("v10 check ok")
 
 
+# ---------- E4B, an adapter per cleanup level (#156) ----------
+# #96's plan: Verbatim skips the model; Clean and Polished each get their own LoRA on base E4B, swapped by the app.
+# One adapter for all levels (v9) leaked Verbatim and Polished into Clean, so each level's set is built apart, in
+# LEVEL_OUT[level], and fails on any row of another level: an item's `cleanup` (absent = clean) at build, the
+# rendered prompt's level tag or level rules at split.
+# Clean is build7's items with one change: v6's teacher inputs (tone, translate and rephrase edits, d-teach-runon)
+# are answered by Claude (#133: `PoptalkDatagen pipeline --model claude-cli:…`, on E4B's Clean prompts) instead of
+# by E4B, which as the student would learn its own replies. Rows render with the prompts the app sends any adapter,
+# Prompts.dictationSystem / editSystem (an adapter's id is not ModelSettings.e4b, so it never gets E4B's GEPA
+# prompts), as v7's do: the bench against v7 then differs only in base and teacher.
+
+LEVEL_OUT = {"clean": OUT / "e4b-clean"}
+
+
+def level_of(it):
+    return it.get("cleanup") or "clean"
+
+
+def level_only(items, level):
+    """`items`, all of `level`; fails on any other level's row (#156)."""
+    other = Counter(level_of(it) for it in items if level_of(it) != level)
+    assert not other, f"{level} set has other levels' rows: {dict(other)}"
+    return items
+
+
+def level_leak(row, level):
+    """Why a rendered row isn't a plain `level` prompt, or None. Clean has no `<style cleanup=…/>` tag and no
+    E4B level rules ("Cleanup level: …"); another level has its own tag."""
+    text = "\n".join(m["content"] for m in row["messages"] if m["role"] != "assistant")
+    tags = set(re.findall(r'<style cleanup="(\w+)"/>', text)) | ({"rules"} if "Cleanup level:" in text else set())
+    want = set() if level == "clean" else {level}
+    return f"level marks {sorted(tags)}" if tags - want or want - tags else None
+
+
+def check_levels156():
+    """`gen.py check`: a per-level set rejects other levels' items and rendered rows."""
+    clean = {"id": "a", "cat": "d-x", "transcript": "hi"}
+    assert level_only([clean, clean | {"cleanup": "clean"}], "clean")
+    for bad in [clean | {"cleanup": "polished"}, clean | {"cleanup": "verbatim"}]:
+        try:
+            level_only([clean, bad], "clean")
+            raise SystemExit(f"level_only kept {bad}")
+        except AssertionError:
+            pass
+    row = lambda user, system="You clean up dictated speech.": {"messages": [
+        {"role": "system", "content": system}, {"role": "user", "content": user}, {"role": "assistant", "content": "Hi."}]}
+    assert level_leak(row("<screen></screen>\n<transcript>hi</transcript>"), "clean") is None
+    assert level_leak(row('<style cleanup="polished"/>\n<transcript>hi</transcript>'), "clean")
+    assert level_leak(row("<transcript>hi</transcript>", "Rules.\n\nCleanup level: <style cleanup=\"verbatim\"/> is set."), "clean")
+    assert level_leak(row('<style cleanup="polished"/>\n<transcript>hi</transcript>'), "polished") is None
+    print("levels156 check ok")
+
+
 # ---------- held-out eval ----------
 # Templates, sentences and phrasings below are used only here, never in training, so the held-out
 # set measures generalization to new wording (names and tools still come from the shared lexicon).
@@ -2859,9 +2914,10 @@ def build(out, items, skipped, manifest):
          "contaminationRejected": rejected} | ({"skipped": skipped} if skipped else {}), indent=2) + "\n")
 
 
-def split(out, samples, as_said=False, level_copies=1):
+def split(out, samples, as_said=False, level_copies=1, level=None):
     """out/data/{train,valid}.jsonl from out/rendered.jsonl, dropping rows the pre-pass doesn't match; with `as_said`
-    (split7, #126), names with nothing in the prompt to fix them toward stay as heard (keep_heard_row)."""
+    (split7, #126), names with nothing in the prompt to fix them toward stay as heard (keep_heard_row). `level`
+    (#156): a per-level set, which fails on any row that isn't that level's prompt (level_leak)."""
     items = {i["id"]: i for i in jl(out / "items.jsonl")}
     cats = {k: i.get("baseCat", i["cat"]) for k, i in items.items()}  # a level row (#96) is checked like its base
     rows, dropped, heard = [], {}, Counter()
@@ -2876,6 +2932,9 @@ def split(out, samples, as_said=False, level_copies=1):
     if as_said:
         print(f"split: names kept as heard {+heard}", file=sys.stderr)
     print(f"split: {len(rows)} rows, dropped for pre-pass mismatch: {dropped}", file=sys.stderr)
+    if level:
+        leaks = [f"{r['id']}: {why}" for r in rows if (why := level_leak(r, level))]
+        assert not leaks, f"{len(leaks)} rows aren't {level} prompts, e.g. {leaks[:3]}"
     R("split").shuffle(rows)
     n = max(100, len(rows) // 25)
     write(out / "data" / "valid.jsonl", [{"messages": r["messages"]} for r in rows[:n]])
@@ -2901,6 +2960,7 @@ def main(cmd):
         check_sidebar()
         check_levels()
         check_v10()
+        check_levels156()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -2920,12 +2980,15 @@ def main(cmd):
         write10()
     elif cmd == "teach10":
         teach10()
-    elif cmd in ("build6", "build7", "build8", "teach8", "build10"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
+    elif cmd == "teach-e4b-clean":  # #156: v7's teacher inputs, for Claude
+        write(LEVEL_OUT["clean"] / "teach.jsonl", level_only(jl(OUT6 / "teach.jsonl"), "clean"))
+    elif cmd in ("build6", "build7", "build8", "teach8", "build10", "build-e4b-clean"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
         global AS_SAID
         skipped, v7 = {}, cmd != "build6"
         AS_SAID = v7
         items = audio_items(skipped) + program_items() + m6_dictation() + m6_edits() + m6_v8()
-        items += (keep7_dictation() + numg_dictation() + as_said_dictation() + sidebar_dictation() if v7 else []) + taught(OUT6, skipped, m6_teacher)
+        items += (keep7_dictation() + numg_dictation() + as_said_dictation() + sidebar_dictation() if v7 else []) + taught(
+            LEVEL_OUT["clean"] if cmd == "build-e4b-clean" else OUT6, skipped, m6_teacher)
         if cmd == "teach8":  # #96: build7's items are the bases; E4B writes l-verbatim-keep
             write(OUT8 / "teach.jsonl", level_items(items)[1])
             return
@@ -2933,12 +2996,17 @@ def main(cmd):
             items += level_items(items)[0] + taught(OUT8, skipped, level_teacher)
         if cmd == "build10":  # #155: v7's items, then the Claude-written change rows
             items += taught(OUT10, skipped, lambda it, o: v10_target(it, o.get("reply") or ""))
+        if cmd == "build-e4b-clean":  # #156: build7's items, Claude's teacher rows, Clean only
+            build(LEVEL_OUT["clean"], level_only(items, "clean"), skipped, Path("training/manifest-e4b-clean.json"))
+            return
         build({"build6": OUT6, "build7": OUT7, "build8": OUT8, "build10": OUT10}[cmd], items, skipped,
               Path("training") / f"manifest-v{cmd[5:]}.json")
     elif cmd in ("split", "split6", "split7", "split8", "split10"):
         v = cmd[5:]
         split({"": OUT, "6": OUT6, "7": OUT7, "8": OUT8, "10": OUT10}[v], Path("training") / f"samples{'-v' + v if v else ''}.jsonl", v in ("7", "8", "10"),
               3 if v == "8" else 1)
+    elif cmd == "split-e4b-clean":
+        split(LEVEL_OUT["clean"], Path("training/samples-e4b-clean.jsonl"), as_said=True, level="clean")
     elif cmd == "heldout":
         keys = {(i["transcript"], i.get("selection")) for i in jl(OUT / "items.jsonl")}
         write(Path("training/heldout.jsonl"), heldout(keys))
