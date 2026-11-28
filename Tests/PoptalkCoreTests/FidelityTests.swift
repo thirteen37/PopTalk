@@ -123,6 +123,31 @@ private func run(_ transcript: String, selection: String? = nil, reply: String) 
     #expect(Pipeline.dropsContent("Then I forget it.", transcript: "I read the whole manual twice last winter and then I forget it."))
 }
 
+// #150: a self-correction cue replaces the few words before it, and a spoken list cue is no content.
+@Test func correctionAndListCuesAreNoLostContent() {
+    let ok = [
+        ("put the boxes in the blue van oh sorry i meant the truck", "Put the boxes in the truck."),
+        ("ask the night shift or rather the weekend crew to restock the shelves", "Ask the weekend crew to restock the shelves."),
+        ("set the thermostat to the guest profile make that the eco profile", "Set the thermostat to the eco profile."),
+        ("The parcel goes to the side entrance. Correction, it's the loading dock.", "The parcel goes to the loading dock."),
+        ("groceries bullet point oat milk bullet point brown bread bullet point green tea", "Groceries:\n- oat milk\n- brown bread\n- green tea"),
+        ("Bullet carrots. Bullet onions. Bullet leeks.", "- carrots\n- onions\n- leeks"),
+    ]
+    for (said, clean) in ok { #expect(!Pipeline.dropsContent(clean, transcript: said), "\(said)") }
+    // A dropped clause still falls back: with no cue, further from a cue than its few words, or a dropped list item.
+    #expect(Pipeline.dropsContent("The plumber is coming on Monday morning.",
+                                  transcript: "the plumber is coming on monday morning to fix the leaking pipe under the kitchen sink"))
+    #expect(Pipeline.dropsContent("Please copy the project lead.",
+                                  transcript: "please send the signed contract to the legal team and copy the finance lead sorry the project lead"))
+    #expect(Pipeline.dropsContent("- oat milk",
+                                  transcript: "bullet point oat milk bullet point brown bread bullet point green tea bullet point rice crackers"))
+    // The words before a cue are excused only in its sentence, after a word of it that was kept: not a whole sentence
+    // before a late correction, nor a reply (an answer) that keeps none of what came before the replaced words.
+    #expect(Pipeline.dropsContent("The train leaves on Thursday evening.",
+                                  transcript: "The train leaves on Tuesday evening. We reserved two quiet carriages. Sorry, I meant Thursday evening."))
+    #expect(Pipeline.dropsContent("Sure, Friday at noon suits me.", transcript: "let's review the budget on monday no friday at noon"))
+}
+
 // Hyphenated interjections are words: kept whole, never half-stripped.
 @Test func hesitationStripKeepsHyphenatedInterjections() {
     #expect(Pipeline.stripHesitations("Mm-hmm.") == "Mm-hmm.")

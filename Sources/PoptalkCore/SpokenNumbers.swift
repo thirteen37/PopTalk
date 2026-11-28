@@ -144,10 +144,10 @@ extension Pipeline {
     }
 
     /// #106: a 0–9 word corrected to digits ("three actually 20") goes to digits too: v6 misreads the mixed form and
-    /// writes a number never said. Upward only; "30 actually three" already resolves. Cues: actually, no, wait,
-    /// sorry, I mean, make that / make it, in any run.
-    nonisolated(unsafe) private static let correctedSmall =
-        /(?i)\b(zero|one|two|three|four|five|six|seven|eight|nine)(?=[,;]?\s+(?:(?:actually|no|wait|sorry|i mean|make (?:that|it))[,;]?\s+)+[-$]?\d)/
+    /// writes a number never said. Upward only; "30 actually three" already resolves. Cues: `correctionCues`, in any run.
+    nonisolated(unsafe) private static let correctedSmall = try! Regex(
+        #"(?i)\b(zero|one|two|three|four|five|six|seven|eight|nine)(?=[,;]?\s+(?:(?:"# + correctionCues + #")[,;]?\s+)+[-$]?\d)"#,
+        as: (Substring, Substring).self)
 
     /// A number word `spokenNumbers` reads ("twelve", "ninety", "thousand", "third"), lowercased.
     static func isNumberWord(_ w: some StringProtocol) -> Bool { number[String(w)] != nil }
