@@ -453,7 +453,7 @@ extension Pipeline {
         "the", "and", "but", "for", "that", "this", "those", "these", "was", "were", "are", "had", "have", "has",
         "with", "from", "our", "your", "you", "they", "them", "she", "his", "her", "its", "can", "will", "would",
         "should", "could", "about", "into", "than", "then", "there", "what", "also", "just", "like", "basically",
-        "know", "mean", "really", "okay", "well", "sorry", "actually", "instead", "rather", "scratch", "wait", "thing", "kind", "sort"]
+        "know", "mean", "really", "okay", "well", "sorry", "actually", "instead", "rather", "scratch", "wait", "thing", "kind", "sort", "it's"]
 
     /// Cancellation cues the e4b prompt names. "forget that/it/the" only opens its own unit (#148): after the start, a
     /// . ! ? , ; : or newline, or a lead-in "actually"/"wait"/"no", like `spokenCancel`'s command. "I always forget the
@@ -461,6 +461,14 @@ extension Pipeline {
     private static let cancelCue = try! NSRegularExpression(
         pattern: #"\b(?:scratch that|never ?mind)\b|(?:^|[.!?,;:\n]|\b(?:actually|wait|no))[ \t]*[,;:]?[ \t]*forget (?:that|it|the)\b"#,
         options: .caseInsensitive)
+
+    /// Self-correction cues, the base `spokenNumbers`' `correctedSmall` uses (#106). `dropsContent` adds the training
+    /// data's "I meant", "or rather" and "correction" (#150); the prepass keeps the base so its output stays as trained.
+    static let correctionCues = #"actually|no|wait|sorry|i mean|make (?:that|it)"#
+    nonisolated(unsafe) private static let correctionCue =
+        try! Regex(#"(?i)\b(?:"# + correctionCues + #"|i meant|(?:or )?rather|correction)\b"#)
+    /// A spoken list cue, as `Prompts` names it ("bullet", "bullet point"): rightly removed (#150).
+    nonisolated(unsafe) private static let listCue = /(?i)\bbullet(?: point)?\b/
 
     /// True when the cleanup lost at least 3 content words and over 40% of them (#47, #137): the model kept
     /// only part of the dictation, e.g. its last sentence. Self-corrections and fillers lose 1–3: 2 never count, and 3
@@ -472,17 +480,31 @@ extension Pipeline {
     /// ponytail: any digit keeps every number word; a reply that drops one number and keeps another passes on them.
     /// ponytail: a dropped sentence under 40% of a long dictation passes; tighten if that shows up in history.
     /// #102: a spoken cancellation drops what it cancels, so only what follows the last cue must stay.
+    /// #150: a list cue isn't content, nor is a self-correction cue, and the up to 3 content words before one, in its
+    /// sentence, are what it replaced, when a word of that sentence before them was kept.
+    /// ponytail: those 3 are excused whether or not they were the replaced words; a longer correction needs the 40%.
     static func dropsContent(_ output: String, transcript: String) -> Bool {
         let out = output.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" }
         let ns = transcript as NSString
         let said = cancelCue.matches(in: transcript, range: NSRange(location: 0, length: ns.length)).last
             .map { ns.substring(from: NSMaxRange($0.range)) } ?? transcript
-        let content = said.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }
-            .filter { $0.count >= 3 && !droppable.contains(String($0)) }
+        func words(_ s: Substring) -> [Substring] {
+            s.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.filter { $0.count >= 3 && !droppable.contains(String($0)) }
+        }
         // Number words the model wrote as digits ("nineteen ninety nine" → 1999) are kept.
         let digits = out.contains(where: \.isNumber)
-        let lost = content.filter { !out.contains($0) && !(digits && isNumberWord($0)) }.count
-        return lost >= 3 && Double(lost) > 0.4 * Double(content.count)
+        func kept(_ w: Substring) -> Bool { out.contains(w) || digits && isNumberWord(w) }
+        let parts = said.replacing(listCue, with: " ").split(separator: correctionCue, omittingEmptySubsequences: false)
+        var content = 0, lost = 0
+        for (i, part) in parts.enumerated() {
+            var w = words(part)
+            content += w.count
+            let sentence = i < parts.count - 1 ? words(part.split(separator: /[.!?\n]/, omittingEmptySubsequences: false).last!) : []
+            let n = min(3, sentence.count - 1)
+            if n > 0, sentence.dropLast(n).contains(where: kept) { w.removeLast(n) }
+            lost += w.count { !kept($0) }
+        }
+        return lost >= 3 && Double(lost) > 0.4 * Double(content)
     }
 
     /// True when the cleanup lost a protected span (#61): the words of each ( … ), “ … ” or " … " in the
