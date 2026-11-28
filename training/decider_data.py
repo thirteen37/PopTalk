@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 from decider_request import Question, validate
@@ -150,7 +151,25 @@ def pick_cap(lengths: list[int], q: float = 0.95, ceil: int = 2048, step: int = 
     return min(ceil, -(-need // step) * step)
 
 
+def merge_claude(out: Path) -> dict[str, tuple[int, int]]:
+    """Appends claude-{train,dev,test}.jsonl (source poptalk/*, #75 Task 3) to the matching rows-*.jsonl, after
+    dropping any poptalk/ rows already there, so a rerun doesn't duplicate. Returns split -> (lines before, after)."""
+    res = {}
+    for split in ("train", "dev", "test"):
+        rows = out / f"rows-{split}.jsonl"
+        keep = [l for l in rows.read_text().splitlines() if l.strip() and not json.loads(l)["source"].startswith("poptalk/")]
+        new = [l for l in (out / f"claude-{split}.jsonl").read_text().splitlines() if l.strip()]
+        rows.write_text("".join(l + "\n" for l in keep + new))
+        res[split] = (len(keep), len(keep) + len(new))
+    return res
+
+
 def main():
+    if "--merge-claude" in sys.argv:
+        out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT / "decider"
+        for split, (a, b) in merge_claude(out).items():
+            print(f"rows-{split}.jsonl: {a} non-poptalk lines -> {b}")
+        return
     from datasets import load_dataset
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=100000)

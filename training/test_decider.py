@@ -469,3 +469,16 @@ def test_build_scorer_contract(e2b, tmp_path):
     (p,), ch, rk = fn(req, 0), fn(req, 1), fn(req, 2)
     assert 0 < p < 1 and len(ch) == 2 and sum(ch) == pytest.approx(1, abs=1e-5) and len(rk) == 3
     assert sum(rk) != pytest.approx(1, abs=1e-3)  # rank: raw scores / T, not probabilities
+
+
+# --- merge-claude (#75 Task 3) ---
+def test_merge_claude_idempotent(tmp_path):
+    from decider_data import merge_claude
+    row = lambda i, src: json.dumps({"id": i, "group_id": i, "kind": "noul", "state": "s", "question": "q", "options": [], "target": [1.0], "source": src})
+    for sp in ("train", "dev", "test"):
+        (tmp_path / f"rows-{sp}.jsonl").write_text(row(f"x-{sp}", "pub") + "\n" + row("poptalk/old", "poptalk/echo") + "\n")
+        (tmp_path / f"claude-{sp}.jsonl").write_text(row(f"poptalk/echo/{sp}", "poptalk/echo") + "\n" + row("poptalk/term/1", "poptalk/term") + "\n")
+    assert merge_claude(tmp_path)["dev"] == (1, 3)
+    assert merge_claude(tmp_path)["dev"] == (1, 3)  # a rerun doesn't duplicate
+    ids = [json.loads(l)["id"] for l in (tmp_path / "rows-train.jsonl").read_text().splitlines()]
+    assert ids == ["x-train", "poptalk/echo/train", "poptalk/term/1"]

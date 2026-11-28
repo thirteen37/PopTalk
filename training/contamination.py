@@ -199,8 +199,29 @@ class Phrases:
         return bad
 
 
+def row_item(row: dict) -> dict:
+    """A decider row (#75) as a Checker item: its state is what the item says, its question and options are screen-like."""
+    return {"transcript": row["state"], "context": {"text": " ".join([row["question"], *row["options"]])}}
+
+
+def drop_rows(path: Path, checker: Checker | None = None) -> tuple[int, int]:
+    """Rewrites a rows file without the rows that share names, sentences or paraphrases with bench or held-out cases.
+    Returns (rows kept, rows dropped)."""
+    c = checker or Checker()
+    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    keep = [r for r in rows if not c.reason(row_item(r))]
+    path.write_text("".join(json.dumps(r) + "\n" for r in keep))
+    return len(keep), len(rows) - len(keep)
+
+
 def self_test():
     c = Checker()
+    import tempfile  # --rows: a row that says a bench name goes, an invented one stays
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "rows.jsonl"
+        mk = lambda i, state: json.dumps({"id": i, "kind": "noul", "state": state, "question": "q", "options": [], "target": [1.0]})
+        f.write_text(mk("a", "ping priya about the roster") + "\n" + mk("b", "tell the zeppelin crew about the roster") + "\n")
+        assert drop_rows(f, c) == (1, 1) and json.loads(f.read_text())["id"] == "b"
     cases = [json.loads(l) for l in BENCH.read_text().splitlines() if l.strip()]
     cases += [json.loads(l) for l in HELDOUT.read_text().splitlines() if l.strip()]
     for case in cases:  # every bench and held-out case must be caught by its own text
@@ -235,6 +256,11 @@ def self_test():
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--allow-phrases"]
+    if args[:1] == ["--rows"]:  # --rows FILE...: drop contaminated rows in place, print the counts
+        for f in args[1:]:
+            kept, dropped = drop_rows(Path(f))
+            print(f"{f}: {kept} kept, {dropped} dropped")
+        sys.exit(0)
     if not args:
         self_test()
         sys.exit(0)

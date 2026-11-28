@@ -6,6 +6,7 @@ import PoptalkSpeech
 // PoptalkDatagen: batch helpers for fine-tuning data (#21). JSONL in (stdin), JSONL out (stdout).
 //   transcribe [--cache DIR]  {id, speak, voice?, rate?, context?} → {id, raw, boosted}
 //       `say` → Parakeet TDT v2 → CTC boosting from the context's terms, as in the app; one model load.
+//   decisions --model claude-cli:MODEL [--per-call 50] [--calls 9] [--max-calls 120] [--out DIR]   (no stdin; Decisions.swift, #75)
 //   render                    {id, kind, transcript, selection?, context?, vocabulary?, cleanup?, target?} → {id, messages}
 //       The exact production chat (Prompts.dictation / Prompts.edit after Pipeline.stripHesitations; dictation
 //       also after Pipeline.dictationPrepass, through Pipeline.dictationMessages: short ones get no screen text, #124).
@@ -83,6 +84,11 @@ func emit(_ obj: some Encodable) {
     FileHandle.standardOutput.write(d + Data("\n".utf8))
 }
 
+if args.dropFirst().first == "decisions" {
+    do { try await decisions() } catch { fail(error) }
+    exit(0)
+}
+
 var items: [Item] = []
 while let line = readLine(strippingNewline: true) {
     guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
@@ -150,5 +156,5 @@ case "pipeline":
     } catch { fail(error) }
 
 default:
-    fail("usage: PoptalkDatagen render|transcribe|teach|pipeline [--model ID] [--cache DIR] < in.jsonl > out.jsonl")
+    fail("usage: PoptalkDatagen render|transcribe|teach|pipeline|decisions [--model ID] [--cache DIR] < in.jsonl > out.jsonl")
 }
