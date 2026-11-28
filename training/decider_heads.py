@@ -95,12 +95,12 @@ def _weights(nh: NoulHead, oh: OptionHead) -> dict:
     return {k: np.array(v, dtype=np.float32) for k, v in w.items()}
 
 
-def export(root: Path, nh: NoulHead, oh: OptionHead, base: str, layer, temperature: dict) -> Path:
+def export(root: Path, nh: NoulHead, oh: OptionHead, base: str, layer, temperature: dict, position: str = "marker") -> Path:
     d = Path(root) / f"decider-{base}-v1"
     d.mkdir(parents=True, exist_ok=True)
     save_file(_weights(nh, oh), str(d / "heads.safetensors"))
     (d / "config.json").write_text(json.dumps({
-        "base": BASE_IDS.get(base, base), "layer": layer, "marker": MARKER, "markerId": MARKER_ID, "head": "mlp" if oh.mlp else "linear",
+        "base": BASE_IDS.get(base, base), "layer": layer, "finalPosition": position, "marker": MARKER, "markerId": MARKER_ID, "head": "mlp" if oh.mlp else "linear",
         "temperature": {k: temperature[k] for k in KINDS}, "promptVersion": PROMPT_VERSION,
         "stateCap": STATE_CAP_TOKENS}, indent=1, ensure_ascii=False))
     return d

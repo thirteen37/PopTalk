@@ -216,7 +216,7 @@ def test_export_roundtrip(tmp_path, mlp):
     assert np.array_equal(np.array(nh(f)), np.array(nh2(f)))
     assert c["head"] == ("mlp" if mlp else "linear") and c["marker"] == MARKER and c["markerId"] == MARKER_ID
     assert c["promptVersion"] == "decider-v1" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "mlx-community/gemma-4-e2b-it-4bit"
-    assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final"
+    assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final" and c["finalPosition"] == "marker"
 
 
 def test_check_disjoint():
@@ -271,10 +271,10 @@ def test_main_end_to_end_mixed_kinds(tmp_path):
     split("train", 40, "t"), split("dev", 20, "d"), split("test", 8, "x")
     for head in ("linear", "mlp"):
         out = tmp_path / head
-        decider_train.main(["--data", str(tmp_path), "--out", str(out), "--head", head, "--steps", "120"])
+        decider_train.main(["--data", str(tmp_path), "--out", str(out), "--head", head, "--steps", "120", "--position", "last"])
         d = out / "decider-e2b-v1"
         c = _json.loads((d / "config.json").read_text())
-        assert c["head"] == head and set(c["temperature"]) == {"noul", "choice", "score", "rank"}
+        assert c["head"] == head and c["finalPosition"] == "last" and set(c["temperature"]) == {"noul", "choice", "score", "rank"}
         assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
         nh, oh, _ = load_heads(d)
         assert oh.mlp == (head == "mlp")
@@ -361,3 +361,97 @@ def test_to_rows_drops_non_english():
     assert to_rows({**COPA, "source": "multilingual/paws-x/de"}) == []
     assert to_rows({**COPA, "source": "language-identification"}) == []
     assert len(to_rows(COPA)) == 1
+
+
+# --- decider_features (#75 Task 4) ---
+needs_model = pytest.mark.skipif(not MODELS["e2b"].exists(), reason="E2B text-only copy absent")
+
+
+@pytest.fixture(scope="module")
+def e2b():
+    """GPU: these model tests switch MLX back to the GPU (conftest pins the CPU, where a forward takes minutes)."""
+    from decider_features import load
+    mx.set_default_device(mx.gpu)
+    yield load("e2b")
+    mx.set_default_device(mx.cpu)
+
+
+@needs_model
+def close(got, want, rel=0.03, cos=0.999):
+    """bf16 noise: cached and full prefills differ by a few ulps (mlx_lm's own cache path too: ~1 in logits up to 30)."""
+    g, w = (np.array(a.astype(mx.float16)).astype(np.float32) for a in (got, want))
+    c = (g * w).sum(1) / np.linalg.norm(g, axis=1) / np.linalg.norm(w, axis=1)
+    return np.abs(g - w).max() <= rel * np.abs(w).max() and c.min() >= cos
+
+
+def test_cached_prefix_matches_full_prefill(e2b):
+    from mlx_lm.models.cache import make_prompt_cache
+    from mlx_lm.models.gemma4_text import logit_softcap
+    from decider_features import boundary, copy_cache, hidden_at, prefill
+    model, tok = e2b
+    req = Request("The quarterly report is due Friday and the draft is half done.",
+                  [CH("send it now", "wait a day", "ask for help"), Question("score", "How urgent?", ["low", "mid", "high"])])
+    renders = [render(tok, req, 0), render(tok, req, 1)]
+    n = boundary(renders)
+    assert 0 < n <= min(m[0] for _, m in renders)
+    layers = [12, "final"]
+    cache = prefill(model, renders[0][0][:n], layers)
+    for ids, marks in renders:  # both from one prefix cache: question 1 must not leak into question 2's copy
+        pos = [*marks, len(ids) - 1]
+        got = hidden_at(model, ids[n:], [p - n for p in pos], layers, copy_cache(cache))
+        want = hidden_at(model, ids, pos, layers)
+        for l in layers:
+            assert got[l].shape == (len(pos), 1536) and close(got[l], want[l]), l
+        # exact against mlx_lm's own cached forward: same ops, so the logits at the read positions must match
+        ref_cache = make_prompt_cache(model)
+        model(mx.array(ids[:n])[None], cache=ref_cache)
+        ref = model(mx.array(ids[n:])[None], cache=ref_cache)[0]
+        allpos = hidden_at(model, ids[n:], list(range(len(ids) - n)), ["final"], copy_cache(cache))["final"]
+        mine = logit_softcap(model.final_logit_softcapping, model.model.embed_tokens.as_linear(allpos[None]))[0]
+        assert mx.abs(ref.astype(mx.float32) - mine.astype(mx.float32)).max().item() == 0
+
+
+def test_pick_variant_prefers_earliest_within_band():
+    from decider_features import pick_variant
+    assert pick_variant({(12, "marker"): 0.505, (24, "last"): 0.5, ("final", "last"): 0.49}) == (24, "last")
+    assert pick_variant({(12, "marker"): 0.52, (12, "last"): 0.515, ("final", "marker"): 0.5}) == ("final", "marker")
+    assert pick_variant({(18, "marker"): 0.5, (18, "last"): 0.505}) == (18, "marker")
+
+
+@needs_model
+def test_extract_shards_roundtrip(e2b, tmp_path):
+    import decider_features as F
+    model, tok = e2b
+    st = "Ship the patch tonight or wait for review."
+    rows = [{"id": "a", "group_id": "g", "kind": "choice", "state": st, "question": "Which?", "options": ["ship", "wait", "ask"],
+             "target": [.2, .5, .3], "source": "x"},
+            {"id": "b", "kind": "noul", "state": "Short note.", "question": "Is it short?", "options": [], "target": [.9], "source": "x"},
+            {"id": "c", "group_id": "g", "kind": "score", "state": st, "question": "How risky?", "options": ["low", "high"],
+             "target": [.4, .6], "source": "x"}]
+    (tmp_path / "rows-dev.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    args = ["--splits", "dev", "--layer", "12", "--position", "last", "--data", str(tmp_path), "--out", str(tmp_path)]
+    F.main(args)
+    shard = tmp_path / "e2b" / "dev-000.safetensors"
+    feats = load_features(tmp_path, "e2b", "dev", 12)
+    assert {i: len(o) for i, (o, _) in feats.items()} == {0: 3, 1: 0, 2: 2}
+    ids, marks = render(tok, Request(st, [Question("score", "How risky?", ["low", "high"])]), 0)
+    want = F.hidden_at(model, ids, [*marks[:-1], len(ids) - 1], [12])[12]
+    o, f = feats[2]  # row 2 went through the shared-state cache
+    assert close(mx.array(np.vstack([o, f])), want)
+    assert set(_json.loads((tmp_path / "e2b" / "index.json").read_text())["dev-000.safetensors"]["ids"]) == {"a", "b", "c"}
+    t = shard.stat().st_mtime_ns
+    F.main(args)  # resumable: an existing shard is skipped
+    assert shard.stat().st_mtime_ns == t
+
+
+@needs_model
+def test_build_scorer_contract(e2b, tmp_path):
+    from decider_eval import build_scorer
+    T = dict(noul=1., choice=2., score=1., rank=3.)
+    d = export(tmp_path, NoulHead(1536), OptionHead(1536), "e2b", 12, T, "last")
+    fn = build_scorer("e2b", d)
+    req = Request("Lunch at noon or one?", [Question("noul", "Is it about food?", []), CH("noon", "one"),
+                                             Question("rank", "Order them.", ["a", "b", "c"])])
+    (p,), ch, rk = fn(req, 0), fn(req, 1), fn(req, 2)
+    assert 0 < p < 1 and len(ch) == 2 and sum(ch) == pytest.approx(1, abs=1e-5) and len(rk) == 3
+    assert sum(rk) != pytest.approx(1, abs=1e-3)  # rank: raw scores / T, not probabilities

@@ -144,6 +144,7 @@ def main(argv=None):
     ap.add_argument("--base", default="e2b")
     ap.add_argument("--head", choices=["linear", "mlp"], default="linear")
     ap.add_argument("--layer", default="final")
+    ap.add_argument("--position", choices=["marker", "last"], default="marker")  # where the features' slot -1 was read
     ap.add_argument("--steps", type=int, default=2000)
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=ROOT)
@@ -162,7 +163,7 @@ def main(argv=None):
     T = calibrate(nh, oh, it["dev"])
     _, per = _loss(nh, oh, it["dev"])
     print({k: round(l.item(), 4) for k, (l, n) in per.items()}, "T", T)
-    print("wrote", export(a.out, nh, oh, a.base, layer, T))
+    print("wrote", export(a.out, nh, oh, a.base, layer, T, a.position))
 
 
 if __name__ == "__main__":

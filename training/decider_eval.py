@@ -2,8 +2,9 @@
 """Gate evaluation for the decision heads (#75, docs/plans/2026-11-29-decision-heads.md 5.6).
 
 Pure parts (ece, kendall_tau, auc, transfer_requests, gate_table) are tested on the CPU. report() and golden_scores()
-take an injected scorer `score_fn(request, qi) -> list[float]` of calibrated probabilities; the real scorer needs
-decider_features.hidden_at (Task 4) and is not built yet. Prints counts and metrics only, never pair texts.
+take an injected scorer `score_fn(request, qi) -> list[float]`: calibrated probabilities, except temperature-scaled raw
+scores for rank. build_scorer() is the real one (decider_features.hidden_at + the exported heads). Prints counts and
+metrics only, never pair texts.
 """
 import argparse
 import ast
@@ -104,7 +105,8 @@ def report(score_fn, term_path, fid_path, calib: dict) -> list[tuple]:
 
 
 def golden_scores(score_fn, golden_path, out_path) -> int:
-    """One line per golden line: {qi, probabilities, expected? (score), order? (rank)}, both computed here. Returns the line count."""
+    """One line per golden line: {qi, probabilities, expected? (score), order? (rank)}, both computed here. score_fn gives
+    probabilities, or temperature-scaled raw scores for rank (softmaxed here). Returns the line count."""
     n = 0
     with open(out_path, "w") as out:
         for line in Path(golden_path).read_text().splitlines():
@@ -124,8 +126,27 @@ def golden_scores(score_fn, golden_path, out_path) -> int:
     return n
 
 
-def build_scorer(base: str):
-    raise NotImplementedError("needs decider_features.hidden_at (Task 4)")
+def build_scorer(base: str, heads=None):
+    """score_fn over the exported heads (adapters/decider-<base>-v1 unless `heads` names a dir), read as in training:
+    h_<layer> at the option markers and at config finalPosition, rounded through fp16 like the shards."""
+    import mlx.core as mx
+    from decider_features import hidden_at, load
+    from decider_heads import load_heads
+    from decider_request import render
+    nh, oh, c = load_heads(heads or HERE.parent / "adapters" / f"decider-{base}-v1")
+    model, tok = load(base)
+    layer, T = c["layer"], c["temperature"]
+
+    def score(req, qi):
+        kind = req.questions[qi].kind
+        ids, marks = render(tok, req, qi)
+        fin = marks[-1] if c.get("finalPosition", "marker") == "marker" else len(ids) - 1
+        h = hidden_at(model, ids, [*marks[:-1], fin], [layer])[layer].astype(mx.float16).astype(mx.float32)
+        if kind == "noul":
+            return [mx.sigmoid(nh(h[None, -1]) / T["noul"]).item()]
+        s = oh(h[None, :-1], h[None, -1])[0] / T[kind]
+        return (s if kind == "rank" else mx.softmax(s)).tolist()
+    return score
 
 
 if __name__ == "__main__":
