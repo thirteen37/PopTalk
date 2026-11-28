@@ -29,6 +29,12 @@ KEEP_LICENSE = {"commercial"}
 MIN_LEAF = 30  # kit state leaves shorter than this are too generic to match on
 
 
+def is_english(source: str) -> bool:
+    """No per-row language field exists (checked the card, sources.yaml and the schema), so go by source name:
+    everything under multilingual/ (its en slices too) and language-identification are dropped."""
+    return not (source.startswith("multilingual/") or source == "language-identification")
+
+
 def norm_state(s: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", "", s.lower()).split())
 
@@ -44,6 +50,8 @@ def _list(v):
 
 def to_rows(r: dict) -> list[dict]:
     """One tasksource row -> [row], or [] when it fails validate or its target is not a distribution over the options."""
+    if not is_english(r["source"]):
+        return []
     try:
         opts = [str(o) for o in _list(r["options"])]
         target = [float(t) for t in _list(r["target"])]
@@ -119,7 +127,9 @@ def build(ds, split: str, n: int, seed: int, index: set[str]):
     meta = []
     for r in ds[split].select_columns(["id", "source", "kind", "license_use"]):
         lic[r["license_use"]] += 1
-        if r["license_use"] in KEEP_LICENSE:
+        if r["license_use"] in KEEP_LICENSE and not is_english(r["source"]):
+            lic["(non-English, licensed)"] += 1
+        elif r["license_use"] in KEEP_LICENSE:
             meta.append((r["source"], r["kind"], r["id"]))
     want = pick(meta, n, seed)
     rows = []

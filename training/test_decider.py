@@ -352,3 +352,10 @@ def test_golden_expected_and_order(tmp_path):
     assert a["expected"] == pytest.approx(1.75) and "order" not in a
     assert b["order"] == [1, 2, 0] and sum(b["probabilities"]) == pytest.approx(1) and "expected" not in b
     assert c["probabilities"] == [0.3, 0.7] and "order" not in c and "expected" not in c
+
+
+def test_to_rows_drops_non_english():
+    assert to_rows({**COPA, "source": "multilingual/xcopa/et"}) == []
+    assert to_rows({**COPA, "source": "multilingual/paws-x/en"}) == []  # English slice of a multilingual source: dropped with the rest
+    assert to_rows({**COPA, "source": "language-identification"}) == []
+    assert len(to_rows(COPA)) == 1
