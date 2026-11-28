@@ -398,9 +398,34 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
     #expect(r.modelAction == "correct")
 }
 
-@Test func changeEchoedByTheModelIsNotSpliced() async {
+@Test func changeEchoedByTheModelSplicesY() async {
     let r = await pipeline(reply: edit("replace", "change Tuesday to Thursday")).run(req("change Tuesday to Thursday", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Replaced"))
+}
+
+// #155: the reply is often the instruction, cleaned up; even as long as a short selection, it's never a result.
+@Test func echoedChangeOverAShortSelectionSplicesTheUtterancesY() async {
+    let r = await pipeline(reply: edit("correct", "Change Tuesday to Thursday."))
+        .run(req("change Tuesday to Thursday.", selection: "See you on Tuesday after lunch"))
+    #expect(r.outcome == .replaceSelection("See you on Thursday after lunch", label: "Corrected"))
+}
+
+@Test func echoedChangeOfWordNotInSelectionPastesNothing() async {
+    let r = await pipeline(reply: edit("edit", "Change Monday to Friday."))
+        .run(req("change Monday to Friday", selection: "See you on Tuesday after lunch"))
     #expect(r.outcome == .nothing)
+}
+
+@Test func echoedShouldBeSplicesTheUtterancesY() async {
+    let r = await pipeline(reply: edit("replace", "Noon should be one."))
+        .run(req("noon should be one", selection: "Lunch is at noon in the hall"))
+    #expect(r.outcome == .replaceSelection("Lunch is at one in the hall", label: "Replaced"))
+}
+
+@Test func fullReplyWithItsOwnShouldBeIsNotAnEcho() async {
+    let full = "The report should be done by Thursday."
+    let r = await pipeline(reply: edit("correct", full)).run(req("change Tuesday to Thursday", selection: "The report should be done by Tuesday."))
+    #expect(r.outcome == .replaceSelection(full, label: "Corrected"))
 }
 
 @Test func fullLengthCorrectPassesThrough() async {

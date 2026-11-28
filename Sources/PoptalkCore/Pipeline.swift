@@ -233,8 +233,8 @@ public struct Pipeline: Sendable {
         if action != .insertBefore, action != .insertAfter, Self.isBlank(edit.text) {
             return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
         }
-        if action == .correct || action == .replace {
-            guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection) else {
+        if action == .correct || action == .replace || action == .edit {
+            guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
             edit.text = text
@@ -408,12 +408,12 @@ extension Pipeline {
     }
 
     private static let change = try! NSRegularExpression(
-        pattern: #"^(?:.*?\b(?:change|changed|replace|replaced|swap|swapped)\s+(?:the\s+word\s+)?(.+?)\s+(?:to|with|into|for)|(.+?)\s+should\s+(?:be|say|read))\s+\S"#,
+        pattern: #"^(?:.*?\b(?:change|changed|replace|replaced|swap|swapped)\s+(?:the\s+word\s+)?(.+?)\s+(?:to|with|into|for)|(.+?)\s+should\s+(?:be|say|read))\s+(\S.*)$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
-    /// X in "change X to Y", "replace X with Y", "swap X for Y" or "X should be Y" (#155); nil when the utterance
-    /// isn't one, or X is the selection itself ("change this to French", "it should be shorter").
-    static func changeTarget(_ utterance: String) -> String? {
+    /// X and Y in "change X to Y", "replace X with Y", "swap X for Y" or "X should be Y" (#155); nil when the
+    /// utterance isn't one, or X is the selection itself ("change this to French", "it should be shorter").
+    static func changeParts(_ utterance: String) -> (x: String, y: String)? {
         let ns = utterance as NSString
         guard let m = change.firstMatch(in: utterance, range: NSRange(location: 0, length: ns.length)) else { return nil }
         let r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
@@ -421,25 +421,32 @@ extension Pipeline {
         let first = SpeechMetrics.words(x).first ?? ""
         let whole = ["this", "that", "it", "these", "those", "them", "everything", "all"].contains(first)
             || ["the selection", "the text"].contains(x.lowercased())
-        return x.isEmpty || whole ? nil : x
+        return x.isEmpty || whole ? nil : (x, trimmedSpan(ns.substring(with: m.range(at: 3))))
     }
 
-    /// #155: over a passage, "change X to Y" often comes back as just Y (as `correct`, or `replace`), which would
-    /// paste Y over the whole selection. A reply with fewer words than the selection keeps untouched is spliced in
-    /// place of X (every whole-word match, any case), the rest kept byte for byte. Nil, so nothing is pasted, when X
-    /// isn't in the selection or the reply is the instruction itself. Any other reply comes back as is.
+    private static func trimmedSpan(_ s: String) -> String {
+        s.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+    }
+
+    /// #155: over a passage, "change X to Y" often comes back as just Y (as `correct`, or `replace`), or as the
+    /// instruction itself, which would paste either over the whole selection. An echoed instruction (any action; its
+    /// X is the utterance's) puts the utterance's Y in place of X. Otherwise, with `shortReplies`, a reply with fewer
+    /// words than the selection keeps untouched goes in place of X. Either way every whole-word match of X, any
+    /// case, is replaced and the rest kept byte for byte; nil, so nothing is pasted, when X isn't in the selection.
+    /// Any other reply comes back as is.
     /// ponytail: a reply that also repeats a word next to X ("on Thursday") doubles it; align the reply to the
     /// selection if that shows up.
-    static func spliceChange(_ reply: String, utterance: String, selection: String) -> String? {
-        guard let x = changeTarget(utterance),
-              SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
+    static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
+        guard let said = changeParts(utterance) else { return reply }
+        let echo = changeParts(reply).map { $0.x.caseInsensitiveCompare(said.x) == .orderedSame } ?? false
+        let x = said.x
+        guard echo || shortReplies && SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
         else { return reply }
-        guard changeTarget(reply) == nil else { return nil }
         let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
                                             options: .caseInsensitive)
         let all = NSRange(location: 0, length: (selection as NSString).length)
-        guard word.firstMatch(in: selection, range: all) != nil else { return nil }
-        let y = reply.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+        let y = echo ? said.y : trimmedSpan(reply)
+        guard word.firstMatch(in: selection, range: all) != nil, !y.isEmpty else { return nil }
         return word.stringByReplacingMatches(in: selection, range: all, withTemplate: NSRegularExpression.escapedTemplate(for: y))
     }
 
