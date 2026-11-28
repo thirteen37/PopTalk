@@ -284,3 +284,54 @@ def test_main_end_to_end_mixed_kinds(tmp_path):
     (tmp_path / "rows-test.jsonl").write_text(_json.dumps(bad))
     with pytest.raises(ValueError):
         decider_train.main(["--data", str(tmp_path), "--out", str(tmp_path / "z"), "--steps", "1"])
+
+
+# --- decider_eval (#75 Task 6) ---
+from decider_eval import auc, ece, gate_table, golden_scores, kendall_tau, report, transfer_requests, transfer_labels  # noqa: E402
+
+TRAIN = Path(__file__).parent
+
+
+def test_ece_perfect_is_zero():
+    assert ece([1.0, 0.0, 1.0, 0.0], [1, 0, 1, 0]) == 0
+
+
+def test_ece_known_case():
+    assert ece([0.8] * 10, [1] * 5 + [0] * 5) == pytest.approx(0.3)
+
+
+def test_kendall_tau_reversed_is_minus_one():
+    assert kendall_tau([1, 2, 3, 4], [4, 3, 2, 1]) == -1 and kendall_tau([1, 2, 3], [5, 6, 7]) == 1
+
+
+def test_auc_basic():
+    assert auc([0.9, 0.8, 0.2, 0.1], [1, 1, 0, 0]) == 1 and auc([0.5, 0.5], [1, 0]) == 0.5
+
+
+def test_transfer_requests_counts():
+    t = transfer_requests(TRAIN / "term_pairs_heldout.jsonl")
+    f = transfer_requests(TRAIN / "fidelity_pairs_heldout.jsonl")
+    assert len(t) == 73 and len(f) == 77 * 3
+    assert all(r.questions[0].kind == "noul" for r in t + f)
+    assert len(transfer_labels(TRAIN / "term_pairs_heldout.jsonl")) == 73
+    assert len(transfer_labels(TRAIN / "fidelity_pairs_heldout.jsonl")) == 231
+
+
+def test_gate_table_pass_fail():
+    rows = gate_table({"choice": 0.02, "noul": 0.09}, ([0.9, 0.8, 0.1], [1, 1, 0]), ([0.9, 0.1], [1, 0]))
+    ok = {r[0]: r[3] for r in rows}
+    assert ok["ECE choice"] and not ok["ECE noul"] and ok["term AUC"] and ok["term precision@0.5"]
+    assert ok["term recall@0.5"] and ok["fidelity AUC"]
+    bad = {r[0]: r[3] for r in gate_table({}, ([0.4, 0.6], [1, 0]), ([0.4, 0.6], [1, 0]))}
+    assert not bad["term AUC"] and not bad["fidelity AUC"]
+
+
+def test_report_and_golden_with_fake_scorer(tmp_path, capsys):
+    fake = lambda req, qi: [0.5] * max(1, len(req.questions[qi].options))
+    calib = {"noul": ([0.5, 0.5], [1, 0])}
+    assert report(fake, TRAIN / "term_pairs_heldout.jsonl", TRAIN / "fidelity_pairs_heldout.jsonl", calib) is not None
+    assert "FAIL" in capsys.readouterr().out
+    out = tmp_path / "g.jsonl"
+    n = golden_scores(fake, GOLDEN, out)
+    rows = [json.loads(l) for l in out.read_text().splitlines()]
+    assert n == len(rows) > 0 and rows[0]["qi"] == 0 and rows[0]["probabilities"]
