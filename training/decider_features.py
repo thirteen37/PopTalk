@@ -13,8 +13,8 @@ after the generation prompt ("last"). --sweep writes every (layer, position) var
 
 Groups: rows sharing a group_id share a state. Each group's cache boundary is the longest common token prefix of its
 full renders (the chat template closes the user turn, so a prefix render is not a token prefix), cut before any marker;
-it is prefilled once and copied per question. Option order: rows of a claude-* split are rendered with one permutation
-seeded by row id (choice and rank only, never score); --two-orders also writes rev-test shards with choice and rank
+it is prefilled once and copied per question. Option order: Claude-written rows (source poptalk/*, merged into the
+rows files) are rendered with one permutation seeded by row id (choice and rank only, never score); --two-orders also writes rev-test shards with choice and rank
 options reversed. Prints counts and timings only, never texts.
 """
 import argparse
@@ -104,22 +104,23 @@ def boundary(renders) -> int:
     return min(len(os.path.commonprefix([ids for ids, _ in renders])), *(m[0] for _, m in renders))
 
 
-def order(row, permute: bool, reverse: bool) -> list[int]:
+def order(row, reverse: bool) -> list[int]:
+    """Rendered position -> original option index. Tasksource rows carry their own permutations."""
     perm = list(range(len(row["options"])))
     if row["kind"] in PERMUTED:
-        if permute:
+        if row["source"].startswith("poptalk/"):
             random.Random(row["id"]).shuffle(perm)
         if reverse:
             perm.reverse()
     return perm
 
 
-def features(model, tok, group, layers, permute=False, reverse=False):
+def features(model, tok, group, layers, reverse=False):
     """group: [(row index, row)] sharing a state. Yields (row index, slots, {layer: fp16 [n_opts + 2, H]}): the option
     markers, then the final marker, then the last prompt token."""
     rendered = []
     for r, row in group:
-        perm = order(row, permute, reverse)
+        perm = order(row, reverse)
         q = Question(row["kind"], row["question"], [row["options"][p] for p in perm])
         rendered.append((r, perm, render(tok, Request(row["state"], [q]), 0)))
     n = boundary([x for *_, x in rendered]) if len(group) > 1 else 0
@@ -159,7 +160,7 @@ def select(rows, limit=None) -> list[list[int]]:
     return out
 
 
-def extract(model, tok, rows, groups, split, variants, dirs, name="", permute=False, reverse=False):
+def extract(model, tok, rows, groups, split, variants, dirs, name="", reverse=False):
     """variants: [(layer, position)]; dirs: {variant: dir}. Writes <name><split>-NNN shards of SHARD_ROWS rows each."""
     layers = sorted({l for l, _ in variants}, key=lambda l: 10**9 if l == "final" else l)
     flat = [i for g in groups for i in g]
@@ -177,7 +178,7 @@ def extract(model, tok, rows, groups, split, variants, dirs, name="", permute=Fa
         for i in chunk:
             by_group.setdefault(rows[i].get("group_id") or f"row:{i}", []).append((i, rows[i]))
         for group in by_group.values():
-            for r, perm, h in features(model, tok, group, layers, permute, reverse):
+            for r, perm, h in features(model, tok, group, layers, reverse):
                 for l, p in variants:
                     H, R, S, I, O = acc[(l, p)]
                     I.append(rows[r]["id"]), O.append(len(R))
@@ -260,7 +261,7 @@ def main(argv=None):
         rows = _read(a.data, s)
         groups = select(rows, a.limit)
         print(f"{s}: {sum(map(len, groups))} rows in {len(groups)} groups", flush=True)
-        extract(model, tok, rows, groups, s, variants, dirs, permute=s.startswith("claude"))
+        extract(model, tok, rows, groups, s, variants, dirs)
         if a.two_orders and s == "test":
             rev = [[i for i in g if rows[i]["kind"] in PERMUTED] for g in groups]
             extract(model, tok, rows, [g for g in rev if g], s, variants, dirs, name="rev-", reverse=True)

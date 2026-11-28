@@ -364,7 +364,9 @@ def test_to_rows_drops_non_english():
 
 
 # --- decider_features (#75 Task 4) ---
-needs_model = pytest.mark.skipif(not MODELS["e2b"].exists(), reason="E2B text-only copy absent")
+def needs_model(f):
+    """Loads E2B on the GPU; deselect with -m "not model"."""
+    return pytest.mark.model(pytest.mark.skipif(not MODELS["e2b"].exists(), reason="E2B text-only copy absent")(f))
 
 
 @pytest.fixture(scope="module")
@@ -376,7 +378,6 @@ def e2b():
     mx.set_default_device(mx.cpu)
 
 
-@needs_model
 def close(got, want, rel=0.03, cos=0.999):
     """bf16 noise: cached and full prefills differ by a few ulps (mlx_lm's own cache path too: ~1 in logits up to 30)."""
     g, w = (np.array(a.astype(mx.float16)).astype(np.float32) for a in (got, want))
@@ -384,6 +385,7 @@ def close(got, want, rel=0.03, cos=0.999):
     return np.abs(g - w).max() <= rel * np.abs(w).max() and c.min() >= cos
 
 
+@needs_model
 def test_cached_prefix_matches_full_prefill(e2b):
     from mlx_lm.models.cache import make_prompt_cache
     from mlx_lm.models.gemma4_text import logit_softcap
@@ -409,6 +411,18 @@ def test_cached_prefix_matches_full_prefill(e2b):
         allpos = hidden_at(model, ids[n:], list(range(len(ids) - n)), ["final"], copy_cache(cache))["final"]
         mine = logit_softcap(model.final_logit_softcapping, model.model.embed_tokens.as_linear(allpos[None]))[0]
         assert mx.abs(ref.astype(mx.float32) - mine.astype(mx.float32)).max().item() == 0
+
+
+def test_order_permutes_poptalk_choice_rows_only():
+    from decider_features import order
+    row = lambda kind, src, i="r1": {"id": i, "kind": kind, "source": src, "options": list("abcdefgh")}
+    p = order(row("choice", "poptalk/edit"), False)
+    assert p != list(range(8)) and sorted(p) == list(range(8)) and p == order(row("choice", "poptalk/edit"), False)
+    assert p != order(row("choice", "poptalk/edit", "r2"), False)  # seeded by id
+    assert order(row("rank", "poptalk/x"), False) != list(range(8))
+    assert order(row("score", "poptalk/x"), False) == list(range(8)) == order(row("choice", "ai2_arc"), False)
+    assert order(row("score", "poptalk/x"), True) == list(range(8))  # a score scale is never reordered
+    assert order(row("choice", "ai2_arc"), True) == list(range(8))[::-1] and order(row("choice", "poptalk/edit"), True) == p[::-1]
 
 
 def test_pick_variant_prefers_earliest_within_band():
