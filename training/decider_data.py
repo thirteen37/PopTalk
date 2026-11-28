@@ -31,8 +31,11 @@ MIN_LEAF = 30  # kit state leaves shorter than this are too generic to match on
 
 def is_english(source: str) -> bool:
     """No per-row language field exists (checked the card, sources.yaml and the schema), so go by source name:
-    everything under multilingual/ (its en slices too) and language-identification are dropped."""
-    return not (source.startswith("multilingual/") or source == "language-identification")
+    everything under multilingual/ is dropped except slices whose last path part is en or eng, and so is
+    language-identification."""
+    if source.startswith("multilingual/"):
+        return source.rsplit("/", 1)[-1] in ("en", "eng")
+    return source != "language-identification"
 
 
 def norm_state(s: str) -> str:

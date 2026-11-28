@@ -356,6 +356,8 @@ def test_golden_expected_and_order(tmp_path):
 
 def test_to_rows_drops_non_english():
     assert to_rows({**COPA, "source": "multilingual/xcopa/et"}) == []
-    assert to_rows({**COPA, "source": "multilingual/paws-x/en"}) == []  # English slice of a multilingual source: dropped with the rest
+    assert len(to_rows({**COPA, "source": "multilingual/paws-x/en"})) == 1  # English slices are kept
+    assert len(to_rows({**COPA, "source": "multilingual/NusaX-senti/eng"})) == 1
+    assert to_rows({**COPA, "source": "multilingual/paws-x/de"}) == []
     assert to_rows({**COPA, "source": "language-identification"}) == []
     assert len(to_rows(COPA)) == 1
