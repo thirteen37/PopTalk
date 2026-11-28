@@ -968,5 +968,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        // macOS 14+ may decline the cooperative activate() when PopTalk isn't
+        // active (opened from the status-bar menu, #96), leaving the window
+        // behind the frontmost app; orderFrontRegardless raises it anyway (#153).
+        settingsWindow?.orderFrontRegardless()
     }
 }
