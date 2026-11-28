@@ -32,7 +32,7 @@ Non-goals:
 - Replacing the fidelity probe, the term check or the skip gate in this project. Those are later fine-tunes, each with its own bench and replay.
 - Changing the cleanup model or its prompts.
 - More than 20 options per decision. Jev degrades past 20; Decision Index's 32-candidate ranking sets are evaluated anyway (§5.6).
-- Text generation, vision decisions, and several questions per prefill. A multi-question request runs as one prefill per question.
+- Text generation and vision decisions.
 
 Anti-goals (it fails even if it technically works when):
 - **It slows dictation:** a decision costs noticeably more than today's yes/no probe, about 60 ms on the Swift path.
@@ -54,7 +54,7 @@ Anti-goals (it fails even if it technically works when):
   - A non-speculative generation in flight makes the decision wait. That shouldn't happen given the pipeline order, so it's logged as a bug if it does.
   - The adapter is restored with `defer`, even on error.
 - **The model reads left to right only.** That keeps the shipped model unchanged. In a request, everything an option or the answer depends on comes before it.
-- **No reuse of the dictation's KV cache.** Decision prompts have their own format, so it wouldn't match anyway. Decisions may cache their own shared instruction text, as the `scores` cache does today.
+- **No reuse of the dictation's KV cache.** It was computed with v7 loaded, and keys and values from adapter weights aren't valid for base-weight decisions, even on the same text. Decisions keep their own cache instead (§5.5).
 - **Training data** (owner, 2026-11-29):
   - Public human-labelled data is allowed for the generic decider, mainly `tasksource/tasksource-jev-typed-decisions`.
   - Claude writes only the PopTalk-shaped decisions, through `claude -p` and never Gemma or templates.
@@ -101,6 +101,8 @@ This is a sketch; the exact text is the builder's.
 - **Option order is shuffled in training**, with tasksource's permutations plus our own. Whether averaging the forward and reversed orders at run time is worth it is measured, not assumed.
 - **Long states are capped.** The builder picks the cap from the length distribution, around 1–2k tokens, by truncating from the middle. The cap counts towards Decision Index coverage.
 
+**Several questions about one state.** A request can carry one `state` and several questions (Jev and Decision Index requests already do). The state is prefilled once and cached. Each question's suffix (question, options, markers) is prefilled on a copy of that cache, so the markers sit in the suffix and the heads work unchanged.
+
 ### 5.2 Heads
 
 Two heads per base model. Each is a linear layer, or a small MLP if the dev split shows it helps, at most about 1M parameters.
@@ -114,7 +116,7 @@ Which hidden-state layer: the builder picks it on a dev split of about 20k rows,
 
 ### 5.3 Training
 
-1. **Extract features** (`training/decider_features.py`). One `mlx_lm` prefill per row on the vanilla base saves hidden states at the markers.
+1. **Extract features** (`training/decider_features.py`). One `mlx_lm` prefill per row on the vanilla base saves hidden states at the markers. Rows that share a tasksource `group_id` share a state, so the state is prefilled once per group and cached.
    - Run the layer sweep on the 20k dev subset, extracting several layers.
    - Then extract the full set at the chosen layer, separately for E2B and E4B.
    - Storage is fp16 under `training/out/decider/`, about 1–2 GB for E2B at 100k rows.
@@ -162,6 +164,11 @@ Later use cases repeat steps 1 to 4 on their own data. Each starts from the gene
 - **Bypass and concurrency:** as in §3. Behind a decider lock, cancel and await any speculative preview, unload v7, prefill, then restore v7 with `defer`.
   - If unload/load costs more than about 5 ms, fall back to a per-layer flag that skips the LoRA path, under the same lock.
   - E4B has no adapter to bypass.
+- **Prompt cache:** the decider owns a `PrefixCache` on base weights, separate from v7's. It takes snapshots at the end of each kind's system instruction and at the end of the state.
+  - That serves several questions about one state, the second option order, and repeated instruction text.
+  - The existing class handles trimming the sliding-window layers, so the copied forward pass must take a KV cache.
+  - The speed gates in §5.6 are measured with the cache cold.
+  - Later, not in this project: prefilling the decision state while the dictation key is held (as #139 does for cleanup), taking turns with v7's hold prefill under the decider lock.
 - **Parity test:** the same requests in Python and Swift agree within a small tolerance.
 - **App wiring:** none in this project beyond what `PoptalkBench` needs.
 
@@ -203,7 +210,7 @@ Then stop and report. Adding a LoRA under the heads is a new decision for the ow
 - The concurrency rule in §3: cancel speculative previews, wait for anything else.
 - The gate bars in §5.6, and the stop rule.
 - The Decision Index is reported, not gated.
-- One question per prefill.
+- Several questions about one state, with the state cached once.
 - Heads committed under `adapters/`; public data never committed.
 - No app wiring.
 
