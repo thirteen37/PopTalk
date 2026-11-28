@@ -17,6 +17,7 @@ from decider_request import MARKER, MARKER_ID, PROMPT_VERSION, STATE_CAP_TOKENS
 
 NEG = -1e9
 EMD_WEIGHT = 0.5
+BASE_IDS = {"e2b": "mlx-community/gemma-4-e2b-it-4bit", "e4b": "mlx-community/gemma-4-e4b-it-4bit"}  # alias -> ModelSettings id
 KINDS = ("noul", "choice", "score", "rank")
 
 
@@ -99,7 +100,7 @@ def export(root: Path, nh: NoulHead, oh: OptionHead, base: str, layer, temperatu
     d.mkdir(parents=True, exist_ok=True)
     save_file(_weights(nh, oh), str(d / "heads.safetensors"))
     (d / "config.json").write_text(json.dumps({
-        "base": base, "layer": layer, "marker": MARKER, "markerId": MARKER_ID, "head": "mlp" if oh.mlp else "linear",
+        "base": BASE_IDS.get(base, base), "layer": layer, "marker": MARKER, "markerId": MARKER_ID, "head": "mlp" if oh.mlp else "linear",
         "temperature": {k: temperature[k] for k in KINDS}, "promptVersion": PROMPT_VERSION,
         "stateCap": STATE_CAP_TOKENS}, indent=1, ensure_ascii=False))
     return d

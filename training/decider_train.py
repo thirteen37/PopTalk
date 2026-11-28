@@ -42,9 +42,9 @@ def load_features(root: Path, base: str, split: str, layer) -> dict[int, tuple[n
             parts.setdefault(r, {})[s] = h
     out = {}
     for r, d in parts.items():
-        n = max(d) + 1
+        n = max(d) + 1  # a noul row has only the final marker: n == 0
         if -1 in d and all(i in d for i in range(n)):
-            out[r] = (np.stack([d[i] for i in range(n)]), d[-1])
+            out[r] = (np.stack([d[i] for i in range(n)]) if n else np.zeros((0, d[-1].shape[0]), np.float32), d[-1])
     return out
 
 
@@ -67,7 +67,7 @@ def _loss(nh, oh, items):
         if not sub:
             continue
         o, f, t, m = _batch(sub) if k != "noul" else (None, mx.array(np.stack([i["fin"] for i in sub])),
-                                                      mx.array([i["t"][0] for i in sub]), None)
+                                                      mx.array(np.array([i["t"][0] for i in sub], np.float32)), None)
         l = noul_loss(nh(f), t) if k == "noul" else LOSS[k](oh(o, f), t, m)
         total = total + l * len(sub)
         per[k] = (l, len(sub))
@@ -139,7 +139,7 @@ def calibrate(nh, oh, dev) -> dict:
     return T
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="e2b")
     ap.add_argument("--head", choices=["linear", "mlp"], default="linear")
@@ -149,13 +149,14 @@ def main():
     ap.add_argument("--out", type=Path, default=ROOT)
     # ponytail: the owner forbids GPU use for now, so CPU is the default; pass --no-cpu once GPU use is allowed
     ap.add_argument("--cpu", action=argparse.BooleanOptionalAction, default=True)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.cpu:
         mx.set_default_device(mx.cpu)
     layer = int(a.layer) if a.layer.isdigit() else a.layer
-    rows = {s: [json.loads(l) for l in (a.data / f"rows-{s}.jsonl").open()] for s in ("train", "dev")}
-    check_disjoint(rows["train"], rows["dev"])
-    it = {s: _items(rows[s], load_features(a.data, a.base, s, layer)) for s in rows}
+    rows = {s: [json.loads(l) for l in (a.data / f"rows-{s}.jsonl").open()] for s in ("train", "dev", "test")}
+    for s in ("dev", "test"):
+        check_disjoint(rows["train"], rows[s])
+    it = {s: _items(rows[s], load_features(a.data, a.base, s, layer)) for s in ("train", "dev")}
     H = it["train"][0]["fin"].shape[0]
     nh, oh = fit(it["train"], it["dev"], H, a.head == "mlp", a.steps)
     T = calibrate(nh, oh, it["dev"])

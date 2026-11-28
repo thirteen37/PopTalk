@@ -215,7 +215,7 @@ def test_export_roundtrip(tmp_path, mlp):
     assert np.array_equal(np.array(oh(x, f)), np.array(oh2(x, f)))
     assert np.array_equal(np.array(nh(f)), np.array(nh2(f)))
     assert c["head"] == ("mlp" if mlp else "linear") and c["marker"] == MARKER and c["markerId"] == MARKER_ID
-    assert c["promptVersion"] == "decider-v1" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "e2b"
+    assert c["promptVersion"] == "decider-v1" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "mlx-community/gemma-4-e2b-it-4bit"
     assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final"
 
 
@@ -237,11 +237,50 @@ def test_load_features_synthetic_shards(tmp_path):
     def shard(n, row, slot, h):
         save_file({"h_20": h.astype(np.float16),
                   "row": np.array(row, np.int32), "slot": np.array(slot, np.int32)}, str(d / f"train-{n:03d}.safetensors"))
-    h = np.arange(5 * H, dtype=np.float32).reshape(5, H)
+    h = np.arange(6 * H, dtype=np.float32).reshape(6, H)
     shard(0, [0, 0, 0, 1], [1, 0, -1, 0], h[:4])
-    shard(1, [1, 1], [1, -1], h[3:5])
+    shard(1, [1, 1, 2], [1, -1, -1], h[3:6])
     feats = load_features(tmp_path, "e2b", "train", 20)
     o0, f0 = feats[0]
     assert np.array_equal(o0, h[[1, 0]]) and np.array_equal(f0, h[2])
     o1, f1 = feats[1]
     assert np.array_equal(o1, h[[3, 3]]) and np.array_equal(f1, h[4])
+    o2, f2 = feats[2]  # noul row: only the final marker
+    assert o2.shape == (0, H) and np.array_equal(f2, h[5])
+
+
+def test_main_end_to_end_mixed_kinds(tmp_path):
+    import decider_train
+    rng = np.random.default_rng(2)
+    H = 6
+    kinds = [("noul", 0, [0.7]), ("choice", 3, [.2, .5, .3]), ("score", 4, [.1, .2, .3, .4]), ("rank", 3, [.5, .3, .2])]
+    (tmp_path / "e2b").mkdir()
+    def split(name, n, ids):
+        rows, rs, sl, hs = [], [], [], []
+        for i in range(n):
+            k, no, tg = kinds[i % 4]
+            rows.append({"id": f"{ids}{i}", "group_id": f"g{ids}{i}", "kind": k, "state": "s", "question": "q",
+                         "options": [f"o{j}" for j in range(no)], "target": tg, "source": "x"})
+            for j in [*range(no), -1]:
+                rs.append(i), sl.append(j), hs.append(rng.normal(size=H))
+        (tmp_path / f"rows-{name}.jsonl").write_text("\n".join(_json.dumps(r) for r in rows))
+        if name != "test":
+            save_file({"h_final": np.array(hs, np.float16), "row": np.array(rs, np.int32), "slot": np.array(sl, np.int32)},
+                      str(tmp_path / "e2b" / f"{name}-000.safetensors"))
+        return rows
+    split("train", 40, "t"), split("dev", 20, "d"), split("test", 8, "x")
+    for head in ("linear", "mlp"):
+        out = tmp_path / head
+        decider_train.main(["--data", str(tmp_path), "--out", str(out), "--head", head, "--steps", "120"])
+        d = out / "decider-e2b-v1"
+        c = _json.loads((d / "config.json").read_text())
+        assert c["head"] == head and set(c["temperature"]) == {"noul", "choice", "score", "rank"}
+        assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
+        nh, oh, _ = load_heads(d)
+        assert oh.mlp == (head == "mlp")
+    # a test row sharing a group_id with train fails loudly
+    bad = _json.loads((tmp_path / "rows-test.jsonl").read_text().splitlines()[0])
+    bad["group_id"] = "gt0"
+    (tmp_path / "rows-test.jsonl").write_text(_json.dumps(bad))
+    with pytest.raises(ValueError):
+        decider_train.main(["--data", str(tmp_path), "--out", str(tmp_path / "z"), "--steps", "1"])
