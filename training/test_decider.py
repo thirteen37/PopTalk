@@ -101,3 +101,44 @@ def test_golden_file_matches(tok):
         cap = r.get("cap", STATE_CAP_TOKENS)
         assert build_messages(req, r["qi"], tok, cap) == r["messages"]
         assert render(tok, req, r["qi"], cap) == (r["ids"], r["marker_positions"])
+
+
+# --- decider_data (Task 2) ---
+from decider_data import norm_state, to_rows, drop_overlap  # noqa: E402
+
+COPA = {"state": "The girl kept talking to her friend. What was the cause of this?", "kind": "choice",
+        "options": "['Her friend sat next to her at lunch.', 'Her friend forgot to bring his lunch.']", "target": "[1.0, 0.0]",
+        "question": "Select the option that best answers the question.", "source": "balanced-copa", "id": "c:train:1",
+        "group_id": "c:train:1", "license_use": "commercial"}
+
+
+def test_norm_state_collapses_case_space_punct():
+    assert norm_state("Hello,  World!") == norm_state("hello world")
+
+
+def test_to_rows_keeps_soft_targets():
+    (r,) = to_rows(COPA)
+    assert r["target"] == [1.0, 0.0] and r["kind"] == "choice" and len(r["options"]) == 2 and r["source"] == "balanced-copa"
+    (s,) = to_rows({**COPA, "kind": "score", "options": "['a', 'b', 'c']", "target": "[0.0, 0.25, 0.75]"})
+    assert s["target"] == [0.0, 0.25, 0.75]
+    (n,) = to_rows({**COPA, "kind": "noul", "options": "[]", "target": "[0.166]"})
+    assert n["target"] == [0.166] and n["options"] == []
+
+
+def test_to_rows_drops_invalid():
+    assert to_rows({**COPA, "options": "['only one']", "target": "[1.0]"}) == []
+    assert to_rows({**COPA, "target": "[0.3, 0.3]"}) == []
+
+
+def test_overlap_drop():
+    rows = [to_rows(COPA)[0], to_rows({**COPA, "state": "Other state."})[0]]
+    kept, n = drop_overlap(rows, {norm_state("the girl kept talking to her friend what was the cause of this")})
+    assert [r["state"] for r in kept] == ["Other state."] and n == 1
+
+
+def test_pick_cap_and_pick():
+    from decider_data import pick, pick_cap
+    assert pick_cap([100] * 95 + [5000] * 5) == 256 and pick_cap([700] * 10) == 768 and pick_cap([9000] * 10) == 2048
+    meta = [("a", "choice", f"a{i}") for i in range(1000)] + [("b", "noul", f"b{i}") for i in range(50)]
+    got = pick(meta, 2000, 1)  # per-source cap 60: the 50-row source is kept whole, the 1000-row one is cut to 60
+    assert sum(i[0] == "b" for i in got) == 50 and sum(i[0] == "a" for i in got) == 60

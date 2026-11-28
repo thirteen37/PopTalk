@@ -18,8 +18,8 @@ from typing import Literal
 PROMPT_VERSION = "decider-v1"
 MARKER = "⟦"
 MARKER_ID = 254634  # one token in both the E2B and E4B tokenizers; asserted below when the copies exist
-# ponytail: 1536 is a guess; revisit from the tasksource length distribution (Task 2).
-STATE_CAP_TOKENS = 1536
+# Measured on 5k tasksource train states (E2B tokens): p50 47, p90 487, p95 775, p99 2252; 1024 is the smallest multiple of 256 covering 95%.
+STATE_CAP_TOKENS = 1024
 MODELS = {m: Path.home() / f"Library/Application Support/Poptalk/models/gemma-4-{m}-it-4bit-text" for m in ("e2b", "e4b")}
 SYSTEM = ("You make one decision about the text in <state>. Read the <question>, then each <option>; "
           f"a marker follows every option and a final marker closes the request.")
