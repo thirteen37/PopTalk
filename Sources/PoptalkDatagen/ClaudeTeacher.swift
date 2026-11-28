@@ -45,6 +45,9 @@ struct CLIError: Error, CustomStringConvertible { var description: String }
     p.environment = env
     let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
     (p.standardInput, p.standardOutput, p.standardError) = (stdin, stdout, stderr)
+    // Not waitUntilExit: on a cooperative thread it once never returned after the child had exited and been reaped.
+    let exit = AsyncStream.makeStream(of: Int32.self)
+    p.terminationHandler = { exit.continuation.yield($0.terminationStatus); exit.continuation.finish() }
     try p.run()
     async let out = Task.detached { stdout.fileHandleForReading.readDataToEndOfFile() }.value
     async let err = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
@@ -52,13 +55,14 @@ struct CLIError: Error, CustomStringConvertible { var description: String }
     try? stdin.fileHandleForWriting.close()
     let killer = Task.detached { try await Task.sleep(for: .seconds(900)); p.terminate() }
     let (o, e) = await (out, err)
-    p.waitUntilExit()
+    var status: Int32 = -1
+    for await s in exit.stream { status = s }
     killer.cancel()
-    guard p.terminationStatus == 0,
+    guard status == 0,
           let env = try? JSONSerialization.jsonObject(with: o) as? [String: Any], env["is_error"] as? Bool != true,
           let result = env["result"] as? String else {
         let msg = (try? JSONSerialization.jsonObject(with: o) as? [String: Any])?["result"] as? String
-        throw CLIError(description: "claude exit \(p.terminationStatus): \((msg ?? String(decoding: e, as: UTF8.self)).prefix(300))")
+        throw CLIError(description: "claude exit \(status): \((msg ?? String(decoding: e, as: UTF8.self)).prefix(300))")
     }
     let u = env["usage"] as? [String: Any] ?? [:]
     let n = { (k: String) in u[k] as? Int ?? 0 }
