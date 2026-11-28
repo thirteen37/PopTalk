@@ -71,3 +71,34 @@ private let t0 = Date(timeIntervalSince1970: 1000)
         #expect(ins.backspaces(frontmost: 42, keyDowns: 7, now: t0 + 1) == nil)
     }
 }
+
+@Test func overridesBeatTheListAndDetection() {
+    let o = ["com.apple.Terminal": false, "com.example.Shell": true]
+    #expect(!Terminal.isTerminal("com.apple.Terminal", overrides: o, detected: true))  // a removed built-in
+    #expect(Terminal.isTerminal("com.example.Shell", overrides: o, detected: false))  // user-added
+    #expect(Terminal.isTerminal("com.googlecode.iterm2", overrides: o, detected: false))  // built-in
+    #expect(Terminal.isTerminal("com.example.Vt", overrides: o, detected: true))  // detected
+    #expect(!Terminal.isTerminal("com.example.Editor", overrides: o, detected: false))
+    #expect(!Terminal.isTerminal("com.example.Vt", overrides: ["com.example.Vt": false], detected: true))  // a removed detected app
+}
+
+@Test func overridesStoreOnlyChanges() {
+    let d = UserDefaults(suiteName: "poptalk-test-\(UUID())")!
+    #expect(Terminal.overrides(d).isEmpty)  // the built-in list isn't copied in
+    Terminal.set("com.apple.Terminal", false, in: d)
+    Terminal.set("com.example.Shell", true, in: d)
+    #expect(Terminal.overrides(d) == ["com.apple.Terminal": false, "com.example.Shell": true])
+    Terminal.set("com.apple.Terminal", true, in: d)  // a built-in added back is the default again
+    #expect(Terminal.overrides(d) == ["com.example.Shell": true])
+    #expect(Terminal.isTerminal("com.apple.Terminal", overrides: Terminal.overrides(d), detected: false))
+    Terminal.set("com.example.Shell", false, in: d)
+    #expect(Terminal.overrides(d) == ["com.example.Shell": false])
+    d.set(Data("junk".utf8), forKey: Terminal.overridesKey)
+    #expect(Terminal.overrides(d).isEmpty)
+}
+
+@Test func listsAppsTreatedAsTerminals() {
+    let o = ["com.apple.Terminal": false, "com.example.Shell": true, "com.example.Gone": false]
+    let listed = Terminal.listed(overrides: o, detected: ["com.example.Vt", "com.example.Gone"])
+    #expect(listed == Terminal.bundleIDs.subtracting(["com.apple.Terminal"]).union(["com.example.Shell", "com.example.Vt"]))
+}

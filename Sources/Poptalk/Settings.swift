@@ -30,6 +30,8 @@ enum Settings {
 final class StatusModel {
     var value = AppStatus() { didSet { if value != oldValue { onChange() } } }
     @ObservationIgnored var onChange: () -> Void = {}
+    /// Apps `Terminal.detect` found this run, for Settings → Apps → Terminals (#152).
+    var detectedTerminals: Set<String> = []
 
     /// macOS sends no notification when a permission is granted: callers poll.
     func refreshPermissions() {
@@ -110,7 +112,7 @@ struct SettingsView: View {
             switch tab {
             case .general: general
             case .context: context
-            case .apps: AppProfilesView()
+            case .apps: AppProfilesView(status: status)
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
@@ -466,10 +468,20 @@ private struct TermSheet: View {
 
 /// Per-app profiles (#96): the context sources an app or website turns off, on top of Context. On this Mac only.
 private struct AppProfilesView: View {
+    let status: StatusModel
     @AppStorage(AppProfiles.key) private var data = Data()
+    @AppStorage(Terminal.overridesKey) private var terminalData = Data()
     @State private var editing: AppProfile?
 
     private var profiles: [AppProfile] { (try? JSONDecoder().decode([AppProfile].self, from: data)) ?? [] }
+
+    /// Apps treated as terminals (#152), by name: built-in and detected ones when installed, user-added ones always.
+    private var terminals: [String] {
+        let o = (try? JSONDecoder().decode([String: Bool].self, from: terminalData)) ?? [:]
+        return Terminal.listed(overrides: o, detected: status.detectedTerminals)
+            .filter { o[$0] == true || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+            .sorted { appName($0).localizedCompare(appName($1)) == .orderedAscending }
+    }
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -498,9 +510,25 @@ private struct AppProfilesView: View {
             }
             Text("A profile turns context sources off in one app, on one website, or both; the most specific one applies. Sources off in Context stay off everywhere. Password fields, password managers and private windows are never read.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Terminals").font(.headline).padding(.top)
+            List {
+                ForEach(terminals, id: \.self) { id in
+                    HStack {
+                        Image(nsImage: appIcon(id))
+                        Text(appName(id)).help(id)
+                        Spacer()
+                        Button { Terminal.set(id, false, in: .standard) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).help("Remove")
+                    }
+                }
+            }
+            .frame(height: 100)
+            Button("Add…", action: addTerminal)
+            Text("In a terminal, PopTalk undoes and edits a dictation with backspaces, since ⌘Z there isn't a text undo. Terminals PopTalk recognizes are listed; add one it misses.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding()
-        .frame(width: SettingsView.width, height: 400)
+        .frame(width: SettingsView.width, height: 540)
         .sheet(item: $editing) { p in
             ProfileSheet(draft: p, others: profiles) { new in
                 save(profiles.contains { $0.id == new.id } ? profiles.map { $0.id == new.id ? new : $0 } : profiles + [new])
@@ -509,6 +537,15 @@ private struct AppProfilesView: View {
     }
 
     private func save(_ p: [AppProfile]) { AppProfiles.save(p, to: .standard) }
+
+    private func addTerminal() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        if panel.runModal() == .OK, let id = panel.url.flatMap({ Bundle(url: $0)?.bundleIdentifier }) {
+            Terminal.set(id, true, in: .standard)
+        }
+    }
 
     private func summary(_ p: AppProfile) -> String {
         let off = ContextSource.allCases.filter(p.off.contains).map(\.label)
