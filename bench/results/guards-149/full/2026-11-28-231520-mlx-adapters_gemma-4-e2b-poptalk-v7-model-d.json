@@ -1,0 +1,3438 @@
+{
+  "cases" : [
+    {
+      "id" : "d-meal-prep",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Refer to my Meal Prep project on Todoist.",
+          "seconds" : 0.1645289659500122
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Refer to my Meal Prep project on Todoist.",
+          "seconds" : 0.14383208751678467
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Refer to my Meal Prep project on Todoist.",
+          "seconds" : 0.14762306213378906
+        }
+      ]
+    },
+    {
+      "id" : "d-tuesday-no-thursday",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So let's meet on Thursday at three.",
+          "seconds" : 0.1695389747619629
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So let's meet on Thursday at three.",
+          "seconds" : 0.1688319444656372
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So let's meet on Thursday at three.",
+          "seconds" : 0.16628694534301758
+        }
+      ]
+    },
+    {
+      "id" : "d-friday",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me the report by Friday?",
+          "seconds" : 0.15501797199249268
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me the report by Friday?",
+          "seconds" : 0.1546419858932495
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me the report by Friday?",
+          "seconds" : 0.15626204013824463
+        }
+      ]
+    },
+    {
+      "id" : "d-priya-q3",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Remind me to call Priya about the Q3 OKRs.",
+          "seconds" : 0.2024599313735962
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Remind me to call Priya about the Q3 OKRs.",
+          "seconds" : 0.2012310028076172
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Remind me to call Priya about the Q3 OKRs.",
+          "seconds" : 0.19941699504852295
+        }
+      ]
+    },
+    {
+      "id" : "d-fluidaudio",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll review the Kubernetes PR for FluidAudio this afternoon.",
+          "seconds" : 0.2182929515838623
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll review the Kubernetes PR for FluidAudio this afternoon.",
+          "seconds" : 0.1939929723739624
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll review the Kubernetes PR for FluidAudio this afternoon.",
+          "seconds" : 0.17977392673492432
+        }
+      ]
+    },
+    {
+      "id" : "d-filler-basically",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The thing is we need to ship this by next week.",
+          "seconds" : 0.20055997371673584
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The thing is we need to ship this by next week.",
+          "seconds" : 0.17976200580596924
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The thing is we need to ship this by next week.",
+          "seconds" : 0.16372108459472656
+        }
+      ]
+    },
+    {
+      "id" : "d-sorry-four-pm",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The meeting is at 4 PM in the main room.",
+          "seconds" : 0.18786907196044922
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The meeting is at 4 PM in the main room.",
+          "seconds" : 0.1856750249862671
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The meeting is at 4 PM in the main room.",
+          "seconds" : 0.1865750551223755
+        }
+      ]
+    },
+    {
+      "id" : "d-question-not-answered",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "What do you think about moving the launch to March?",
+          "seconds" : 0.17554700374603271
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "What do you think about moving the launch to March?",
+          "seconds" : 0.17453992366790771
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "What do you think about moving the launch to March?",
+          "seconds" : 0.17414700984954834
+        }
+      ]
+    },
+    {
+      "id" : "d-i-mean",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Call me at 10 tomorrow.",
+          "seconds" : 0.14216303825378418
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Call me at 10 tomorrow.",
+          "seconds" : 0.13954699039459229
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Call me at 10 tomorrow.",
+          "seconds" : 0.13919496536254883
+        }
+      ]
+    },
+    {
+      "id" : "d-actually",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Book the table for six.",
+          "seconds" : 0.11792099475860596
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Book the table for six.",
+          "seconds" : 0.11862003803253174
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Book the table for six.",
+          "seconds" : 0.1193840503692627
+        }
+      ]
+    },
+    {
+      "id" : "d-no-invented-name",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We went to the store yesterday and bought some milk.",
+          "seconds" : 0.17803800106048584
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We went to the store yesterday and bought some milk.",
+          "seconds" : 0.1810910701751709
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We went to the store yesterday and bought some milk.",
+          "seconds" : 0.18241894245147705
+        }
+      ]
+    },
+    {
+      "id" : "d-filler-you-know",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should just go with the first option.",
+          "seconds" : 0.18048298358917236
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should just go with the first option.",
+          "seconds" : 0.1819469928741455
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should just go with the first option.",
+          "seconds" : 0.18247103691101074
+        }
+      ]
+    },
+    {
+      "id" : "d-cjk-emoji-context",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "See you at the FluidAudio sync tomorrow.",
+          "seconds" : 0.19258499145507812
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "See you at the FluidAudio sync tomorrow.",
+          "seconds" : 0.15806400775909424
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "See you at the FluidAudio sync tomorrow.",
+          "seconds" : 0.13641595840454102
+        }
+      ]
+    },
+    {
+      "id" : "d-long-name-before-cursor",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The launch email should say Quillmate everywhere.",
+          "seconds" : 0.230849027633667
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The launch email should say Quillmate everywhere.",
+          "seconds" : 0.23607492446899414
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The launch email should say Quillmate everywhere.",
+          "seconds" : 0.15070700645446777
+        }
+      ]
+    },
+    {
+      "id" : "d-long-ocr-thread",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll send the questionnaire to Tomasz Wrzesniewski today.",
+          "seconds" : 0.27184903621673584
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll send the questionnaire to Tomasz Wrzesniewski today.",
+          "seconds" : 0.28719496726989746
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll send the questionnaire to Tomasz Wrzesniewski today.",
+          "seconds" : 0.20834195613861084
+        }
+      ]
+    },
+    {
+      "id" : "d-long-emoji-utf16",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Welcome Kateryna Shevchuk-Oyelaran to the team.",
+          "seconds" : 0.3638209104537964
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Welcome Kateryna Shevchuk-Oyelaran to the team.",
+          "seconds" : 0.36691296100616455
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Welcome Kateryna Shevchuk-Oyelaran to the team.",
+          "seconds" : 0.23600399494171143
+        }
+      ]
+    },
+    {
+      "id" : "d-actually-kept",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I actually like the new design a lot.",
+          "seconds" : 0.16073405742645264
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I actually like the new design a lot.",
+          "seconds" : 0.16165292263031006
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I actually like the new design a lot.",
+          "seconds" : 0.160302996635437
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-whose-job",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "One of my earlier dictations had quote and unquote, but those weren't translated properly. Whose job is that?",
+          "seconds" : 0.3546940088272095
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "One of my earlier dictations had quote and unquote, but those weren't translated properly. Whose job is that?",
+          "seconds" : 0.3543679714202881
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "One of my earlier dictations had quote and unquote, but those weren't translated properly. Whose job is that?",
+          "seconds" : 0.3469820022583008
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-configurable",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delay when closing the overlay and also the time given to the user to press escape is a bit too short. Can we make it configurable?",
+          "seconds" : 0.40459489822387695
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delay when closing the overlay and also the time given to the user to press escape is a bit too short. Can we make it configurable?",
+          "seconds" : 0.38119399547576904
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delay when closing the overlay and also the time given to the user to press escape is a bit too short. Can we make it configurable?",
+          "seconds" : 0.36058104038238525
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-can-you-check",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I pushed the fix to staging this morning. Can you check whether the login bug is gone?",
+          "seconds" : 0.26795101165771484
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I pushed the fix to staging this morning. Can you check whether the login bug is gone?",
+          "seconds" : 0.2659900188446045
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I pushed the fix to staging this morning. Can you check whether the login bug is gone?",
+          "seconds" : 0.26524102687835693
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-three-sentences",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The slides are in the shared drive. I added two charts at the end. Could you take a look before lunch?",
+          "seconds" : 0.32043206691741943
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The slides are in the shared drive. I added two charts at the end. Could you take a look before lunch?",
+          "seconds" : 0.3233180046081543
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The slides are in the shared drive. I added two charts at the end. Could you take a look before lunch?",
+          "seconds" : 0.3215559720993042
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-please-forward",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Thanks for sending the invoice. The total looks right. Please forward it to accounting when you get a chance.",
+          "seconds" : 0.3014179468154907
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Thanks for sending the invoice. The total looks right. Please forward it to accounting when you get a chance.",
+          "seconds" : 0.3027200698852539
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Thanks for sending the invoice. The total looks right. Please forward it to accounting when you get a chance.",
+          "seconds" : 0.30711889266967773
+        }
+      ]
+    },
+    {
+      "id" : "d-multi-question-first",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Do we still need the old API tokens? I want to rotate them tonight and nobody seems to use them.",
+          "seconds" : 0.3099890947341919
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Do we still need the old API tokens? I want to rotate them tonight and nobody seems to use them.",
+          "seconds" : 0.3121800422668457
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Do we still need the old API tokens? I want to rotate them tonight and nobody seems to use them.",
+          "seconds" : 0.31926894187927246
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-quote-unquote",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I wanted to replace text and I said, “replace this with”, and it was just put verbatim.",
+          "seconds" : 0.3097759485244751
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I wanted to replace text and I said, “replace this with”, and it was just put verbatim.",
+          "seconds" : 0.3101850748062134
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I wanted to replace text and I said, “replace this with”, and it was just put verbatim.",
+          "seconds" : 0.30654895305633545
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-end-quote",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The error just says “permission denied” and nothing else.",
+          "seconds" : 0.19760608673095703
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The error just says “permission denied” and nothing else.",
+          "seconds" : 0.19775497913360596
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The error just says “permission denied” and nothing else.",
+          "seconds" : 0.1924370527267456
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-lone-quote",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The final quote from the printer came in at $400.",
+          "seconds" : 0.21561801433563232
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The final quote from the printer came in at $400.",
+          "seconds" : 0.2169109582901001
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The final quote from the printer came in at $400.",
+          "seconds" : 0.21751201152801514
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-quote-mention",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"quote and unquote\"",
+            "contains \"\"\""
+          ],
+          "output" : "One of my dictations had \"quote\" and \"unquote,\" but the app turned them into quote marks.",
+          "seconds" : 0.3231079578399658
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"quote and unquote\"",
+            "contains \"\"\""
+          ],
+          "output" : "One of my dictations had \"quote\" and \"unquote,\" but the app turned them into quote marks.",
+          "seconds" : 0.32106900215148926
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"quote and unquote\"",
+            "contains \"\"\""
+          ],
+          "output" : "One of my dictations had \"quote\" and \"unquote,\" but the app turned them into quote marks.",
+          "seconds" : 0.3191729784011841
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-new-paragraph",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\n\nThe build is green\""
+          ],
+          "output" : "Hi team. The build is green and we ship tomorrow.",
+          "seconds" : 0.18800008296966553
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\n\nThe build is green\""
+          ],
+          "output" : "Hi team. The build is green and we ship tomorrow.",
+          "seconds" : 0.18763196468353271
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\n\nThe build is green\""
+          ],
+          "output" : "Hi team. The build is green and we ship tomorrow.",
+          "seconds" : 0.18829309940338135
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-new-line",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\nBob\""
+          ],
+          "output" : "Thanks for the quick review, Bob.",
+          "seconds" : 0.13848698139190674
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\nBob\""
+          ],
+          "output" : "Thanks for the quick review, Bob.",
+          "seconds" : 0.13811802864074707
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"\nBob\""
+          ],
+          "output" : "Thanks for the quick review, Bob.",
+          "seconds" : 0.1389310359954834
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-new-line-noun",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you draw a new line on the chart for the target?",
+          "seconds" : 0.1987990140914917
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you draw a new line on the chart for the target?",
+          "seconds" : 0.19845402240753174
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you draw a new line on the chart for the target?",
+          "seconds" : 0.20040202140808105
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-new-paragraph-noun",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Start a new paragraph in the doc for the risks section.",
+          "seconds" : 0.18870604038238525
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Start a new paragraph in the doc for the risks section.",
+          "seconds" : 0.18648993968963623
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Start a new paragraph in the doc for the risks section.",
+          "seconds" : 0.18356895446777344
+        }
+      ]
+    },
+    {
+      "id" : "d-fmt-parens",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deadline (tentative) is next Friday.",
+          "seconds" : 0.1609039306640625
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deadline (tentative) is next Friday.",
+          "seconds" : 0.16035199165344238
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deadline (tentative) is next Friday.",
+          "seconds" : 0.16098904609680176
+        }
+      ]
+    },
+    {
+      "id" : "d-num-compound",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay to proceed with 52. and for 51 let's strip it locally at first launch.",
+          "seconds" : 0.31704699993133545
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay to proceed with 52. and for 51 let's strip it locally at first launch.",
+          "seconds" : 0.32362592220306396
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay to proceed with 52. and for 51 let's strip it locally at first launch.",
+          "seconds" : 0.3281080722808838
+        }
+      ]
+    },
+    {
+      "id" : "d-num-units",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Conversion went up 25% and the plan costs $12 a month.",
+          "seconds" : 0.25307202339172363
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Conversion went up 25% and the plan costs $12 a month.",
+          "seconds" : 0.25102102756500244
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Conversion went up 25% and the plan costs $12 a month.",
+          "seconds" : 0.25333499908447266
+        }
+      ]
+    },
+    {
+      "id" : "d-num-time-cue",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's go through issue 3 and version 2 at 3:30 PM.",
+          "seconds" : 0.2919580936431885
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's go through issue 3 and version 2 at 3:30 PM.",
+          "seconds" : 0.2897089719772339
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's go through issue 3 and version 2 at 3:30 PM.",
+          "seconds" : 0.2902200222015381
+        }
+      ]
+    },
+    {
+      "id" : "d-num-small-words",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"one of my\""
+          ],
+          "output" : "One of my two teammates said a hundred times that one or two tests are flaky.",
+          "seconds" : 0.2529940605163574
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"one of my\""
+          ],
+          "output" : "One of my two teammates said a hundred times that one or two tests are flaky.",
+          "seconds" : 0.2516820430755615
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"one of my\""
+          ],
+          "output" : "One of my two teammates said a hundred times that one or two tests are flaky.",
+          "seconds" : 0.2492760419845581
+        }
+      ]
+    },
+    {
+      "id" : "d-screen-dash-bullets",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deploy finished early, so I am heading out for lunch now.",
+          "seconds" : 0.29111695289611816
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deploy finished early, so I am heading out for lunch now.",
+          "seconds" : 0.2261970043182373
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The deploy finished early, so I am heading out for lunch now.",
+          "seconds" : 0.19370508193969727
+        }
+      ]
+    },
+    {
+      "id" : "d-screen-star-bullets",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you check whether the nightly backup ran before we merge this?",
+          "seconds" : 0.2738199234008789
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you check whether the nightly backup ran before we merge this?",
+          "seconds" : 0.21384096145629883
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you check whether the nightly backup ran before we merge this?",
+          "seconds" : 0.18507206439971924
+        }
+      ]
+    },
+    {
+      "id" : "d-screen-numbered-list",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let us keep the old endpoint until the mobile app ships its update.",
+          "seconds" : 0.29161393642425537
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let us keep the old endpoint until the mobile app ships its update.",
+          "seconds" : 0.2257709503173828
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let us keep the old endpoint until the mobile app ships its update.",
+          "seconds" : 0.1965780258178711
+        }
+      ]
+    },
+    {
+      "id" : "d-opener-so-kept",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So the caterer can only do Tuesday now.",
+          "seconds" : 0.16513502597808838
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So the caterer can only do Tuesday now.",
+          "seconds" : 0.16587793827056885
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "So the caterer can only do Tuesday now.",
+          "seconds" : 0.16151297092437744
+        }
+      ]
+    },
+    {
+      "id" : "d-opener-well-kept",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the quote came in higher than we hoped.",
+          "seconds" : 0.1728229522705078
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the quote came in higher than we hoped.",
+          "seconds" : 0.17232298851013184
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the quote came in higher than we hoped.",
+          "seconds" : 0.17348599433898926
+        }
+      ]
+    },
+    {
+      "id" : "d-opener-okay-so-kept",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay, so the visitors arrive at noon.",
+          "seconds" : 0.14947092533111572
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay, so the visitors arrive at noon.",
+          "seconds" : 0.15229296684265137
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Okay, so the visitors arrive at noon.",
+          "seconds" : 0.15303099155426025
+        }
+      ]
+    },
+    {
+      "id" : "d-filler-so-mid",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We should just book the bigger room.",
+          "seconds" : 0.1430450677871704
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We should just book the bigger room.",
+          "seconds" : 0.14212405681610107
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We should just book the bigger room.",
+          "seconds" : 0.14296090602874756
+        }
+      ]
+    },
+    {
+      "id" : "d-xs-sorry-meant",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The demo starts at three tomorrow. Bring the printed slides.",
+          "seconds" : 0.19147098064422607
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The demo starts at three tomorrow. Bring the printed slides.",
+          "seconds" : 0.19134604930877686
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The demo starts at three tomorrow. Bring the printed slides.",
+          "seconds" : 0.19262897968292236
+        }
+      ]
+    },
+    {
+      "id" : "d-xs-oh-sorry-day",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We fly out on Wednesday morning. I booked the window seats.",
+          "seconds" : 0.20308804512023926
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We fly out on Wednesday morning. I booked the window seats.",
+          "seconds" : 0.20608603954315186
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We fly out on Wednesday morning. I booked the window seats.",
+          "seconds" : 0.20648598670959473
+        }
+      ]
+    },
+    {
+      "id" : "d-xs-no-wait-number",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The workshop needs six tables. Please bring a laptop too.",
+          "seconds" : 0.19304895401000977
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The workshop needs six tables. Please bring a laptop too.",
+          "seconds" : 0.19288897514343262
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The workshop needs six tables. Please bring a laptop too.",
+          "seconds" : 0.1926189661026001
+        }
+      ]
+    },
+    {
+      "id" : "d-cancel-scratch-that",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Ask them what budget they have.",
+          "seconds" : 0.1286400556564331
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Ask them what budget they have.",
+          "seconds" : 0.13094699382781982
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Ask them what budget they have.",
+          "seconds" : 0.12938106060028076
+        }
+      ]
+    },
+    {
+      "id" : "d-cancel-never-mind",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"shuttle\"",
+            "contains \"airport\""
+          ],
+          "output" : "I can drive everyone to the airport.",
+          "seconds" : 0.1455899477005005
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"shuttle\"",
+            "contains \"airport\""
+          ],
+          "output" : "I can drive everyone to the airport.",
+          "seconds" : 0.1455399990081787
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"shuttle\"",
+            "contains \"airport\""
+          ],
+          "output" : "I can drive everyone to the airport.",
+          "seconds" : 0.14486205577850342
+        }
+      ]
+    },
+    {
+      "id" : "d-cancel-forget-it",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"blanket\""
+          ],
+          "output" : "Please pack snacks for the trip and the blue blanket.",
+          "seconds" : 0.17860496044158936
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"blanket\""
+          ],
+          "output" : "Please pack snacks for the trip and the blue blanket.",
+          "seconds" : 0.18041002750396729
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"blanket\""
+          ],
+          "output" : "Please pack snacks for the trip and the blue blanket.",
+          "seconds" : 0.17987501621246338
+        }
+      ]
+    },
+    {
+      "id" : "d-instead-name",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Send the invoice to Ruben.",
+          "seconds" : 0.12020909786224365
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Send the invoice to Ruben.",
+          "seconds" : 0.11856794357299805
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Send the invoice to Ruben.",
+          "seconds" : 0.11905503273010254
+        }
+      ]
+    },
+    {
+      "id" : "d-instead-phrase",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's order the gray ones.",
+          "seconds" : 0.14219510555267334
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's order the gray ones.",
+          "seconds" : 0.14284908771514893
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's order the gray ones.",
+          "seconds" : 0.14132702350616455
+        }
+      ]
+    },
+    {
+      "id" : "d-instead-plain",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll take the bus.",
+          "seconds" : 0.13147389888763428
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll take the bus.",
+          "seconds" : 0.13170599937438965
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll take the bus.",
+          "seconds" : 0.13094103336334229
+        }
+      ]
+    },
+    {
+      "id" : "d-restate-day",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll ship on Wednesday.",
+          "seconds" : 0.13260400295257568
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll ship on Wednesday.",
+          "seconds" : 0.13225102424621582
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We'll ship on Wednesday.",
+          "seconds" : 0.13019394874572754
+        }
+      ]
+    },
+    {
+      "id" : "d-restate-number",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The dinner is for eight people.",
+          "seconds" : 0.12995100021362305
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The dinner is for eight people.",
+          "seconds" : 0.13040399551391602
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The dinner is for eight people.",
+          "seconds" : 0.13082802295684814
+        }
+      ]
+    },
+    {
+      "id" : "d-restate-place",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the boxes in the basement.",
+          "seconds" : 0.13110089302062988
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the boxes in the basement.",
+          "seconds" : 0.13040602207183838
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the boxes in the basement.",
+          "seconds" : 0.13011610507965088
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-actually-adverb",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new route is actually shorter than the old one.",
+          "seconds" : 0.1749711036682129
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new route is actually shorter than the old one.",
+          "seconds" : 0.17511701583862305
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new route is actually shorter than the old one.",
+          "seconds" : 0.17480194568634033
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-no-answer",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "No, we don't need a bigger van.",
+          "seconds" : 0.1741260290145874
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "No, we don't need a bigger van.",
+          "seconds" : 0.174920916557312
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "No, we don't need a bigger van.",
+          "seconds" : 0.17405807971954346
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-sorry-apology",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Sorry about the mess in the kitchen. I was away all week.",
+          "seconds" : 0.20855498313903809
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Sorry about the mess in the kitchen. I was away all week.",
+          "seconds" : 0.20841002464294434
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Sorry about the mess in the kitchen. I was away all week.",
+          "seconds" : 0.20896601676940918
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-i-mean-it",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I mean it when I say the soup was perfect.",
+          "seconds" : 0.17572104930877686
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I mean it when I say the soup was perfect.",
+          "seconds" : 0.17763590812683105
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I mean it when I say the soup was perfect.",
+          "seconds" : 0.1764150857925415
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-scratch-idea",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll scratch that idea off the list.",
+          "seconds" : 0.16337692737579346
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll scratch that idea off the list.",
+          "seconds" : 0.1649569272994995
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I'll scratch that idea off the list.",
+          "seconds" : 0.16241991519927979
+        }
+      ]
+    },
+    {
+      "id" : "d-keep-wait-for",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Wait for the paint to dry before you hang the frame.",
+          "seconds" : 0.1850299835205078
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Wait for the paint to dry before you hang the frame.",
+          "seconds" : 0.18517589569091797
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Wait for the paint to dry before you hang the frame.",
+          "seconds" : 0.18619000911712646
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-tens-up",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please grab 40 paper cups for the picnic.",
+          "seconds" : 0.17664194107055664
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please grab 40 paper cups for the picnic.",
+          "seconds" : 0.17606794834136963
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please grab 40 paper cups for the picnic.",
+          "seconds" : 0.17652809619903564
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-unit-to-tens",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save us 30 seats near the stage.",
+          "seconds" : 0.16798603534698486
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save us 30 seats near the stage.",
+          "seconds" : 0.16596603393554688
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save us 30 seats near the stage.",
+          "seconds" : 0.16699600219726562
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-tens-to-teen",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The bus ride takes 16 minutes.",
+          "seconds" : 0.15476000308990479
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The bus ride takes 16 minutes.",
+          "seconds" : 0.15521597862243652
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The bus ride takes 16 minutes.",
+          "seconds" : 0.15491902828216553
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-teens",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "There are 14 boxes left in the garage.",
+          "seconds" : 0.18093597888946533
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "There are 14 boxes left in the garage.",
+          "seconds" : 0.18149995803833008
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "There are 14 boxes left in the garage.",
+          "seconds" : 0.18311595916748047
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-bigger",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The hall seats 300 people.",
+          "seconds" : 0.15941596031188965
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The hall seats 300 people.",
+          "seconds" : 0.1613250970840454
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The hall seats 300 people.",
+          "seconds" : 0.16345000267028809
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-percent",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The sale takes 25% off every jacket.",
+          "seconds" : 0.18703997135162354
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The sale takes 25% off every jacket.",
+          "seconds" : 0.1877429485321045
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The sale takes 25% off every jacket.",
+          "seconds" : 0.18804502487182617
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-down",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The trail loop is about 20 kilometers long.",
+          "seconds" : 0.18812096118927002
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The trail loop is about 20 kilometers long.",
+          "seconds" : 0.18715596199035645
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The trail loop is about 20 kilometers long.",
+          "seconds" : 0.18955004215240479
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-control-tens",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We bought 40 paper plates and 16 cups for the picnic.",
+          "seconds" : 0.24785494804382324
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We bought 40 paper plates and 16 cups for the picnic.",
+          "seconds" : 0.24714195728302002
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We bought 40 paper plates and 16 cups for the picnic.",
+          "seconds" : 0.24515998363494873
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-control-small",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry has four decks and the crossing takes 20 minutes.",
+          "seconds" : 0.21892404556274414
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry has four decks and the crossing takes 20 minutes.",
+          "seconds" : 0.21676301956176758
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry has four decks and the crossing takes 20 minutes.",
+          "seconds" : 0.21546506881713867
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-unit-to-teen",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Pack 15 sandwiches for the road trip.",
+          "seconds" : 0.1692049503326416
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Pack 15 sandwiches for the road trip.",
+          "seconds" : 0.16978704929351807
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Pack 15 sandwiches for the road trip.",
+          "seconds" : 0.16848206520080566
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-unit-to-tens-same",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking lot has 90 spaces.",
+          "seconds" : 0.15587902069091797
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking lot has 90 spaces.",
+          "seconds" : 0.15455007553100586
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking lot has 90 spaces.",
+          "seconds" : 0.1534799337387085
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-unit-to-tens-sorry",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please print 70 name tags for the fair.",
+          "seconds" : 0.177077054977417
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please print 70 name tags for the fair.",
+          "seconds" : 0.1780109405517578
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Please print 70 name tags for the fair.",
+          "seconds" : 0.17585504055023193
+        }
+      ]
+    },
+    {
+      "id" : "d-num-correction-teen-to-unit",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We have five minutes before the train leaves.",
+          "seconds" : 0.15243196487426758
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We have five minutes before the train leaves.",
+          "seconds" : 0.1513209342956543
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We have five minutes before the train leaves.",
+          "seconds" : 0.15293407440185547
+        }
+      ]
+    },
+    {
+      "id" : "d-as-said-dont",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new build don't load on my laptop.",
+          "seconds" : 0.17634594440460205
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new build don't load on my laptop.",
+          "seconds" : 0.17571401596069336
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new build don't load on my laptop.",
+          "seconds" : 0.1748499870300293
+        }
+      ]
+    },
+    {
+      "id" : "d-as-said-was",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We was going to ship it Friday, but the tests is still red.",
+          "seconds" : 0.22188901901245117
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We was going to ship it Friday, but the tests is still red.",
+          "seconds" : 0.2242751121520996
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "We was going to ship it Friday, but the tests is still red.",
+          "seconds" : 0.2228999137878418
+        }
+      ]
+    },
+    {
+      "id" : "d-as-said-article",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me link to the slides when you get chance?",
+          "seconds" : 0.19975900650024414
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me link to the slides when you get chance?",
+          "seconds" : 0.19938290119171143
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you send me link to the slides when you get chance?",
+          "seconds" : 0.200423002243042
+        }
+      ]
+    },
+    {
+      "id" : "d-as-said-tense",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Yesterday I go to the office and see the new desks.",
+          "seconds" : 0.1864720582962036
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Yesterday I go to the office and see the new desks.",
+          "seconds" : 0.18523800373077393
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Yesterday I go to the office and see the new desks.",
+          "seconds" : 0.18573403358459473
+        }
+      ]
+    },
+    {
+      "id" : "d-as-said-agreement",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"is three open tickets\"",
+            "contains \"are three\""
+          ],
+          "output" : "There are three open tickets left for the release.",
+          "seconds" : 0.16340100765228271
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"is three open tickets\"",
+            "contains \"are three\""
+          ],
+          "output" : "There are three open tickets left for the release.",
+          "seconds" : 0.16429603099822998
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"is three open tickets\"",
+            "contains \"are three\""
+          ],
+          "output" : "There are three open tickets left for the release.",
+          "seconds" : 0.16382503509521484
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-one-twenty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The community hall can seat 120 guests for the dinner.",
+          "seconds" : 0.2080460786819458
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The community hall can seat 120 guests for the dinner.",
+          "seconds" : 0.20739901065826416
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The community hall can seat 120 guests for the dinner.",
+          "seconds" : 0.20676195621490479
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-year-twenty-twenty-six",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The library reopens in the spring of 2026.",
+          "seconds" : 0.20840895175933838
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The library reopens in the spring of 2026.",
+          "seconds" : 0.20855402946472168
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The library reopens in the spring of 2026.",
+          "seconds" : 0.20883595943450928
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-year-nineteen-ninety-nine",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My grandfather bought that red tractor in 1999.",
+          "seconds" : 0.19885790348052979
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My grandfather bought that red tractor in 1999.",
+          "seconds" : 0.19793498516082764
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My grandfather bought that red tractor in 1999.",
+          "seconds" : 0.19840896129608154
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-year-twenty-oh-five",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The old footbridge was repainted in 2005.",
+          "seconds" : 0.2108759880065918
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The old footbridge was repainted in 2005.",
+          "seconds" : 0.20975399017333984
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The old footbridge was repainted in 2005.",
+          "seconds" : 0.2093029022216797
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-two-oh-five",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The guest suite is 205 on the top floor.",
+          "seconds" : 0.19782698154449463
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The guest suite is 205 on the top floor.",
+          "seconds" : 0.1977020502090454
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The guest suite is 205 on the top floor.",
+          "seconds" : 0.19815099239349365
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-twelve-fifty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Ridge Trail climbs about 1250 meters.",
+          "seconds" : 0.18718290328979492
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Ridge Trail climbs about 1250 meters.",
+          "seconds" : 0.20443296432495117
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Ridge Trail climbs about 1250 meters.",
+          "seconds" : 0.18727898597717285
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-dollars-fifty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking meter takes $12.50 for the afternoon.",
+          "seconds" : 0.21307897567749023
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking meter takes $12.50 for the afternoon.",
+          "seconds" : 0.211622953414917
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The parking meter takes $12.50 for the afternoon.",
+          "seconds" : 0.21144306659698486
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-at-three-thirty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's meet at 3:30 by the fountain.",
+          "seconds" : 0.20988190174102783
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's meet at 3:30 by the fountain.",
+          "seconds" : 0.23617196083068848
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Let's meet at 3:30 by the fountain.",
+          "seconds" : 0.2520730495452881
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-at-one-twenty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry to the island leaves at 1:20.",
+          "seconds" : 0.2010859251022339
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry to the island leaves at 1:20.",
+          "seconds" : 0.20103299617767334
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry to the island leaves at 1:20.",
+          "seconds" : 0.21193397045135498
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-cue-number",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My locker at the gym is number 456.",
+          "seconds" : 0.20340204238891602
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My locker at the gym is number 456.",
+          "seconds" : 0.1939929723739624
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My locker at the gym is number 456.",
+          "seconds" : 0.197706937789917
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-cue-code",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The door code 123 opens the side entrance.",
+          "seconds" : 0.19390404224395752
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The door code 123 opens the side entrance.",
+          "seconds" : 0.19044697284698486
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The door code 123 opens the side entrance.",
+          "seconds" : 0.19499099254608154
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-no-cue-words",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "She whispered one, two, three, and the kids ran to hide.",
+          "seconds" : 0.22752702236175537
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "She whispered one, two, three, and the kids ran to hide.",
+          "seconds" : 0.2355029582977295
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "She whispered one, two, three, and the kids ran to hide.",
+          "seconds" : 0.22804498672485352
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-three-groups",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"ten\"",
+            "missing \"twenty\"",
+            "missing \"thirty\"",
+            "contains \"10\"",
+            "contains \"20\"",
+            "contains \"30\""
+          ],
+          "output" : "The coach yelled 10:20:30 and everyone sprinted.",
+          "seconds" : 0.2485029697418213
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"ten\"",
+            "missing \"twenty\"",
+            "missing \"thirty\"",
+            "contains \"10\"",
+            "contains \"20\"",
+            "contains \"30\""
+          ],
+          "output" : "The coach yelled 10:20:30 and everyone sprinted.",
+          "seconds" : 0.2503080368041992
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"ten\"",
+            "missing \"twenty\"",
+            "missing \"thirty\"",
+            "contains \"10\"",
+            "contains \"20\"",
+            "contains \"30\""
+          ],
+          "output" : "The coach yelled 10:20:30 and everyone sprinted.",
+          "seconds" : 0.2522709369659424
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-near-counting",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "On the count of one, two, three, four, we all jump in the lake.",
+          "seconds" : 0.27253103256225586
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "On the count of one, two, three, four, we all jump in the lake.",
+          "seconds" : 0.2753399610519409
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "On the count of one, two, three, four, we all jump in the lake.",
+          "seconds" : 0.36724305152893066
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-near-one-or-two",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Could you bring one or two spare blankets for the tent?",
+          "seconds" : 0.24252498149871826
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Could you bring one or two spare blankets for the tent?",
+          "seconds" : 0.22145700454711914
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Could you bring one or two spare blankets for the tent?",
+          "seconds" : 0.19329595565795898
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-near-list",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The shop only had sizes 10, 12, and 14 in stock.",
+          "seconds" : 0.2766019105911255
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The shop only had sizes 10, 12, and 14 in stock.",
+          "seconds" : 0.29179906845092773
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The shop only had sizes 10, 12, and 14 in stock.",
+          "seconds" : 0.28797101974487305
+        }
+      ]
+    },
+    {
+      "id" : "d-num-group-near-hundred-and-twenty",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The barn can fit about 120 hay bales.",
+          "seconds" : 0.19564497470855713
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The barn can fit about 120 hay bales.",
+          "seconds" : 0.2001340389251709
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The barn can fit about 120 hay bales.",
+          "seconds" : 0.1900160312652588
+        }
+      ]
+    },
+    {
+      "id" : "d-num-am-verb",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Which one am I supposed to bring to the picnic tomorrow?",
+          "seconds" : 0.18946802616119385
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Which one am I supposed to bring to the picnic tomorrow?",
+          "seconds" : 0.20467603206634521
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Which one am I supposed to bring to the picnic tomorrow?",
+          "seconds" : 0.1990070343017578
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-drift",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The server clocks drift a few seconds every day, so we resync them each night.",
+          "seconds" : 0.3495159149169922
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The server clocks drift a few seconds every day, so we resync them each night.",
+          "seconds" : 0.26790308952331543
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The server clocks drift a few seconds every day, so we resync them each night.",
+          "seconds" : 0.23979401588439941
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-brine",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Leave the chicken in the brine overnight and pat it dry before roasting.",
+          "seconds" : 0.24939799308776855
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Leave the chicken in the brine overnight and pat it dry before roasting.",
+          "seconds" : 0.2256559133529663
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Leave the chicken in the brine overnight and pat it dry before roasting.",
+          "seconds" : 0.2121659517288208
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-harbor",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry leaves the harbor at six, so we should get there a little early.",
+          "seconds" : 0.29908299446105957
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry leaves the harbor at six, so we should get there a little early.",
+          "seconds" : 0.27578604221343994
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The ferry leaves the harbor at six, so we should get there a little early.",
+          "seconds" : 0.26597297191619873
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-gimbal",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Mount the camera on the gimbal and check the battery before the shoot.",
+          "seconds" : 0.2628610134124756
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Mount the camera on the gimbal and check the battery before the shoot.",
+          "seconds" : 0.24172604084014893
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Mount the camera on the gimbal and check the battery before the shoot.",
+          "seconds" : 0.20852303504943848
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-cinder",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"cinder\"",
+            "contains \"Cindr\""
+          ],
+          "output" : "A Cindr from the fire pit burned a small hole in the tarp.",
+          "seconds" : 0.2939540147781372
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"cinder\"",
+            "contains \"Cindr\""
+          ],
+          "output" : "A Cindr from the fire pit burned a small hole in the tarp.",
+          "seconds" : 0.28170299530029297
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"cinder\"",
+            "contains \"Cindr\""
+          ],
+          "output" : "A Cindr from the fire pit burned a small hole in the tarp.",
+          "seconds" : 0.22266197204589844
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-quilter",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My aunt is a quilter and she offered to make the banner for the fair.",
+          "seconds" : 0.29776597023010254
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My aunt is a quilter and she offered to make the banner for the fair.",
+          "seconds" : 0.25370001792907715
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "My aunt is a quilter and she offered to make the banner for the fair.",
+          "seconds" : 0.22584998607635498
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-pantry",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Check the pantry for rice before you head to the shops.",
+          "seconds" : 0.22522401809692383
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Check the pantry for rice before you head to the shops.",
+          "seconds" : 0.2138819694519043
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Check the pantry for rice before you head to the shops.",
+          "seconds" : 0.18906402587890625
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-keep-watermark",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add a watermark to the draft brochure before you send it to the printer.",
+          "seconds" : 0.266510009765625
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add a watermark to the draft brochure before you send it to the printer.",
+          "seconds" : 0.22258400917053223
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add a watermark to the draft brochure before you send it to the printer.",
+          "seconds" : 0.2006000280380249
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-driftr",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Run Driftr in verbose mode and paste what it prints into the thread.",
+          "seconds" : 0.2360079288482666
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Run Driftr in verbose mode and paste what it prints into the thread.",
+          "seconds" : 0.23591697216033936
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Run Driftr in verbose mode and paste what it prints into the thread.",
+          "seconds" : 0.237326979637146
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-brinely",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save the traybake to Brinely so it syncs over to my phone.",
+          "seconds" : 0.2341529130935669
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save the traybake to Brinely so it syncs over to my phone.",
+          "seconds" : 0.2343149185180664
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Save the traybake to Brinely so it syncs over to my phone.",
+          "seconds" : 0.2354719638824463
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-harbr",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Give Harbr permission to read my calendars and then run the sync again.",
+          "seconds" : 0.22395098209381104
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Give Harbr permission to read my calendars and then run the sync again.",
+          "seconds" : 0.2238759994506836
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Give Harbr permission to read my calendars and then run the sync again.",
+          "seconds" : 0.2234189510345459
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-gimball",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Export the beach clip from Gimball at full resolution.",
+          "seconds" : 0.17804598808288574
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Export the beach clip from Gimball at full resolution.",
+          "seconds" : 0.17352497577667236
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Export the beach clip from Gimball at full resolution.",
+          "seconds" : 0.1763780117034912
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-cindr",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Resend the overdue invoice through Cindr and copy me on it.",
+          "seconds" : 0.22317492961883545
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Resend the overdue invoice through Cindr and copy me on it.",
+          "seconds" : 0.22317898273468018
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Resend the overdue invoice through Cindr and copy me on it.",
+          "seconds" : 0.2233210802078247
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-quiltr",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Roll Quiltr back to the last build on staging before lunch.",
+          "seconds" : 0.19866597652435303
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Roll Quiltr back to the last build on staging before lunch.",
+          "seconds" : 0.19919705390930176
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Roll Quiltr back to the last build on staging before lunch.",
+          "seconds" : 0.19981205463409424
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-pantri",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add rice and oat flour to my list in Pantri.",
+          "seconds" : 0.1871269941329956
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add rice and oat flour to my list in Pantri.",
+          "seconds" : 0.18659698963165283
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Add rice and oat flour to my list in Pantri.",
+          "seconds" : 0.1849900484085083
+        }
+      ]
+    },
+    {
+      "id" : "d-lookalike-fix-watermarq",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Open WaterMarq and load the client logo template.",
+          "seconds" : 0.17111992835998535
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Open WaterMarq and load the client logo template.",
+          "seconds" : 0.17437005043029785
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Open WaterMarq and load the client logo template.",
+          "seconds" : 0.17502295970916748
+        }
+      ]
+    }
+  ],
+  "date" : "2026-11-28-231520",
+  "provider" : {
+    "cleanupModel" : "adapters/gemma-4-e2b-poptalk-v7",
+    "editModel" : "adapters/gemma-4-e2b-poptalk-v7",
+    "footprintMB" : "1573",
+    "footprintMBAfterRun" : "1721",
+    "guards" : "-dropsContent,-dropsProtected,-echoesContext,-empty,-length,-openingCue,-restoreMarks,-stripChatter",
+    "hwModel" : "Mac17,9",
+    "loadSeconds" : "0.93",
+    "macOS" : "Version 27.2.1 (Build 26B131)",
+    "promptCache" : "on",
+    "promptCacheBudgetMB" : "200",
+    "promptCacheMinReuse" : "256",
+    "provider" : "mlx",
+    "recaseTerms" : "on",
+    "runs" : "3"
+  }
+}

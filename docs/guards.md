@@ -152,7 +152,7 @@ Every insert gets a leading space when the cursor follows a non-space that isn't
 
 ## Performance
 
-Measured 2026-11-26 on main d545fb6 (with #117's counts-only `repaired` field, which doesn't change what is inserted), with the default model then, the E2B v6 LoRA `adapters/gemma-4-e2b-poptalk-v6` on base Gemma 4 E2B, MLX, an M-series Mac (Mac17,9). Every bench, replay and cleanup-time number in this section is v6's; v7 has been the default since #123 and these haven't been re-measured on it (the string-code timings don't depend on the model). The numbers go stale when the model, the prompts, the guards or the bench cases change. Results: [`bench/results/guards-117/`](../bench/results/guards-117/).
+The bench and replay numbers were measured 2026-11-28 on main b187f08 (#149) with the default model, the E2B v7 LoRA `adapters/gemma-4-e2b-poptalk-v7` on base Gemma 4 E2B, MLX, an M-series Mac (Mac17,9). Results: [`bench/results/guards-149/`](../bench/results/guards-149/). The string-code timings (What they cost) come from 2026-11-26 on d545fb6 and don't depend on the model. The `replyLimit` and skip-gate history numbers are v6's and are marked where they appear; v6's bench runs are in [`bench/results/guards-117/`](../bench/results/guards-117/). The numbers go stale when the model, the prompts, the guards or the bench cases change.
 
 ### What the guards buy on the bench
 
@@ -160,41 +160,42 @@ Measured 2026-11-26 on main d545fb6 (with #117's counts-only `repaired` field, w
 
 | Set | Guards on | Model only | Change |
 | --- | --- | --- | --- |
-| d-* dictation (74 cases) | 204/222 | 198/222 | +6 |
-| h-* held-out (88 cases) | 258/264 | 255/264 | +3 |
-| e-* edits (18 cases) | 51/54 | 51/54 | 0 (edits don't use the guards) |
+| d-* dictation (113 cases) | 318/339 | 312/339 | +6 |
+| h-* held-out (88 cases) | 255/264 | 252/264 | +3 |
+| l-* cleanup levels (27 cases) | 51/81 | 51/81 | 0 |
+| e-* edits (18 cases) | 48/54 | 48/54 | 0 (edits don't use the guards) |
 
-The +9 come from 3 cases: `d-fmt-new-line`, `d-fmt-new-paragraph` (0/3 → 3/3) and `h-d-keep-1` (0/3 → 3/3). With the guards on, the only reject that fired was `dropsContent`: 9 d runs and 1 of 50 s-* speech runs.
+The +9 come from the same 3 cases as on v6: `d-fmt-new-line`, `d-fmt-new-paragraph` (0/3 → 3/3) and `h-d-keep-1` (0/3 → 3/3). With the guards on, the only reject that fired was `dropsContent`: 3 d runs (all `d-cancel-never-mind`) and 1 of 50 s-* speech runs (v6: 9 d runs and 1 s run).
 
 Then each repair and each reject turned off on its own (`--guards -name`, d-* and h-* with 3 runs), against the guards-on runs above:
 
 | Step off | d runs | h runs | Cases that change |
 | --- | --- | --- | --- |
-| `stripChatter` | 204 (0) | 258 (0) | none |
-| `restoreMarks` | 198 (−6) | 258 (0) | `d-fmt-new-line`, `d-fmt-new-paragraph` 3/3 → 0/3: the model flattens the spoken line break, and without the repair `dropsProtected` rejects the reply |
-| `openingCue` | 204 (0) | 255 (−3) | `h-d-keep-1` 3/3 → 0/3: the reply loses the opening "No" |
-| `empty` | 204 (0) | 258 (0) | none |
-| `length` | 204 (0) | 258 (0) | none |
-| `dropsContent` | 204 (0) | 258 (0) | outputs change, pass counts don't: `d-xs-oh-sorry-day`, `d-xs-no-wait-number`, `d-cancel-never-mind` |
-| `dropsProtected` | 204 (0) | 258 (0) | none |
-| `echoesContext` | 204 (0) | 258 (0) | none |
+| `stripChatter` | 318 (0) | 255 (0) | none |
+| `restoreMarks` | 312 (−6) | 255 (0) | `d-fmt-new-line`, `d-fmt-new-paragraph` 3/3 → 0/3: the model flattens the spoken line break, and without the repair `dropsProtected` rejects the reply |
+| `openingCue` | 318 (0) | 252 (−3) | `h-d-keep-1` 3/3 → 0/3: the reply loses the opening "No" |
+| `empty` | 318 (0) | 255 (0) | none |
+| `length` | 318 (0) | 255 (0) | none |
+| `dropsContent` | 318 (0) | 255 (0) | outputs change, pass counts don't: `d-cancel-never-mind` (v6 also changed `d-xs-oh-sorry-day` and `d-xs-no-wait-number`) |
+| `dropsProtected` | 318 (0) | 255 (0) | none |
+| `echoesContext` | 318 (0) | 255 (0) | none |
 
-On the bench, two repairs carry the whole gain. `dropsContent` catches a real failure in the three cases it changes (the cleanup drops a sentence, or keeps the cancelled part instead of what follows), but the raw transcript it falls back to fails those cases too, because it keeps the words the speaker corrected away. The other rejects never hold on the bench: v6 doesn't answer, think aloud or echo the screen on these cases. They guard against what the replay below sees.
+On the bench, two repairs carry the whole gain. `dropsContent` catches a real failure in the case it changes (the cleanup keeps the cancelled part instead of what follows), but the raw transcript it falls back to fails that case too, because it keeps the words the speaker corrected away. The other rejects never hold on the bench: v7 doesn't answer, think aloud or echo the screen on these cases. They guard against what the replay below sees.
 
 ### How often they fire on real use
 
-`scripts/replay.zsh current current` on the same day: 492 history dictations, two passes back to back, identical outputs (`diff` 0). Counts only:
+`scripts/replay.zsh current current` on the same day: 628 history dictations, two passes back to back, identical outputs (`diff` 0), with the fidelity probe on as in the app. Counts only:
 
-| Step | Fired | Of 492 |
+| Step | Fired | Of 628 |
 | --- | --- | --- |
-| `length` (reject) | 2 | 0.4% |
-| `dropsContent` (reject) | 1 | 0.2% |
-| `empty`, `dropsProtected`, `echoesContext` (rejects) | 0 | |
-| `openingCue` (repair) | 4 | 0.8% |
+| `fidelityProbe` (reject) | 4 | 0.6% |
+| `dropsContent` (reject) | 3 | 0.5% |
+| `empty`, `length`, `dropsProtected`, `echoesContext` (rejects) | 0 | |
+| `openingCue` (repair) | 1 | 0.2% |
 | `stripChatter`, `restoreMarks` (repairs) | 0 | |
 | Timeouts | 0 | |
 
-A repair counts when it changed the reply beyond surrounding whitespace, whether or not the reply was then used (`PipelineResult.repaired`, the replay's `chatter`, `marks` and `cue` columns). So 3 of 492 real dictations went in raw, and the guards changed 4 more. #116 found that `length` hits are mostly screen echoes over long terminal screens, counted as `length` because it ran first; `echoesContext` runs before it now. Since the short-dictation rule (#116 step 2), replayed back to back with main: 2 raw fallbacks, not 3 (`echoesContext` 2 → 1, `dropsContent` 1 → 1), no new ones, `openingCue` 4 and no timeouts or stray markers either way; 24 outputs differ, 20 of them dictations of 5 words or fewer.
+A repair counts when it changed the reply beyond surrounding whitespace, whether or not the reply was then used (`PipelineResult.repaired`, the replay's `chatter`, `marks` and `cue` columns). So 7 of 628 real dictations went in raw, and the guards changed 1 more. The probe's 4 don't overlap the deterministic rejects, and 3 of them add a word the transcript lacks. The probe takes a median of 47–50 ms per reply (p90 64–70 ms). v6, on 492 dictations before the probe existed: 3 raw (`length` 2, `dropsContent` 1) and `openingCue` 4. The rest of this paragraph is v6's. #116 found that `length` hits are mostly screen echoes over long terminal screens, counted as `length` because it ran first; `echoesContext` runs before it now. Since the short-dictation rule (#116 step 2), replayed back to back with main: 2 raw fallbacks, not 3 (`echoesContext` 2 → 1, `dropsContent` 1 → 1), no new ones, `openingCue` 4 and no timeouts or stray markers either way; 24 outputs differ, 20 of them dictations of 5 words or fewer.
 
 ### What they cost
 
@@ -218,17 +219,17 @@ The prepass, repairs and rejects are string code. Per call, median of 200, Popta
 | Skip gate (`skipsLLM`, off), on a clean dictation of the same length (median of 9) | 4.8 ms (170 ms before #120) | 0.4 ms: over 40 words, stops at `length` (870 ms) |
 | Its term shortlist alone (`termShortlist`), past the cap | 4.7 ms | 19.7 ms |
 
-The prepass, repairs and rejects together take about 0.9 ms on the short dictation and 2.3 ms on the long one, against 0.31 s mean for the v6 cleanup itself on the replay (p90 0.49 s). The casing fix runs by default with v7, as with every E2B fine-tune, once per dictation, so its cost isn't per word: it scales with the terms and the screen. It lowercases the transcript and the screen once (about 0.35 ms of it for this screen), then searches the transcript for each term, and the screen only for the terms the transcript has. Before #121 it compiled a regex per term and scanned the whole screen with each, about 20 ms whatever the length.
+The prepass, repairs and rejects together take about 0.9 ms on the short dictation and 2.3 ms on the long one, against 0.27–0.30 s mean for the v7 cleanup and fidelity probe together on the replay (p90 0.45–0.50 s; v6's cleanup alone: 0.31 s, p90 0.49 s). The casing fix runs by default with v7, as with every E2B fine-tune, once per dictation, so its cost isn't per word: it scales with the terms and the screen. It lowercases the transcript and the screen once (about 0.35 ms of it for this screen), then searches the transcript for each term, and the screen only for the terms the transcript has. Before #121 it compiled a regex per term and scanned the whole screen with each, about 20 ms whatever the length.
 
 **The skip gate's cost.** The rows above are a synthetic worst case: a clean dictation, so no cue stops the gate before the term shortlist, against 64 invented terms that aren't dictionary words. The shortlist compares every run of 1–3 words with every term, by edit distance on the squashed strings, their consonant skeletons, and the sound-folded versions of both. Before #120 that took 170 ms at 38 words and 870 ms at 190, more than the cleanup it would skip. Two changes bound it:
 
 - **Word cap.** Dictations over 40 words keep the model (`length`) before the shortlist runs.
 - **Length prefilter.** A run and a term score `1 − edit distance / longer length`, the best of the four comparisons. The edit distance is at least the length difference, so a comparison scores at most shorter / longer and can reach 0.75 only if 4 × shorter ≥ 3 × longer. The shortlist checks that for all four comparisons first and computes edit distances only for those that pass. A skipped comparison can't be the best score of a run it keeps. Each term's squashed, folded and skeleton strings are computed once per call, not once per run. The bound has to cover the skeletons too: "abt" and "aaaabt" fail it on the raw strings but have the same skeleton. A first-letter check would not be safe, since the edit distance can change the first letter. `TermShortlistPrefilterTests` checks that the output, scores included, matches the old version's on invented near misses.
 
-On real history (#122, 492 dictations, gate on) the gate fires on 61% of dictations and saves a median of about 235 ms of model time per skip (p90 about 360 ms). Its own time, replayed back to back before and after #120, drops from a median of 3.2 ms to 0.6 ms (p90 15.8 to 1.5 ms, max 79 to 3.7 ms). Both runs skip the same 298 dictations, with the same stops and identical outputs, and none stops at `length`. With the cap, the synthetic worst case is 4.8 ms at 38 words, and no longer dictation reaches the shortlist. The opt-in timing test fails if `skipsLLM` takes over 400 ms in debug (104 ms measured, about 20× the -O time).
+On real history (#122, v6, 492 dictations, gate on) the gate fires on 61% of dictations and saves a median of about 235 ms of model time per skip (p90 about 360 ms). Its own time, replayed back to back before and after #120, drops from a median of 3.2 ms to 0.6 ms (p90 15.8 to 1.5 ms, max 79 to 3.7 ms). Both runs skip the same 298 dictations, with the same stops and identical outputs, and none stops at `length`. With the cap, the synthetic worst case is 4.8 ms at 38 words, and no longer dictation reaches the shortlist. The opt-in timing test fails if `skipsLLM` takes over 400 ms in debug (104 ms measured, about 20× the -O time).
 
-The `replyLimit` early stop: on the 2 history dictations `length` rejects, the cleanup takes 0.84 s and 0.56 s with it (median of 3) and 2.32 s and 2.01 s with it patched out, about 1.5 s saved per hit. Without it the replies run on to 384 and 574 characters instead of being cut at 146 and 114, and are rejected either way. The bench has no `length` hits, so it doesn't show this, and the timing log (`log stream`, category `timing`, "stopped at reply limit") isn't kept by default. Since #119 the provider waits for the stopped generation to finish its step before it returns (a replay whose last dictation stopped early used to crash at exit).
+The `replyLimit` early stop (v6; v7's replay has no `length` hits): on the 2 history dictations `length` rejected, the cleanup takes 0.84 s and 0.56 s with it (median of 3) and 2.32 s and 2.01 s with it patched out, about 1.5 s saved per hit. Without it the replies run on to 384 and 574 characters instead of being cut at 146 and 114, and are rejected either way. The bench has no `length` hits, so it doesn't show this, and the timing log (`log stream`, category `timing`, "stopped at reply limit") isn't kept by default. Since #119 the provider waits for the stopped generation to finish its step before it returns (a replay whose last dictation stopped early used to crash at exit).
 
 ### Known issues
 
-- #116: dictations of 6 words or more over long screens can still echo the screen: v6 did on 1 of 492 replayed dictations (8 words). They count as `echoesContext` and go in raw. A wider no-screen rule costs bench cases that need a name from the screen. v7 (#123), retrained with #116's short terminal-sidebar items, had no `echoesContext` reject on the 520-dictation replay (v6: 1), so the rule stays as is.
+- #116: dictations of 6 words or more over long screens can still echo the screen: v6 did on 1 of 492 replayed dictations (8 words). They count as `echoesContext` and go in raw. A wider no-screen rule costs bench cases that need a name from the screen. v7 (#123), retrained with #116's short terminal-sidebar items, had no `echoesContext` reject on the 520-dictation replay (v6: 1) or on #149's 628-dictation one, so the rule stays as is.

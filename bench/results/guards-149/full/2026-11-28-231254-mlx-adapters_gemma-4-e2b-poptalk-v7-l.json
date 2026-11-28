@@ -1,0 +1,890 @@
+{
+  "cases" : [
+    {
+      "id" : "l-verbatim-fillers",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so like we should you know move the potluck to the big room upstairs",
+          "seconds" : 0.0027799606323242188,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so like we should you know move the potluck to the big room upstairs",
+          "seconds" : 0.0005990266799926758,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so like we should you know move the potluck to the big room upstairs",
+          "seconds" : 0.0006469488143920898,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-fillers",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.21191191673278809
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.17566907405853271
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.1595759391784668
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-fillers",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.16127192974090576
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.15726995468139648
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"So\""
+          ],
+          "output" : "We should move the potluck to the big room upstairs.",
+          "seconds" : 0.16084504127502441
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-correction",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Thursday\"",
+            "missing \"Friday\""
+          ],
+          "output" : "rent the van for thursday no friday morning and tell the crew to meet at the warehouse",
+          "seconds" : 0.0006530284881591797,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Thursday\"",
+            "missing \"Friday\""
+          ],
+          "output" : "rent the van for thursday no friday morning and tell the crew to meet at the warehouse",
+          "seconds" : 0.00036597251892089844,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Thursday\"",
+            "missing \"Friday\""
+          ],
+          "output" : "rent the van for thursday no friday morning and tell the crew to meet at the warehouse",
+          "seconds" : 0.0004379749298095703,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-correction",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.22350096702575684
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.22133898735046387
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.22513699531555176
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-correction",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.2236649990081787
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.22384297847747803
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Rent the van for Friday morning and tell the crew to meet at the warehouse.",
+          "seconds" : 0.2230919599533081
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-grammar",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the delivery guys was late twice this week and the parcels is still sitting by the gate",
+          "seconds" : 0.0006649494171142578,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the delivery guys was late twice this week and the parcels is still sitting by the gate",
+          "seconds" : 0.004492998123168945,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the delivery guys was late twice this week and the parcels is still sitting by the gate",
+          "seconds" : 0.0006949901580810547,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-grammar",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.24271202087402344
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.24418902397155762
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.2465050220489502
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-grammar",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"were late twice\"",
+            "missing \"parcels are still sitting by the gate\"",
+            "contains \"guys was\"",
+            "contains \"parcels is\""
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.24367403984069824
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"were late twice\"",
+            "missing \"parcels are still sitting by the gate\"",
+            "contains \"guys was\"",
+            "contains \"parcels is\""
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.24337410926818848
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"were late twice\"",
+            "missing \"parcels are still sitting by the gate\"",
+            "contains \"guys was\"",
+            "contains \"parcels is\""
+          ],
+          "output" : "The delivery guys was late twice this week and the parcels is still sitting by the gate.",
+          "seconds" : 0.24265193939208984
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-homophone",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.20181310176849365
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.19997000694274902
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.20423507690429688
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-homophone",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"whether the copier\"",
+            "contains \"weather\""
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.20154297351837158
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"whether the copier\"",
+            "contains \"weather\""
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.1999959945678711
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"whether the copier\"",
+            "contains \"weather\""
+          ],
+          "output" : "Can you find out weather the copier on the fourth floor is jammed?",
+          "seconds" : 0.19771695137023926
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-homophone",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "can you find out weather the copier on the fourth floor is jammed",
+          "seconds" : 0.00048601627349853516,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "can you find out weather the copier on the fourth floor is jammed",
+          "seconds" : 0.0025060176849365234,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "can you find out weather the copier on the fourth floor is jammed",
+          "seconds" : 0.0006049871444702148,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-keeps-details",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"parts ships\"",
+            "contains \"they wants\""
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.4763040542602539
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"parts ships\"",
+            "contains \"they wants\""
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.45928800106048584
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"parts ships\"",
+            "contains \"they wants\""
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.4413219690322876
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-keeps-details",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.45011401176452637
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.44654297828674316
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The supplier said the spare parts ships on Monday and they wants us to confirm the shipping address, the order number, and the contact name before noon, otherwise it slips to the week after.",
+          "seconds" : 0.44429898262023926
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-keeps-details",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so basically the supplier said the spare parts ships on monday and they wants us to confirm the shipping address the order number and the contact name before noon otherwise it slips to the week after",
+          "seconds" : 0.0007739067077636719,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so basically the supplier said the spare parts ships on monday and they wants us to confirm the shipping address the order number and the contact name before noon otherwise it slips to the week after",
+          "seconds" : 0.0007549524307250977,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "so basically the supplier said the spare parts ships on monday and they wants us to confirm the shipping address the order number and the contact name before noon otherwise it slips to the week after",
+          "seconds" : 0.0006480216979980469,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-no-tightening",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should keep the old banner for now, but we could try the new colors with a small group of readers next month and then decide.",
+          "seconds" : 0.4209040403366089
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should keep the old banner for now, but we could try the new colors with a small group of readers next month and then decide.",
+          "seconds" : 0.3867669105529785
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "I think we should keep the old banner for now, but we could try the new colors with a small group of readers next month and then decide.",
+          "seconds" : 0.3710139989852905
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-term",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the Quorbit update fixes the like login loop on older phones",
+          "seconds" : 0.006916046142578125,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the Quorbit update fixes the like login loop on older phones",
+          "seconds" : 0.0013300180435180664,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "the Quorbit update fixes the like login loop on older phones",
+          "seconds" : 0.001217961311340332,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-term",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Quorbit update fixes the login loop on older phones.",
+          "seconds" : 0.1998310089111328
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Quorbit update fixes the login loop on older phones.",
+          "seconds" : 0.17851603031158447
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The Quorbit update fixes the login loop on older phones.",
+          "seconds" : 0.18152904510498047
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-opener",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Well\"",
+            "missing \"I mean\""
+          ],
+          "output" : "well i mean the green tent folds up smaller than the blue one",
+          "seconds" : 0.00539398193359375,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Well\"",
+            "missing \"I mean\""
+          ],
+          "output" : "well i mean the green tent folds up smaller than the blue one",
+          "seconds" : 0.0014690160751342773,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"Well\"",
+            "missing \"I mean\""
+          ],
+          "output" : "well i mean the green tent folds up smaller than the blue one",
+          "seconds" : 0.002310037612915039,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-opener",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the green tent folds up smaller than the blue one.",
+          "seconds" : 0.23516404628753662
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the green tent folds up smaller than the blue one.",
+          "seconds" : 0.2102450132369995
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Well, the green tent folds up smaller than the blue one.",
+          "seconds" : 0.19998598098754883
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-stutter",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I will bring the folding chairs\"",
+            "contains \"we could\"",
+            "contains \"the the\"",
+            "contains \"I I \""
+          ],
+          "output" : "we could, the picnic moves to the park so i i will bring the the folding chairs",
+          "seconds" : 0.0028569698333740234,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I will bring the folding chairs\"",
+            "contains \"we could\"",
+            "contains \"the the\"",
+            "contains \"I I \""
+          ],
+          "output" : "we could, the picnic moves to the park so i i will bring the the folding chairs",
+          "seconds" : 0.0005350112915039062,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I will bring the folding chairs\"",
+            "contains \"we could\"",
+            "contains \"the the\"",
+            "contains \"I I \""
+          ],
+          "output" : "we could, the picnic moves to the park so i i will bring the the folding chairs",
+          "seconds" : 0.001000046730041504,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-stutter",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"we could\""
+          ],
+          "output" : "We could. The picnic moves to the park, so I will bring the folding chairs.",
+          "seconds" : 0.24946188926696777
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"we could\""
+          ],
+          "output" : "We could. The picnic moves to the park, so I will bring the folding chairs.",
+          "seconds" : 0.25961101055145264
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "contains \"we could\""
+          ],
+          "output" : "We could. The picnic moves to the park, so I will bring the folding chairs.",
+          "seconds" : 0.26827800273895264
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-scratch",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the spare cables in the blue bin. Scratch that. Put them in the drawer under the desk.",
+          "seconds" : 0.0034619569778442383,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the spare cables in the blue bin. Scratch that. Put them in the drawer under the desk.",
+          "seconds" : 0.0016731023788452148,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put the spare cables in the blue bin. Scratch that. Put them in the drawer under the desk.",
+          "seconds" : 0.0008189678192138672,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-clean-scratch",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.1704540252685547
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.15785300731658936
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.15863704681396484
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-scratch",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.15587997436523438
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.1513829231262207
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "Put them in the drawer under the desk.",
+          "seconds" : 0.1482410430908203
+        }
+      ]
+    },
+    {
+      "id" : "l-verbatim-basically",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I mean\""
+          ],
+          "output" : "the new shelf is basically done but i mean we still need to paint it",
+          "seconds" : 0.0009489059448242188,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I mean\""
+          ],
+          "output" : "the new shelf is basically done but i mean we still need to paint it",
+          "seconds" : 0.001192927360534668,
+          "skippedLLM" : true
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+            "missing \"I mean\""
+          ],
+          "output" : "the new shelf is basically done but i mean we still need to paint it",
+          "seconds" : 0.0007190704345703125,
+          "skippedLLM" : true
+        }
+      ]
+    },
+    {
+      "id" : "l-polished-basically",
+      "kind" : "dictation",
+      "runs" : [
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new shelf is done, but we still need to paint it.",
+          "seconds" : 0.2127089500427246
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new shelf is done, but we still need to paint it.",
+          "seconds" : 0.21425306797027588
+        },
+        {
+          "action" : "insert",
+          "failures" : [
+
+          ],
+          "output" : "The new shelf is done, but we still need to paint it.",
+          "seconds" : 0.21686196327209473
+        }
+      ]
+    }
+  ],
+  "date" : "2026-11-28-231254",
+  "provider" : {
+    "cleanupModel" : "adapters/gemma-4-e2b-poptalk-v7",
+    "editModel" : "adapters/gemma-4-e2b-poptalk-v7",
+    "footprintMB" : "1560",
+    "footprintMBAfterRun" : "1567",
+    "hwModel" : "Mac17,9",
+    "loadSeconds" : "0.90",
+    "macOS" : "Version 27.2.1 (Build 26B131)",
+    "promptCache" : "on",
+    "promptCacheBudgetMB" : "200",
+    "promptCacheMinReuse" : "256",
+    "provider" : "mlx",
+    "recaseTerms" : "on",
+    "runs" : "3"
+  }
+}
