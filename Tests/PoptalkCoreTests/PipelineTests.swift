@@ -368,3 +368,95 @@ func replaceEditsStillReachModel(utterance: String) async {
     let title = await pipeline(reply: "Quarterly planning notes draft").run(Request(transcript: "okay", selection: nil, context: ctx))
     #expect(title.rejectedBy == "echoesContext")
 }
+
+// #155: "change X to Y" over a passage; the model returns only the new span as the whole selection.
+private func edit(_ action: String, _ text: String) -> String {
+    #"{"action":"\#(action)","text":"\#(text)","vocabulary":null,"remember":false}"#
+}
+
+private let passage = "The review is on Tuesday at noon. Bring the draft and your notes."
+
+@Test func changeSplicesAShortCorrectIntoTheSelection() async {
+    let r = await pipeline(reply: edit("correct", "Thursday.")).run(req("change Tuesday to Thursday", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Corrected"))
+    #expect(r.modelAction == "correct")
+}
+
+@Test func replaceWithSplicesAShortReplace() async {
+    let r = await pipeline(reply: edit("replace", "the outline")).run(req("Replace the draft with the outline.", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Tuesday at noon. Bring the outline and your notes.", label: "Replaced"))
+}
+
+@Test func shouldBeSplicesAShortCorrect() async {
+    let r = await pipeline(reply: edit("correct", "one")).run(req("noon should be one", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Tuesday at one. Bring the draft and your notes.", label: "Corrected"))
+}
+
+@Test func changeOfWordNotInSelectionLeavesItAlone() async {
+    let r = await pipeline(reply: edit("correct", "Friday")).run(req("change Monday to Friday", selection: passage))
+    #expect(r.outcome == .nothing)
+    #expect(r.modelAction == "correct")
+}
+
+@Test func changeEchoedByTheModelSplicesY() async {
+    let r = await pipeline(reply: edit("replace", "change Tuesday to Thursday")).run(req("change Tuesday to Thursday", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Replaced"))
+}
+
+// #155: the reply is often the instruction, cleaned up; even as long as a short selection, it's never a result.
+@Test func echoedChangeOverAShortSelectionSplicesTheUtterancesY() async {
+    let r = await pipeline(reply: edit("correct", "Change Tuesday to Thursday."))
+        .run(req("change Tuesday to Thursday.", selection: "See you on Tuesday after lunch"))
+    #expect(r.outcome == .replaceSelection("See you on Thursday after lunch", label: "Corrected"))
+}
+
+@Test func echoedChangeOfWordNotInSelectionPastesNothing() async {
+    let r = await pipeline(reply: edit("edit", "Change Monday to Friday."))
+        .run(req("change Monday to Friday", selection: "See you on Tuesday after lunch"))
+    #expect(r.outcome == .nothing)
+}
+
+@Test func rewordedEchoOfWordNotInSelectionPastesNothing() async {
+    let r = await pipeline(reply: edit("correct", "Change big meeting to lunch."))
+        .run(req("change the big meeting to lunch", selection: "See you on Tuesday after lunch"))
+    #expect(r.outcome == .nothing)
+}
+
+@Test func echoedShouldBeSplicesTheUtterancesY() async {
+    let r = await pipeline(reply: edit("replace", "Noon should be one."))
+        .run(req("noon should be one", selection: "Lunch is at noon in the hall"))
+    #expect(r.outcome == .replaceSelection("Lunch is at one in the hall", label: "Replaced"))
+}
+
+@Test func fullReplyWithItsOwnShouldBeIsNotAnEcho() async {
+    let full = "The report should be done by Thursday."
+    let r = await pipeline(reply: edit("correct", full)).run(req("change Tuesday to Thursday", selection: "The report should be done by Tuesday."))
+    #expect(r.outcome == .replaceSelection(full, label: "Corrected"))
+}
+
+@Test func fullLengthCorrectPassesThrough() async {
+    let full = "The review is on Thursday at noon. Bring the draft and your notes."
+    let r = await pipeline(reply: edit("correct", full)).run(req("change Tuesday to Thursday", selection: passage))
+    #expect(r.outcome == .replaceSelection(full, label: "Corrected"))
+}
+
+@Test func replaceWithNewTextPassesThrough() async {
+    let r = await pipeline(reply: edit("replace", "See you soon.")).run(req("See you soon.", selection: passage))
+    #expect(r.outcome == .replaceSelection("See you soon.", label: "Replaced"))
+}
+
+@Test func changeThisToKeepsTheWholeReplacement() async {
+    let r = await pipeline(reply: edit("replace", "Hola")).run(req("change this to Hola", selection: "Hello there, my friend"))
+    #expect(r.outcome == .replaceSelection("Hola", label: "Replaced"))
+}
+
+@Test func shortSelectionCorrectPassesThrough() async {
+    let r = await pipeline(reply: edit("correct", "Todoist")).run(req("change todo list to Todoist", selection: "todo list"))
+    #expect(r.outcome == .replaceSelection("Todoist", label: "Corrected"))
+}
+
+@Test func changeSpliceKeepsNonASCIIBytes() async {
+    let sel = "Café “Nord” opens at 9 — bring the menu and the keys."
+    let r = await pipeline(reply: edit("correct", "list")).run(req("change menu to list", selection: sel))
+    #expect(r.outcome == .replaceSelection("Café “Nord” opens at 9 — bring the list and the keys.", label: "Corrected"))
+}
