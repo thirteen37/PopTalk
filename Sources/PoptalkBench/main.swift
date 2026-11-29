@@ -410,7 +410,7 @@ if let i = args.firstIndex(of: "--replay") {
             let o = Out(id: r.id, label: label, output: output, reply: calls.call?.reply,
                         user: calls.call?.messages.last?.content, rejectedBy: res.rejectedBy, repaired: res.repaired, seconds: Date().timeIntervalSince(t),
                         skippedLLM: features.skipGate ? res.skippedLLM : nil, gateStop: res.skipGateStop, gateSeconds: res.skipGateSeconds,
-                        fidelity: res.fidelityScore, fidelityRejects: res.fidelityScore.map { $0 < Pipeline.fidelityProbeThreshold },
+                        fidelity: res.fidelityScore, fidelityRejects: res.fidelityScore.map { $0 < Pipeline.fidelityProbeThreshold(model) },
                         fidelitySeconds: res.fidelitySeconds)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }

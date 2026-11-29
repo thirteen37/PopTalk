@@ -1,10 +1,10 @@
 import AppKit
 
 extension Pipeline {
-    /// #75: whether `recaseTerms` runs before the cleanup model: E2B fine-tunes (the default v7, #123, and local
-    /// adapter folders from `training/`), which keep the transcript's casing and spacing as given.
-    /// E4B fixes screen terms itself and regressed when some were pre-fixed.
-    public static func recasesTerms(_ model: String) -> Bool { model.lowercased().contains("gemma-4-e2b-poptalk") }
+    /// #75: whether `recaseTerms` runs before the cleanup model: PopTalk fine-tunes on any base (the default v7, #123,
+    /// the E4B Clean adapter, #156, and local adapter folders from `training/`), which keep the transcript's casing and
+    /// spacing as given. Base E4B fixes screen terms itself and regressed when some were pre-fixed.
+    public static func recasesTerms(_ model: String) -> Bool { model.lowercased().contains("-poptalk") }
     /// PoptalkBench `--recase-terms on|off`, over the setting and the model check; the app never sets it.
     public nonisolated(unsafe) static var recaseOverride: Bool?
 

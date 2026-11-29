@@ -180,3 +180,12 @@ private func fix(_ t: String, _ terms: [String], screen: String = "") -> String 
         #expect(!Pipeline.isCommonWord(word), "\(word)")
     }
 }
+
+// #156: PopTalk fine-tunes train on recased transcripts whatever their base, so E4B adapters recase too; base models
+// (E4B fixes screen terms itself) don't.
+@Test func recasesTermsForPopTalkFineTunesOnly() {
+    #expect(Pipeline.recasesTerms("adapters/gemma-4-e2b-poptalk-v7"))
+    #expect(Pipeline.recasesTerms("adapters/gemma-4-e4b-poptalk-clean"))
+    #expect(!Pipeline.recasesTerms(ModelSettings.e4b))
+    #expect(!Pipeline.recasesTerms(ModelSettings.e2b))
+}
