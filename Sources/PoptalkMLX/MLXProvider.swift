@@ -125,7 +125,7 @@ public enum MLXProvider {
     /// `dir` is read once and stays resident. Drops `id`'s prefix caches: their KV may come from the other adapter.
     /// Returns the seconds the swap took.
     public static func activateAdapter(_ id: String, dir: URL) async throws -> Double {
-        let (container, prefixes, scores) = try await models.container(id)
+        let (container, prefixes, scores, _, _) = try await models.container(id)
         let adapter = try await adapters.get(dir)
         let start = Date()
         try await container.perform {
