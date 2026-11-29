@@ -7,14 +7,21 @@ import SwiftUI
 /// UserDefaults-backed settings. The SwiftUI view binds the same keys via @AppStorage.
 enum Settings {
     static func register() {
-        UserDefaults.standard.register(defaults: ModelSettings.defaults)
-        UserDefaults.standard.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault,
-                                                  vocabularySyncKey: true])
+        let d = UserDefaults.standard
+        // #129 synced vocabulary only under history sync ("vocabularySync", on by default); it now has its own
+        // opt-in toggle on the Sync tab. Carry over what was in effect.
+        if d.object(forKey: vocabularySyncKey) == nil {
+            let old = (d.object(forKey: "vocabularySync") as? Bool ?? true) && d.bool(forKey: "historyEnabled") && d.bool(forKey: "historySync")
+            d.set(old, forKey: vocabularySyncKey)
+            d.removeObject(forKey: "vocabularySync")
+        }
+        d.register(defaults: ModelSettings.defaults)
+        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault])
         ModelSettings.migrate(.standard)
     }
 
-    /// #129: "Also sync vocabulary", under history sync; on by default.
-    static let vocabularySyncKey = "vocabularySync"
+    /// "Sync vocabulary via iCloud" on the Sync tab, independent of history; off by default.
+    static let vocabularySyncKey = "vocabularyICloudSync"
 
     /// #113: off hides tuning details and experimental features; hidden settings keep their values and still apply.
     static let showAdvancedKey = "showAdvancedSettings"
@@ -51,6 +58,7 @@ extension SettingsTab {
         case .models: "cpu"
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
+        case .sync: "icloud"
         }
     }
 }
@@ -114,6 +122,7 @@ struct SettingsView: View {
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
+            case .sync: SyncSettings(history: history, vocabulary: store)
             }
         }
         .task {  // runs while this tab is showing
@@ -201,7 +210,7 @@ struct SettingsView: View {
                 Text("What PopTalk reads on each press to understand what you're writing. Selected text is always used (edits need it), saved vocabulary always boosts recognition, and password fields are never read. Screen text needs Screen Recording. Apps turns sources off for one app or website.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            HistorySection(history: history, vocabulary: store)
+            HistorySection(history: history)
         }
         .formStyle(.grouped)
         .fitted()
@@ -730,36 +739,19 @@ private struct MLXModelPicker: View {
     }
 }
 
-/// Opt-in usage history (#38): toggles, what's stored, iCloud sync (#76), and a wipe.
+/// Opt-in usage history (#38): toggles, what's stored, and a wipe. Its iCloud sync (#76) is on the Sync tab.
 private struct HistorySection: View {
     let history: HistoryStore
-    let vocabulary: VocabularyStore
     @AppStorage("historyEnabled") private var enabled = false
     @AppStorage("historyAudio") private var audio = false
     @AppStorage("historySync") private var sync = false
-    @AppStorage(Settings.vocabularySyncKey) private var vocabularySync = true
     @State private var stats: HistoryStore.Stats?
     @State private var confirmWipe = false
-    @State private var confirmSync = false
-    @State private var confirmUnsync = false
-    @State private var confirmVocabularyUnsync = false
 
     var body: some View {
         Section {
             Toggle("Keep usage history", isOn: $enabled)
             Toggle("Also save audio", isOn: $audio).disabled(!enabled)
-            // On asks first (and whether to copy what's here); off offers to delete this Mac's synced copy.
-            Toggle("Sync history via iCloud", isOn: Binding(get: { sync }, set: { on in
-                if on { confirmSync = true } else { sync = false; confirmUnsync = true }
-            })).disabled(!enabled)
-            if sync && enabled {
-                // Off offers to delete this Mac's synced vocabulary, like history.
-                Toggle("Also sync vocabulary", isOn: Binding(get: { vocabularySync }, set: { on in
-                    vocabularySync = on
-                    if on { Task.detached { [vocabulary] in vocabulary.sync() } } else { confirmVocabularyUnsync = true }
-                }))
-                LabeledContent("Synced", value: stats.map(syncStatus) ?? "…")
-            }
             LabeledContent("Stored") {
                 HStack {
                     Text(stats.map { "\($0.requests) requests · \(ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .file))" } ?? "…")
@@ -769,34 +761,10 @@ private struct HistorySection: View {
         } header: {
             Text("Recording")
         } footer: {
-            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model. Nothing leaves the Mac unless you sync it.\n\nSync copies the history, but not audio, to PopTalk/history in your iCloud Drive and merges in your other Macs' history. Saved vocabulary syncs to PopTalk/vocabulary, unless you turn that off; terms learned from screen stay on this Mac. With standard iCloud data protection it's encrypted, but Apple holds the keys. With Advanced Data Protection it's end-to-end encrypted.")
+            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model. Nothing leaves the Mac unless you sync it (see Sync).")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .task { await refresh() }
-        .confirmationDialog("Sync history via iCloud?", isPresented: $confirmSync, titleVisibility: .visible) {
-            Button("Copy Existing History") { startSync(copy: true) }
-            Button("Sync New History Only") { startSync(copy: false) }
-        } message: {
-            Text("From now on this Mac also writes its history to iCloud Drive. Copy the history already on this Mac there too?")
-        }
-        .confirmationDialog(vocabularySync ? "Delete this Mac's synced history and vocabulary from iCloud Drive?"
-                            : "Delete this Mac's synced history from iCloud Drive?", isPresented: $confirmUnsync, titleVisibility: .visible) {
-            Button("Delete from iCloud", role: .destructive) {
-                history.deleteSyncedCopy()
-                if vocabularySync { vocabulary.deleteSyncedCopy() }
-                Task { await refresh() }
-            }
-            Button("Keep", role: .cancel) {}
-        } message: {
-            Text("Syncing has stopped. What's on this Mac and your other Macs' synced copies stay.")
-        }
-        .confirmationDialog("Delete this Mac's synced vocabulary from iCloud Drive?", isPresented: $confirmVocabularyUnsync,
-                            titleVisibility: .visible) {
-            Button("Delete from iCloud", role: .destructive) { vocabulary.deleteSyncedCopy() }
-            Button("Keep", role: .cancel) {}
-        } message: {
-            Text("Vocabulary syncing has stopped. The vocabulary on this Mac and your other Macs' synced vocabulary stay.")
-        }
+        .task { stats = await historyStats(history) }
         .confirmationDialog("Delete all usage history and saved audio?", isPresented: $confirmWipe, titleVisibility: .visible) {
             if sync && enabled {
                 Button("This Mac", role: .destructive) { wipe(allMacs: false) }
@@ -811,6 +779,73 @@ private struct HistorySection: View {
         }
     }
 
+    private func wipe(allMacs: Bool) {
+        history.wipe(allMacs: allMacs)
+        Task { stats = await historyStats(history) }
+    }
+}
+
+/// The Sync tab: iCloud Drive sync of history (#76) and of saved vocabulary (#129), each on its own.
+private struct SyncSettings: View {
+    let history: HistoryStore
+    let vocabulary: VocabularyStore
+    @AppStorage("historyEnabled") private var historyEnabled = false
+    @AppStorage("historySync") private var sync = false
+    @AppStorage(Settings.vocabularySyncKey) private var vocabularySync = false
+    @State private var stats: HistoryStore.Stats?
+    @State private var confirmSync = false
+    @State private var confirmUnsync = false
+    @State private var confirmVocabularyUnsync = false
+
+    var body: some View {
+        Form {
+            Section {
+                // Off offers to delete this Mac's synced copy.
+                Toggle("Sync vocabulary via iCloud", isOn: Binding(get: { vocabularySync }, set: { on in
+                    vocabularySync = on
+                    if on { Task.detached { [vocabulary] in vocabulary.sync() } } else { confirmVocabularyUnsync = true }
+                }))
+                // On asks first (and whether to copy what's here); off offers to delete this Mac's synced copy.
+                Toggle("Sync history via iCloud", isOn: Binding(get: { sync }, set: { on in
+                    if on { confirmSync = true } else { sync = false; confirmUnsync = true }
+                })).disabled(!historyEnabled)
+                if !historyEnabled {
+                    Text("Turn on usage history in Context to sync it.").font(.footnote).foregroundStyle(.secondary)
+                } else if sync {
+                    LabeledContent("History synced", value: stats.map(syncStatus) ?? "…")
+                }
+            } footer: {
+                Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. With standard iCloud data protection it's encrypted, but Apple holds the keys. With Advanced Data Protection it's end-to-end encrypted.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .fitted()
+        .task { stats = await historyStats(history) }
+        .confirmationDialog("Sync history via iCloud?", isPresented: $confirmSync, titleVisibility: .visible) {
+            Button("Copy Existing History") { startSync(copy: true) }
+            Button("Sync New History Only") { startSync(copy: false) }
+        } message: {
+            Text("From now on this Mac also writes its history to iCloud Drive. Copy the history already on this Mac there too?")
+        }
+        .confirmationDialog("Delete this Mac's synced history from iCloud Drive?", isPresented: $confirmUnsync, titleVisibility: .visible) {
+            Button("Delete from iCloud", role: .destructive) {
+                history.deleteSyncedCopy()
+                Task { stats = await historyStats(history) }
+            }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("Syncing has stopped. What's on this Mac and your other Macs' synced copies stay.")
+        }
+        .confirmationDialog("Delete this Mac's synced vocabulary from iCloud Drive?", isPresented: $confirmVocabularyUnsync,
+                            titleVisibility: .visible) {
+            Button("Delete from iCloud", role: .destructive) { vocabulary.deleteSyncedCopy() }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("Vocabulary syncing has stopped. The vocabulary on this Mac and your other Macs' synced vocabulary stay.")
+        }
+    }
+
     private func syncStatus(_ s: HistoryStore.Stats) -> String {
         let macs = s.devices == 1 ? "1 Mac" : "\(s.devices) Macs"
         return "\(macs) · " + (s.lastSync.map { "last write \($0.formatted(.relative(presentation: .named)))" } ?? "nothing written yet")
@@ -819,19 +854,13 @@ private struct HistorySection: View {
     private func startSync(copy: Bool) {
         sync = true
         history.startSync(copyExisting: copy)
-        Task.detached { [vocabulary] in vocabulary.sync() }
-        Task { await refresh() }
+        Task { stats = await historyStats(history) }
     }
+}
 
-    private func wipe(allMacs: Bool) {
-        history.wipe(allMacs: allMacs)
-        Task { await refresh() }
-    }
-
-    private func refresh() async {
-        let h = history
-        stats = await Task.detached { h.stats() }.value
-    }
+/// Reads the history folder (and the synced one) off the main thread.
+private func historyStats(_ h: HistoryStore) async -> HistoryStore.Stats {
+    await Task.detached { h.stats() }.value
 }
 
 private extension View {

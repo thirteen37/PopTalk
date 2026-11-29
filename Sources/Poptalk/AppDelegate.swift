@@ -9,11 +9,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
-    /// Synced with history sync and its "Also sync vocabulary" on (#129); `syncVocabulary` merges the other Macs'.
-    let store = VocabularyStore(sync: .init(defaults: .standard) {
-        let d = UserDefaults.standard
-        return d.bool(forKey: "historyEnabled") && d.bool(forKey: "historySync") && d.bool(forKey: Settings.vocabularySyncKey)
-    })
+    /// Synced with "Sync vocabulary via iCloud" on (#129, Sync tab); `syncVocabulary` merges the other Macs'.
+    let store = VocabularyStore(sync: .init(defaults: .standard) { UserDefaults.standard.bool(forKey: Settings.vocabularySyncKey) })
     /// Off the main thread: reads the iCloud folder. At launch and on each press; Settings does it while open.
     private func syncVocabulary() { let s = store; Task.detached(priority: .utility) { s.sync() } }
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
