@@ -1,10 +1,12 @@
 #!/usr/bin/env zsh
-# Builds training/out/e4b-clean-claude/data/{train,valid}.jsonl (#156): e4b-clean with its template, pool and audio
-# rows replaced by rows Claude writes, inputs and targets both, in v7's per-category mix (gen.py "E4B Clean, all
-# Claude-written" section). Claude writes rows through `claude -p` (write-cc, one file per call in $out/write/, token
-# counts in $out/write/usage.jsonl); PoptalkDatagen pipeline --model claude-cli:$CLAUDE_MODEL (default
-# claude-opus-5-5) answers them on E4B's Clean prompts, batched, replies cached in training/out/claude-cache; build-cc
-# keeps the replies that agree with the writer. Every step reruns, paying only for calls not made yet. No GPU.
+# Builds training/out/e4b-clean-claude/data/{train,valid}.jsonl (#156): every e4b-clean row rewritten by Claude, inputs
+# and targets both, in its per-category mix: the template, pool and audio rows, and the template inputs of the
+# Claude-taught tone, translate, rephrase and run-on rows (gen.py "E4B Clean, all Claude-written" section). Claude
+# writes rows through `claude -p` (write-cc, one file per call in $out/write/, token counts in $out/write/usage.jsonl);
+# PoptalkDatagen pipeline --model claude-cli:$CLAUDE_MODEL (default claude-opus-5-5) answers them on E4B's Clean
+# prompts, batched, replies cached in training/out/claude-cache; build-cc keeps the replies that agree with the writer.
+# Every step reruns, paying only for calls not made yet. A usage or rate limit stops write-cc (no new calls) and the
+# teacher (after its two retries) with an error; rerun later to resume from the saved files. No GPU.
 #   CC_DRY=1   write only each category's first call, then stop after build-cc's per-category drop table
 #   DRY=N      at most N teacher batch calls (DRY=0: count them only)
 #   CC_JOBS=N  parallel writer calls (default 6)

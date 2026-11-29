@@ -16,14 +16,14 @@ mask_prompt: true          # loss on the assistant turn only
 num_layers: 16             # last 16 of 42 layers, as v7's 16 of 35: halves backward cost vs all layers
 batch_size: 1
 grad_accumulation_steps: 4   # effective batch 4, as v7
-iters: 6052                # micro-batches, ~40% of an epoch (make_data_e4b_clean_claude.zsh syncs this and the two below)
+iters: 6048                # micro-batches, ~40% of an epoch (make_data_e4b_clean_claude.zsh syncs this and the two below)
 learning_rate: 1.0e-4
 lr_schedule:
   name: cosine_decay
   warmup: 10
-  arguments: [1.0e-4, 1513, 1.0e-6]   # decay over the optimizer steps
+  arguments: [1.0e-4, 1512, 1.0e-6]   # decay over the optimizer steps
 steps_per_report: 100
-steps_per_eval: 3026
+steps_per_eval: 3024
 val_batches: 60
 save_every: 300
 max_seq_length: 3072       # longest v6 row ~9,300 characters, about 2,300 tokens
