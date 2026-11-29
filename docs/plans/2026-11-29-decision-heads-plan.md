@@ -368,3 +368,80 @@ This settles three things before any data work (§6): the bypass cost, the layer
   - the calls made during the build.
 
   Post a summary comment on #75 ending with the Claude Code line. Commit `docs: Decision heads results (#75)`.
+
+---
+
+## Revision 2 tasks (design §7): replace the marker heads with the code readout
+
+These replace the request format of Task 1, the extraction of Task 4, the heads of Task 5 and the scorer of Task 6. Tasks 7, 9 and 10 then read the last token through the tap, with no forward copy. Run them in order: R1, R2, R3, then the GPU steps, then Tasks 7, 9 and 10.
+
+### Task R1: Request format v2
+
+**Files:** modify `training/decider_request.py`, `training/test_decider.py`, `training/decider_golden.jsonl`.
+
+**Interfaces (produced):**
+- `PROMPT_VERSION = "decider-v2"`.
+- `CODES = [chr(65+i) for i in range(20)]`.
+- `ANSWER = {"noul": "Answer yes or no.", "choice": "Answer with the letter of the best option.", "score": "Answer with the letter of the level.", "rank": "Answer with the letter of the best option."}`.
+- `answer_token_ids(tok) -> dict` with `{"codes": [20 ids], "yes": id, "no": id}`. Each is the single first token the model emits for that answer after the generation prompt. Assert that each is one token.
+- `render(tok, req, qi, cap=STATE_CAP_TOKENS) -> list[int]`: the ids only. The readout is the last position. `MARKER`, `MARKER_ID` and marker positions are removed.
+- `escape` now neutralises the tags and a leading `"<code>. "` pattern in option text only where needed for an unambiguous layout. Truncation and the shared prefix through `</state>` stay as they are.
+
+- [ ] **Step 1: Update the tests first.** Golden rows store `messages`, `ids` and the answer ids. Add a test that the last id is the generation prompt's last token. Keep the multi-question shared-prefix test and the exact-truncation tests. Keep `validate`, with 20 the maximum options for choice and rank and 11 for score. Run them and see them FAIL.
+- [ ] **Step 2: Implement it, and regenerate `decider_golden.jsonl`** with the same invented requests.
+- [ ] **Step 3: Run the tests (PASS), then commit** `feat(decider): Code-readout request format v2 (#75)`.
+
+### Task R2: Extraction v2
+
+**Files:** modify `training/decider_features.py` and its tests.
+
+**Interfaces:**
+- `hidden_last(model, ids, cache=None) -> mx.array[H]`: the final-norm output at the last position. Through the cached-prefix path, it must be bit-exact with mlx_lm's own cached forward.
+- Shards: `<split>-NNN.safetensors` with `h_final` (fp16 `[N, H]`) and `row` (int32, the 0-based line in `rows-<split>.jsonl`).
+- `--two-orders` writes `test-rev-NNN` with the options reversed (poptalk choice and rank rows, and tasksource choice and rank rows; never score).
+- Delete the sweep and sweep-eval code and the marker readouts, so no dead code is left behind.
+- Keep resumable output, progress counts only, and the 4 GB cache cap.
+- `--zero-shot` prints the init-readout dev metrics per kind, with no training (Task R3 provides the readout).
+
+- [ ] **Step 1: Update the tests first:** the cached prefix is bit-exact against mlx_lm, the shards round-trip, and a poptalk row's options are permuted deterministically. See them fail, implement, see them pass, then commit `feat(decider): Last-token extraction for the code readout (#75)`.
+
+### Task R3: Code readout head
+
+**Files:** modify `training/decider_heads.py`, `training/decider_train.py`, `training/decider_eval.py` and their tests.
+
+**Interfaces:**
+- `CodeReadout(R0: [22,H], b0)`: `logits(h) -> [N,22]` = `softcap(h @ R.T, 30) + b`.
+  - Rows 0–19 are the codes; row 20 is yes and row 21 is no.
+  - `init_from_lm_head(model, answer_ids)` copies the dequantized tied-embedding rows.
+- Losses:
+  - noul: BCE on `l_yes − l_no`.
+  - choice: CE over the first K codes.
+  - score: CE + 0.5·EMD.
+  - rank: Plackett–Luce.
+  - plus `lam * ||R − R0||²`.
+- `fit` keeps its batching, AdamW and early stopping. Use lr 3e-4 and patience 10, per the diagnosis.
+- `calibrate` fits one T per kind.
+- **Export** to `adapters/decider-<base>-v2/`:
+  - `heads.safetensors` holds `readout.weight` `[22,H]` and `readout.bias` `[22]`.
+  - `config.json` holds `{base, promptVersion: "decider-v2", answerIds: {codes, yes, no}, softcap: 30.0, layer: "final", finalPosition: "last", temperature: {noul, choice, score, rank}, stateCap, lam}`.
+- **Reports print the correct baselines:**
+  - noul: base rate;
+  - choice: uniform and per-(source, K) position prior;
+  - score: uniform and per-scale prior on the trained loss;
+  - the zero-shot (step 0) readout.
+
+  Add accuracy for choice and score.
+- `decider_eval.build_scorer` uses `hidden_last` plus `CodeReadout`. Rank returns temperature-scaled logits; the other kinds return probabilities. `golden_scores` is unchanged.
+
+- [ ] **Step 1: Update the tests first:**
+  - At init with `lam` large, training doesn't move `R`.
+  - Step-0 noul scores equal the zero-shot probe's yes−no on a fake LM head.
+  - The export round-trips.
+  - The end-to-end test runs `main` over all four kinds.
+
+  See them fail, implement, see them pass, then commit `feat(decider): LM-head-initialised code readout (#75)`.
+
+### GPU steps (main session, Revision 2)
+1. Full E2B extraction: train, dev and test with `--two-orders`, on the merged rows.
+2. `--zero-shot`, then `decider_train.py`, then the Task 6 gates, back to back with `term_probe.py` and `fidelity_probe.py --prompt rules-sys`.
+3. If the gates pass, the same for E4B. Then Tasks 7, 9 and 10, with Task 7 reduced to request rendering plus the last-token tap.

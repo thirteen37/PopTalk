@@ -238,3 +238,43 @@ Then stop and report. Adding a LoRA under the heads is a new decision for the ow
 - the quick head's held-out AUC is below 0.90 at every layer tried.
 
 That last bar is low because 60 pairs is very little data, and the zero-shot probe already gets 0.978.
+
+## 7. Revision 2 (2026-11-29): frozen model, code readout
+
+**Why.** The layer sweep and its diagnosis (`.superpowers/…/diagnosis-1-report.md`, summarised in `docs/reviews/2026-11-29-strands-decider-v2-notes.md`) found no trainer bug. Frozen E2B marker states carry little linear signal for the generic tasksource mix:
+
+| Kind | Dev result |
+|---|---|
+| noul | BCE ~0.67, AUC ~0.62 |
+| choice | CE ~0.94, against a uniform 1.13 |
+
+Strands Decider v1 (this design plus a LoRA) reached only 29 on the Decision Index. The owner chose to keep the model frozen and adopt Strands v2's readout. This section supersedes §5.1, §5.2 and the hidden-state parts of §5.5.
+
+**Request format.**
+- One user message: `<state>…</state>`, `<question>…</question>`, then the options one per line under answer codes `A.` … `T.` (at most 20). Score levels are listed lowest first.
+- The message ends with an answer instruction per kind:
+  - noul: "Answer yes or no."
+  - choice: "Answer with the letter of the best option."
+  - score: "Answer with the letter of the level."
+  - rank: the same as choice.
+- There are no ⟦ markers.
+- The chat template adds the generation prompt, thinking off.
+
+**Readout.**
+- The final layer's hidden state after the norm, at the **last prompt token**, which is what the model would read to produce its answer. In Swift this is the existing `asLinear` tap: no copied forward pass.
+- A readout matrix `R` (22 × H) plus a bias, initialised from the LM head's rows (the tied embedding) for the 20 code tokens and the `yes` / `no` tokens. The builder picks the spellings the zero-shot model actually emits.
+- Logits = `softcap30(R·h) + b`.
+  - noul: `p = sigmoid((l_yes − l_no)/T)`.
+  - choice, score, rank: softmax over the question's own first K codes, divided by `T`. A rank orders by code logit.
+- Training updates only `R` and `b`: cross-entropy on soft targets, the score loss keeps its earth-mover term, and the rank loss is Plackett–Luce. An L2 pull toward the initial `R` keeps the zero-shot prior, with its strength chosen on dev.
+- At step 0, the readout is the zero-shot model. That's the baseline the gates compare against.
+
+**Features.** One vector per question: the final layer at the last token. Each state's shared prefix is cached across its questions, as before.
+
+**Unchanged:**
+- the data;
+- the gates, including transfer against the zero-shot probes;
+- the generation gate and the `loraEnabled` bypass (Ruling 10);
+- calibration per kind.
+
+The layer sweep and the option-head design are retired.

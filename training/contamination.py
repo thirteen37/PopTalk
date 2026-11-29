@@ -83,9 +83,31 @@ def bench_texts(path: Path = BENCH, heldout: bool = False):
     return longs, shorts
 
 
+PAIRS = [ROOT / "training" / f for f in ("term_pairs.jsonl", "term_pairs_heldout.jsonl",
+                                          "fidelity_pairs.jsonl", "fidelity_pairs_heldout.jsonl")]
+
+
+def pairs_texts(paths: list[Path] = PAIRS) -> tuple[list[str], set[str]]:
+    """(texts, terms) of the transfer-test pairs files (#75), which are never trained on: the heard/term, transcript,
+    reply and screen texts for n-gram overlap, and the terms longer than 3 characters for whole-word matching."""
+    texts, terms = [], set()
+    for p in paths:
+        for line in p.read_text().splitlines() if p.exists() else []:
+            if not line.strip():
+                continue
+            c = json.loads(line)
+            texts += [c[k] for k in ("heard", "term", "transcript", "reply", "screen", "context") if isinstance(c.get(k), str) and c[k]]
+            if len(c.get("term") or "") > 3:
+                terms.add(c["term"])
+    return texts, terms
+
+
 class Checker:
-    def __init__(self, path: Path = BENCH, n: int = 5, heldout: Path | None = HELDOUT):
+    def __init__(self, path: Path = BENCH, n: int = 5, heldout: Path | None = HELDOUT, pairs: list[Path] = ()):
         longs, shorts = bench_texts(path)
+        ptexts, pterms = pairs_texts(list(pairs))
+        longs |= set(ptexts)
+        self.term_re = re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in sorted(pterms)), re.IGNORECASE) if pterms else None
         if heldout and heldout.exists():
             hl, hs = bench_texts(heldout, heldout=True)
             longs |= hl
@@ -107,6 +129,8 @@ class Checker:
         for f in filter(None, fields):
             if m := BLOCK_RE.search(f):
                 return f"bench name {m.group(0)!r}"
+            if self.term_re and (m := self.term_re.search(f)):
+                return f"pairs term {m.group(0)!r}"
             ws = words(f)
             if hit := ngrams(ws, self.n) & self.grams:
                 return f"bench {self.n}-gram {' '.join(next(iter(hit)))!r}"
@@ -199,8 +223,38 @@ class Phrases:
         return bad
 
 
+def row_item(row: dict) -> dict:
+    """A decider row (#75) as a Checker item: its state is what the item says, its question and options are screen-like."""
+    return {"transcript": row["state"], "context": {"text": " ".join([row["question"], *row["options"]])}}
+
+
+def drop_rows(path: Path, checker: Checker | None = None) -> tuple[int, int]:
+    """Rewrites a rows file without the rows that share names, sentences or paraphrases with bench or held-out cases.
+    Returns (rows kept, rows dropped)."""
+    c = checker or Checker(pairs=PAIRS)  # the rows must also stay clear of the transfer pairs
+    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    keep = [r for r in rows if not c.reason(row_item(r))]
+    path.write_text("".join(json.dumps(r) + "\n" for r in keep))
+    return len(keep), len(rows) - len(keep)
+
+
 def self_test():
     c = Checker()
+    import tempfile  # --rows: a row that says a bench name goes, an invented one stays
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "rows.jsonl"
+        mk = lambda i, state: json.dumps({"id": i, "kind": "noul", "state": state, "question": "q", "options": [], "target": [1.0]})
+        f.write_text(mk("a", "ping priya about the roster") + "\n" + mk("b", "tell the zeppelin crew about the roster") + "\n")
+        assert drop_rows(f, c) == (1, 1) and json.loads(f.read_text())["id"] == "b"
+        # transfer pairs (#75): an n-gram of a pair's text, or a pair's term as a whole word, drops the row
+        pf = Path(d) / "pairs.jsonl"
+        pf.write_text(json.dumps({"id": "p", "heard": "zq", "term": "Wibblefrop", "transcript": "the glorp of the mizzenwick is late",
+                                  "reply": "x"}) + "\n")
+        pc = Checker(pairs=[pf])
+        f.write_text(mk("a", "note the glorp of the mizzenwick is late today") + "\n" + mk("b", "my wibblefrop broke") + "\n"
+                     + mk("c", "wibblefroppery is fine and so is a glorp") + "\n")
+        assert drop_rows(f, pc) == (1, 2) and json.loads(f.read_text())["id"] == "c"
+        assert not Checker().reason({"transcript": "note the glorp of the mizzenwick is late today"})
     cases = [json.loads(l) for l in BENCH.read_text().splitlines() if l.strip()]
     cases += [json.loads(l) for l in HELDOUT.read_text().splitlines() if l.strip()]
     for case in cases:  # every bench and held-out case must be caught by its own text
@@ -235,6 +289,11 @@ def self_test():
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--allow-phrases"]
+    if args[:1] == ["--rows"]:  # --rows FILE...: drop contaminated rows in place, print the counts
+        for f in args[1:]:
+            kept, dropped = drop_rows(Path(f))
+            print(f"{f}: {kept} kept, {dropped} dropped")
+        sys.exit(0)
     if not args:
         self_test()
         sys.exit(0)

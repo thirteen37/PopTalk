@@ -12,11 +12,12 @@ import Tokenizers
 /// The `mlx` provider: runs MLX models in-process. A model is a Hugging Face id (downloaded to the
 /// standard HF cache on first use) or a local directory, loaded once and kept resident.
 public enum MLXProvider {
-    private actor Models {
-        typealias Load = (task: Task<ModelContainer, Error>, prefixes: PrefixCache, scores: PrefixCache)
+    actor Models {
+        typealias Load = (task: Task<ModelContainer, Error>, prefixes: PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider)
         /// Each load gets its own prefix caches (#42), so a reload starts empty and a request still running on an
         /// unloaded model only fills a cache nothing reads. `scores`: the yes/no checks' (`yesNoScore`), apart so their
-        /// prompts never push a dictation's out of the recent ones its snapshots are found from.
+        /// prompts never push a dictation's out of the recent ones its snapshots are found from. `gate`: keeps decisions off
+        /// its generations (#75). `decider`: the decisions' own state, on base weights (#75).
         var loaded: [String: Load] = [:]
         /// `download` (fraction done) only reaches the first caller for `id`; later callers share its load.
         func get(_ id: String, download: (@Sendable (Double) -> Void)? = nil) -> Load {
@@ -42,13 +43,14 @@ public enum MLXProvider {
                 }
                 return container
             }
-            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8))
+            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8), GenerationGate(), Decider())
             return loaded[id]!
         }
         /// A failed load is forgotten so the next request retries it.
-        func container(_ id: String, download: (@Sendable (Double) -> Void)? = nil) async throws -> (ModelContainer, PrefixCache, scores: PrefixCache) {
+        func container(_ id: String, download: (@Sendable (Double) -> Void)? = nil) async throws
+            -> (ModelContainer, PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider) {
             let l = get(id, download: download)
-            do { return (try await l.task.value, l.prefixes, l.scores) } catch { loaded[id] = nil; throw error }
+            do { return (try await l.task.value, l.prefixes, l.scores, l.gate, l.decider) } catch { loaded[id] = nil; throw error }
         }
         func keepOnly(_ ids: Set<String>) {
             for (id, l) in loaded where !ids.contains(id) { l.task.cancel(); loaded[id] = nil }
@@ -106,7 +108,7 @@ public enum MLXProvider {
     /// Where relative adapter ids live: the app bundle's Resources, else the working directory (the repo, for
     /// `swift run` and `training/bench.zsh`).
     static let roots = [Bundle.main.resourceURL, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)].compactMap { $0 }
-    private static let models = Models()
+    static let models = Models()
     static let timing = Logger(subsystem: "io.lyx.poptalk", category: "timing")
 
     /// Loads `id` (downloading it into the HF cache on first use, reporting the download fraction) and runs
@@ -136,7 +138,7 @@ public enum MLXProvider {
     }
 
     static let complete: Pipeline.Complete = { model, messages, _, timeout in
-        let (container, prefixes, _) = try await models.container(model)
+        let (container, prefixes, _, gate, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
@@ -147,9 +149,14 @@ public enum MLXProvider {
                 ModelCallRecorder.current?.prompt(tokens: tokens.count, shared: shared)
                 timing.info("llm \(name, privacy: .public) prefix-shared \(shared)/\(tokens.count) tok")
                 let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0)
+                // Registered from before the prefill to after the token loop (#75); a decision cancels a live preview's.
+                let cancel = LateCancel()
+                let id = await gate.begin(speculative: LivePreview.speculative, cancel: cancel.cancel)
+                defer { await gate.end(id) }
                 let (stream, generation) = try await container.perform(nonSendable: lm) { context, lm in
                     try MLXProvider.generate(lm, tokens, plan, entry, prefixes, parameters, context, name)
                 }
+                cancel.set(generation)
                 var out = "", chunks = 0
                 let limit = Pipeline.replyLimit
                 reply: for await g in stream {
@@ -172,6 +179,8 @@ public enum MLXProvider {
                 // process exiting right after tore MLX down under it (#119), and the next request would share the GPU.
                 generation.cancel()
                 await generation.value
+                // Cut short for a decision: a partial reply must not pass as a preview's result.
+                if cancel.cancelled { throw CancellationError() }
                 try Task.checkCancellation()
                 return out
             }
@@ -189,7 +198,7 @@ public enum MLXProvider {
     /// nothing. Wasted on a press whose prompt turns out different (a short dictation, an edit). Call only with
     /// `model` loaded, or it loads it; await it before the request it is for, which plans before it can see the entry.
     public static func prefill(_ model: String, _ a: [ChatMessage], _ b: [ChatMessage]) async throws {
-        let (container, prefixes, _) = try await models.container(model)
+        let (container, prefixes, _, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         let start = Date()
         let la = try await container.prepare(input: input(a)), lb = try await container.prepare(input: input(b))
@@ -219,7 +228,7 @@ public enum MLXProvider {
     /// Its shared head (system message and level text, ~100 tokens) comes from the load's `scores` prefix cache (#42),
     /// stored once a second check repeats it; the term check's is too short to store.
     public static let yesNoScore: Pipeline.YesNoScore = { model, messages in
-        let (container, _, scores) = try await models.container(model)
+        let (container, _, scores, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         let lm = try await container.prepare(input: input(messages))
         let start = Date()
@@ -261,7 +270,7 @@ public enum MLXProvider {
 
     /// `plan`'s cache (#42): a copy of `entry`'s cut back to the shared prefix (else a new one), prefilled up to
     /// `plan.snapshot` and stored in `prefixes` there. Returns it with where the rest of the prompt starts.
-    private static func prefilled(_ lm: LMInput, _ tokens: [Int], _ plan: PrefixPlan, _ entry: PrefixCache.Entry?, _ prefixes: PrefixCache,
+    static func prefilled(_ lm: LMInput, _ tokens: [Int], _ plan: PrefixPlan, _ entry: PrefixCache.Entry?, _ prefixes: PrefixCache,
                                   _ parameters: GenerateParameters?, _ context: ModelContext, _ name: String) throws -> ([KVCache], Int) {
         let cache = try entry?.cache.map { $0.copy() } ?? context.model.newCache(parameters: parameters)
         if let entry { for c in cache { c.trim(entry.tokens.count - plan.keep) } }

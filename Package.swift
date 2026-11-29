@@ -31,8 +31,10 @@ let package = Package(
         .executableTarget(name: "PoptalkBench", dependencies: ["PoptalkCore", "PoptalkSpeech", "PoptalkMLX"]),
         // Fine-tuning data (#21): batch transcription, production prompt rendering, teacher completions.
         .executableTarget(name: "PoptalkDatagen", dependencies: ["PoptalkCore", "PoptalkSpeech", "PoptalkMLX"]),
-        .testTarget(name: "PoptalkCoreTests", dependencies: ["PoptalkCore"]),
+        // decider_golden.jsonl: a copy of training/'s, the Python request contract (#75); PoptalkMLXTests reads it too.
+        .testTarget(name: "PoptalkCoreTests", dependencies: ["PoptalkCore"], resources: [.copy("Resources/decider_golden.jsonl")]),
         // Checks against the real model files; each test skips when they aren't downloaded.
-        .testTarget(name: "PoptalkMLXTests", dependencies: ["PoptalkMLX"]),
+        // Fixtures: the committed zero-shot decider heads, read by path (training/decider_golden_scores.jsonl names them).
+        .testTarget(name: "PoptalkMLXTests", dependencies: ["PoptalkMLX"], exclude: ["Fixtures"]),
     ]
 )
