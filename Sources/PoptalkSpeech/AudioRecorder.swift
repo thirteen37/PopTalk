@@ -36,8 +36,10 @@ public final class AudioRecorder: @unchecked Sendable {
 
     /// Stops capture and returns the recording resampled to 16 kHz mono.
     public func stop() -> [Float] {
-        engine.inputNode.removeTap(onBus: 0)
+        // Stop before removing the tap: removing it clears AUHAL's input callback, and on a running engine the IO
+        // thread can load it between its null check and its call, crashing on a null jump.
         engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
         return snapshot()
     }
 
