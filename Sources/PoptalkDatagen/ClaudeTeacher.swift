@@ -23,7 +23,9 @@ final class Misses: @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [String: TeacherBatch.Call] = [:]
     func add(_ c: TeacherBatch.Call) { lock.withLock { calls[c.key] = c } }
-    var all: [TeacherBatch.Call] { lock.withLock { Array(calls.values).sorted { $0.key < $1.key } } }
+    /// Sorted by the stored key, once per round. Per row, use `count`: `all` there made the round quadratic (#156).
+    var all: [TeacherBatch.Call] { lock.withLock { calls.sorted { $0.key < $1.key }.map(\.value) } }
+    var count: Int { lock.withLock { calls.count } }
 }
 
 struct CLIError: Error, CustomStringConvertible { var description: String }
@@ -95,7 +97,7 @@ func claudeRun(model: String) -> TeacherBatch.Run {
     for round in 1...5 {
         let misses = Misses()
         for it in items where outs[it.id] == nil {
-            let before = misses.all.count
+            let before = misses.count
             let complete: Pipeline.Complete = { _, messages, json, _ in
                 let c = TeacherBatch.Call(model: model, system: messages.first { $0.role == "system" }?.content ?? "",
                                           user: messages.last { $0.role == "user" }?.content ?? "", json: json)
@@ -104,7 +106,7 @@ func claudeRun(model: String) -> TeacherBatch.Run {
                 throw TeacherMiss()
             }
             let out = try await runPipeline(it, model: ModelSettings.e4b, complete: complete)
-            if misses.all.count == before { outs[it.id] = out }
+            if misses.count == before { outs[it.id] = out }
         }
         let todo = misses.all
         FileHandle.standardError.write(Data("round \(round): \(outs.count)/\(items.count) rows done, \(todo.count) calls to make\n".utf8))

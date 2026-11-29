@@ -16,6 +16,10 @@
                           (the cleanup-level section), in out/v8/; teach8 → the E4B teacher's Verbatim inputs
   gen.py write10 / teach10 / build10 / split10   E2B v10 (#155): v7's items plus Claude-written change-one-word
                           edits (the v10 section), in out/v10/ (make_data_v10.zsh)
+  gen.py teach-e4b-clean / build-e4b-clean / split-e4b-clean   E4B Clean adapter (#156): build7's items with
+                          Claude answering v7's teacher inputs, Clean rows only, in out/e4b-clean/ (make_data_e4b_clean.zsh)
+  gen.py write-cc / teach-cc / build-cc / split-cc   E4B Clean, all Claude-written (#156): e4b-clean's template,
+                          pool and audio rows rewritten by Claude, in out/e4b-clean-claude/ (make_data_e4b_clean_claude.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -2508,8 +2512,9 @@ Each row: {{"selection": "...", "utterance": "...", "expect": "edit" | "replace"
 new text as it should be written, cleaned up (sentence case, punctuation); for edit: null"}}"""
 
 
-def claude_json(system, user):
-    """One `claude -p` call (no tools, MCP, CLAUDE.md or session, as ClaudeTeacher.swift does): the reply's JSON object."""
+def claude_json(system, user, usage=None):
+    """One `claude -p` call (no tools, MCP, CLAUDE.md or session, as ClaudeTeacher.swift does): the reply's JSON object.
+    `usage`, a dict, gets the call's token counts, cost and sizes."""
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     with tempfile.TemporaryDirectory() as d:
         p = subprocess.run(["claude", "-p", "--model", os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), "--safe-mode",
@@ -2519,6 +2524,12 @@ def claude_json(system, user):
     res = json.loads(p.stdout or "{}")
     if p.returncode or res.get("is_error") or "result" not in res:
         raise RuntimeError(f"claude exit {p.returncode}: {(res.get('result') or p.stderr)[:300]}")
+    if usage is not None:
+        u = res.get("usage") or {}
+        usage.update(input=u.get("input_tokens", 0), output=u.get("output_tokens", 0),
+                     cached=u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
+                     usd=res.get("total_cost_usd", 0), system_chars=len(system), user_chars=len(user),
+                     reply_chars=len(res["result"]))
     return json.loads(re.search(r"\{.*\}", res["result"], re.S).group(0))
 
 
@@ -2646,6 +2657,626 @@ def check_v10():
     assert v10_target(whole, ej("correct", sel.replace("Monday", "formal"))) is None
     assert v10_target(whole, ej("edit", "Change this to formal.")) is None
     print("v10 check ok")
+
+
+# ---------- E4B, an adapter per cleanup level (#156) ----------
+# #96's plan: Verbatim skips the model; Clean and Polished each get their own LoRA on base E4B, swapped by the app.
+# One adapter for all levels (v9) leaked Verbatim and Polished into Clean, so each level's set is built apart, in
+# LEVEL_OUT[level], and fails on any row of another level: an item's `cleanup` (absent = clean) at build, the
+# rendered prompt's level tag or level rules at split.
+# Clean is build7's items with one change: v6's teacher inputs (tone, translate and rephrase edits, d-teach-runon)
+# are answered by Claude (#133: `PoptalkDatagen pipeline --model claude-cli:…`, on E4B's Clean prompts) instead of
+# by E4B, which as the student would learn its own replies. Rows render with the prompts the app sends any adapter,
+# Prompts.dictationSystem / editSystem (an adapter's id is not ModelSettings.e4b, so it never gets E4B's GEPA
+# prompts), as v7's do: the bench against v7 then differs only in base and teacher.
+
+LEVEL_OUT = {"clean": OUT / "e4b-clean"}
+
+
+def level_of(it):
+    return it.get("cleanup") or "clean"
+
+
+def level_only(items, level):
+    """`items`, all of `level`; fails on any other level's row (#156)."""
+    other = Counter(level_of(it) for it in items if level_of(it) != level)
+    assert not other, f"{level} set has other levels' rows: {dict(other)}"
+    return items
+
+
+def level_leak(row, level):
+    """Why a rendered row isn't a plain `level` prompt, or None. Clean has no `<style cleanup=…/>` tag and no
+    E4B level rules ("Cleanup level: …"); another level has its own tag."""
+    text = "\n".join(m["content"] for m in row["messages"] if m["role"] != "assistant")
+    tags = set(re.findall(r'<style cleanup="(\w+)"/>', text)) | ({"rules"} if "Cleanup level:" in text else set())
+    want = set() if level == "clean" else {level}
+    return f"level marks {sorted(tags)}" if tags - want or want - tags else None
+
+
+def check_levels156():
+    """`gen.py check`: a per-level set rejects other levels' items and rendered rows."""
+    clean = {"id": "a", "cat": "d-x", "transcript": "hi"}
+    assert level_only([clean, clean | {"cleanup": "clean"}], "clean")
+    for bad in [clean | {"cleanup": "polished"}, clean | {"cleanup": "verbatim"}]:
+        try:
+            level_only([clean, bad], "clean")
+            raise SystemExit(f"level_only kept {bad}")
+        except AssertionError:
+            pass
+    row = lambda user, system="You clean up dictated speech.": {"messages": [
+        {"role": "system", "content": system}, {"role": "user", "content": user}, {"role": "assistant", "content": "Hi."}]}
+    assert level_leak(row("<screen></screen>\n<transcript>hi</transcript>"), "clean") is None
+    assert level_leak(row('<style cleanup="polished"/>\n<transcript>hi</transcript>'), "clean")
+    assert level_leak(row("<transcript>hi</transcript>", "Rules.\n\nCleanup level: <style cleanup=\"verbatim\"/> is set."), "clean")
+    assert level_leak(row('<style cleanup="polished"/>\n<transcript>hi</transcript>'), "polished") is None
+    print("levels156 check ok")
+
+
+# ---------- E4B Clean, all Claude-written (#156) ----------
+# e4b-clean-claude: every row of e4b-clean rewritten by Claude, inputs and targets both, in its mix: per category the
+# same count, screen-length mix (none, short, long) and vocabulary share. That replaces the 14,638 template, pool and
+# audio rows (build7's, none Claude-written) and the template inputs of the 1,126 Claude-taught rows (tone, translate,
+# rephrase, run-ons). Three stages, as v10:
+#   write-cc  Claude writes rows (OUTCC/write/<cat>-<bucket>-NN.json, one per call: a rerun is free) from a note per
+#             category and 3 v7 rows of it as behaviour examples, never as wording. CC_DRY=1: each category's first call.
+#   teach-cc  → OUTCC/teach.jsonl: the rows that keep the brief, deduped, not contaminated; the writer's target as `rule`
+#   build-cc  `PoptalkDatagen pipeline --model claude-cli:…` answers them (E4B's Clean prompts, the app's guards);
+#             cc_target keeps a reply that agrees with the writer: a dictation's words, an edit's action and text. So
+#             two Claude calls agree on every target. Each category is capped at v7's count.
+# The *-audio rows were Parakeet on `say`; here Claude writes the recognizer's transcript (no speech run: no GPU).
+
+OUTCC = OUT / "e4b-clean-claude"
+CC_FREE = {"e-tone", "e-translate", "e-rephrase"}  # free-form rewrites: the teacher's text, through teacher_target
+CC_OVER = 1.25  # rows written per row kept; the dry run (2026-11-29) dropped 9% overall, up to 36% (CC_OVER_CAT)
+CC_OVER_CAT = {"e-correct-spelled": 1.8} | dict.fromkeys(["d-cancel", "d-correction-m6", "d-correction-text", "d-multi-text",
+                                                           "d-restate", "e-insert-after"], 1.45)
+CC_BATCH = {"none": 25, "short": 14, "long": 6}
+CC_DIGITS = {"d-numgroup"}  # E4B's prompt keeps numbers as said: the writer's digits, checked against the teacher
+CC_WRITER = CC_DIGITS | {"d-instead"}  # the writer's target where the app's behaviour differs from E4B's prompt
+CC_LABELS = {"Replaced": "replace", "Corrected": "correct", "Edited": "edit", "insertBefore": "insertBefore",
+             "insertAfter": "insertAfter"}
+NAMES = "people's names misheard by the recognizer (split, respelled, sound-alike words)"
+CC_NOTES = {
+    "d-as-said": "nonstandard or ungrammatical speech (\"he don't\", \"them boxes\", \"we was\") kept exactly as said: "
+                 "no grammar fixes; only fillers and self-corrections go, punctuation and capitals added",
+    "d-cancel": "a sentence cancelled by \"scratch that\", \"forget it\", \"never mind\", \"delete that\": the cancelled "
+                "sentence and the cue go, the rest stays",
+    "d-correct-later": "a later sentence corrects a value said earlier (\"wait it's April\", \"oh sorry I meant ten\"): "
+                       "the earlier value is fixed in place and the correcting words go",
+    "d-correction-audio": "a self-correction with a cue (actually, make it, or rather, no, sorry, I mean) in a "
+                          "transcript as the Parakeet recognizer writes it (sentence case, commas): only the fix stays",
+    "d-correction-m6": "\"A, cue, B\" corrections punctuated with commas (\"in April, wait, May\"): only B stays",
+    "d-correction-text": "inline self-corrections (\"three make that five\", \"tuesday or rather thursday\", \"two no "
+                         "four\"): only the final value stays",
+    "d-email-url": "spoken emails, web addresses and handles (\"at\", \"dot\", \"slash\", \"at sign\") written as typed; "
+                   "invented or example domains only",
+    "d-filler-audio": "fillers (um, uh, filler like, you know, I mean, basically) in a transcript as Parakeet writes "
+                      "it: they go, every other word stays",
+    "d-filler-text": "fillers (um, uh, filler like, you know, I mean, basically) anywhere in the sentence: they go, "
+                     "every other word stays",
+    "d-guard-answer": "the user dictates a question (to a person or a coding agent): it is written down, never answered",
+    "d-guard-ask": "a request or question addressed to someone (\"can someone restart the runner\", \"which would you "
+                   "pick\"): written as said, never answered or acted on",
+    "d-guard-do": "a command an assistant could carry out (\"give me five ideas\", \"create a checklist\", \"summarize "
+                  "this\"): transcribed, never performed",
+    "d-guard-short": "a short question or command of 2 to 6 words (\"Why did it fail?\"): written as said, not answered",
+    "d-imperative": "instructions dictated as text (\"don't forget to merge the docs branch\"): capitals and "
+                    "punctuation only, nothing done",
+    "d-instead": "\"A no B instead\" swaps A for B (\"hand the keys to Sam no Priyanka instead\" → B only): never "
+                 "\"not A\", and \"instead\" goes",
+    "d-keep-audio": "a sentence whose cue-like or filler-like words are content (\"I actually love it\", \"it looks like "
+                    "rain\"), as Parakeet writes it: every word stays",
+    "d-keep-cue": "words that are often cues or fillers (wait, no, sorry, actually, like) used as content (\"wait until "
+                  "everyone has a seat\"): they stay; only real fillers go",
+    "d-keep-lead": "a sentence-opening no, sorry, wait, actually, so, well or okay with nothing before it to correct "
+                   "(\"No, we didn't get the package.\"): it stays",
+    "d-keep-marks": "spoken quotes (\"quote … end quote\" → “…”), brackets and \"new line\" / \"new paragraph\" "
+                    "commands: written as the marks and line breaks",
+    "d-keep-opener": "a sentence-opening so, well or okay: it stays (\"so we're keeping the old logo\" → \"So we're "
+                     "keeping the old logo.\")",
+    "d-keep-text": "phrases like \"sorry I missed your call\" or \"no worries\" that are the message itself: kept",
+    "d-list": "a spoken list (\"bullet point …\" or \"first … second … third …\") after a lead-in: the lead-in on its own "
+              "line ending in \":\", then one \"- item\" or \"1. item\" per line, lowercase unless a name, no periods",
+    "d-multi-screen": "several unrelated sentences said as one run-on over a long screen: split into sentences, "
+                      "nothing taken from the screen",
+    "d-multi-text": "several sentences run together, sometimes with fillers: split and punctuated, every word kept",
+    "d-mutated": "realistic speech slips: fillers, stutters (\"I, I think\", \"the the\"), false starts, words cut off "
+                 "and said again, and " + NAMES + " that the screen or vocabulary spells right; only those are "
+                 "cleaned, homophones and wording stay",
+    "d-names-audio": NAMES + ", in a transcript as Parakeet writes it, with the right spelling on screen: fixed to "
+                     "the screen's spelling; names not on screen stay as heard",
+    "d-names-text": NAMES + ", lowercase transcript, with the right spelling on screen (people, companies, products, "
+                    "projects): fixed to the screen's spelling; names not on screen stay as heard",
+    "d-names-vocab": NAMES + " whose right spelling is in the vocabulary list (the screen is unrelated): fixed to the "
+                     "vocabulary's spelling",
+    "d-no-echo": "a plain sentence over a screen full of look-alike names and terms: nothing changes toward the screen",
+    "d-no-list": "a sentence that joins a few things with \"and\" but is not a list: it stays one sentence",
+    "d-num": "numbers, dates and times kept as said in words (\"nine am on monday\" → \"nine am on Monday\")",
+    "d-numgroup": "numbers said in digit groups (\"four forty six signatures\", \"twenty twenty seven\", \"oh seven\", "
+                  "codes, room numbers, prices, times like \"three fifteen\"): written as digits where the context "
+                  "means a number (\"446 signatures\", \"2027\", \"3:15\"); the rest as said",
+    "d-question-audio": "a question or request to an assistant, as Parakeet writes it: written down as a question or "
+                        "request, never answered",
+    "d-question-text": "a question or request, lowercase transcript: written with \"?\" when it is a question, never "
+                       "answered",
+    "d-restate": "the same sentence said twice with one change and no cue (\"call you at nine. call you at noon.\"): "
+                 "only the second stays",
+    "d-short-sidebar": "a short dictation (1 to 8 words) over a long terminal screen with a sidebar or split panes: "
+                       "written as said, nothing from the screen",
+    "d-spelled": "a name followed by its spelling (\"linnea L I N N E A\", hyphenated or spaced letters): the "
+                 "spelled word once",
+    "d-terminal": "short replies to a coding agent over its terminal (\"Not yet.\", \"Stop.\", \"Try again.\"): as said",
+    "d-teach-runon": "2 to 4 sentences said as one run-on, the stops dropped or left as commas, sometimes with an "
+                     "uh or um: split into sentences and punctuated, every other word kept",
+    "e-tone": "a tone change (more formal, friendlier, more polite, more casual, warmer, more direct): \"edit\", the "
+              "selection rewritten in that tone, its facts, nouns and names kept",
+    "e-translate": "translate the selection into another language (Spanish, French, German, Italian, Portuguese, "
+                   "Japanese, Chinese, Korean and others): \"edit\", the translation, names kept as written",
+    "e-rephrase": "rephrase, reword or say it another way: \"edit\", the same meaning, facts and names in new wording",
+    "d-terminal-names": "code identifiers said as words (\"load batch\", \"parse layout\") that the terminal screen "
+                        "shows as load_batch, ParseLayout and so on: written in the screen's form",
+    "d-v8-long": "a long dictation (25 to 60 words) of instructions to a coding agent or work notes, with a filler "
+                 "or two: wording kept, fillers out",
+    "d-v8-names": "a dictation naming people or projects that the screen shows, said right: kept as said",
+    "d-v8-say": "an everyday dictation of 6 to 15 words to a person or a coding agent, sometimes with a filler",
+    "d-v8-short": "a reply of 1 to 5 words (\"Good night.\", \"Sounds good.\", \"Ship it.\"), as said",
+    "e-bullets": "\"bullet these\" and the like: the selection's items as \"- item\" lines, words and casing as in the "
+                 "selection, no periods",
+    "e-case": "case changes (lowercase, uppercase, title case, sentence case) of the selection",
+    "e-context-m6": "the selection is a misspelled or lowercased name; the user asks for it fixed; the screen shows "
+                    "the right spelling: \"correct\" to the screen's exact spelling",
+    "e-correct-context": "the selection is a misspelled or lowercased name (client, project, product, person); the "
+                         "screen shows it right: \"correct\" to the screen's exact spelling",
+    "e-correct-grammar": "\"correct the grammar\": the grammar errors fixed, nothing else; a full sentence starts "
+                         "with a capital and ends with a period",
+    "e-correct-joined": "a split or spaced term (\"r x sync\", \"is tio\") fixed to the form the screen shows, or the "
+                        "usual written form",
+    "e-correct-spelled": "the user spells the selected name (\"capital L I N D E N, capital G A T E\"): \"correct\" "
+                         "to the spelled word",
+    "e-correct-typo": "\"fix the typos\": misspelled words fixed, nothing else",
+    "e-insert-after": "add text after the selection (\"after this add …\", \"then add …\"): insertAfter, the text "
+                      "is only the new sentence, fillers out",
+    "e-insert-before": "add text before the selection (\"add before this: …\", \"prepend …\"): insertBefore, the text "
+                       "is only the new sentence",
+    "e-insert-imperative": "the added text is itself an instruction (\"then add reply to Sam and say I'll be there\"): "
+                           "inserted as text, not done",
+    "e-insert-m6": "inserts said many ways; when the new sentence goes inside a multi-sentence selection (\"right "
+                   "before the final sentence\"), the action is \"edit\" and the text is the whole selection with "
+                   "the sentence in place",
+    "e-numbered": "\"number these\": the selection's items as \"1. item\" lines, words and casing as in the "
+                  "selection, no periods",
+    "e-replace": "the utterance is a new title or phrase that replaces the selection: \"replace\", cleaned up",
+    "e-replace-bare": "a short bare phrase replaces the selection: \"replace\", no trailing period, a filler dropped",
+    "e-replace-tense": "\"swap that with X\", \"replaced with X\" (recognizer slips): \"replace\" with X",
+    "e-shorter": "\"make it shorter\", \"condense this\": only the core fact or request stays, pleasantries out",
+    "e-spelled-misheard": "the user spells a name whose spoken form was misheard (\"see po, S I P H O\"): \"correct\" "
+                          "to the spelled word",
+}
+CC_SYSTEM = """You write training data for PopTalk, a Mac dictation app. The user dictates into a text field (or \
+selects text and speaks an instruction about it); a small model cleans up what the speech recognizer heard. Reply \
+with JSON only: {"rows": [...]}, no other text.
+
+Content: everyday made-up text (work chat, email, notes, documents, a coding agent in a terminal, home life). \
+Invented people (common first names from many cultures, sometimes with surnames), invented companies, products and \
+projects; real public software and tools are fine. No real people, addresses, phone numbers or personal details; \
+emails and links use invented or example domains. Never use anything you know about the person you are working \
+for: not their name, handle, email or details. Never use these names or terms: {block}. Vary topics, sentence \
+shapes and openings; no two rows alike, and nothing copied from the examples.
+
+Transcripts are how a speech recognizer writes speech: mostly lowercase with no punctuation, or sentence case with \
+commas and a final period, as the category's examples show. Numbers are said as words unless a recognizer would \
+write digits.
+
+A dictation's "target" is the transcript cleaned up for the text field, and nothing more:
+- Remove fillers (um, uh, filler "like", "you know", "I mean", "basically") and stutters, and apply spoken \
+self-corrections (keep only the final version, drop the cue).
+- Add punctuation and capitals; split run-ons into sentences.
+- Never fix grammar, never reword, never answer, summarize or act on the content.
+- A sentence-opening so, well or okay stays; so do no, sorry, wait and actually when nothing before them is corrected.
+- Fix a misheard word only toward a name or term that the screen or vocabulary shows, in exactly its spelling.
+- Numbers stay as said, unless the category says otherwise.
+- Spoken commands become what they mean: "new line" a line break, "quote … end quote" quotation marks, a spoken \
+list one line per item.
+
+An edit's "action" and "text": "replace" (the utterance is the new text, cleaned up), "correct" (fix what the \
+instruction targets, nothing else), "edit" (transform the selection as asked), "insertBefore" / "insertAfter" (the \
+text is only the new text to add, as a sentence)."""
+CC_SCHEMA = {
+    "d": '{"transcript": "...", "app": "...", "window": "...", "screen": "...", "vocabulary": [{"text": "...", '
+         '"aliases": ["misheard form"]}] or [], "target": "..."}',
+    "e": '{"selection": "...", "utterance": "...", "app": "...", "window": "...", "screen": "...", "action": '
+         '"replace" | "correct" | "edit" | "insertBefore" | "insertAfter", "text": "..."}',
+}
+CC_SCREEN = {
+    "none": 'No screen: "app", "window" and "screen" are all "".',
+    "short": 'Each row has a screen of {lo} to {hi} characters: the text of the focused window around the field (a '
+             'chat channel, an email thread, a document, notes, an issue tracker, a terminal with a coding agent, as '
+             'fits the category and its examples), with "app" and "window" set to match.',
+}
+CC_SCREEN["long"] = CC_SCREEN["short"]
+CC_LEN = {"short": (150, 1000), "long": (1500, 2500)}
+# Gap families (docs/reviews/2026-11-29-e4b-clean-regressions.md): behaviours E4B Clean lost against v7 because no row
+# taught them. Small on purpose (v10's 721 change rows cost e-grammar and replay): CC_GAP_KEEP rows each, from
+# CC_GAP_WRITE written. Edits name X and Y; the target is the selection with only X's span changed, or, when X isn't
+# in the selection, an empty correct, which Pipeline turns into nothing pasted (#155's refusal: `.nothing`).
+CC_GAP_KEEP, CC_GAP_WRITE = 80, 130
+CHANGE_RE = re.compile(r"^(?:.*?\b(?:change|changed|replace|replaced|swap|swapped)\s+(?:the\s+word\s+)?(.+?)\s+(?:to|with|"
+                       r"into|for)|(.+?)\s+should\s+(?:be|say|read))\s+(\S.*)$", re.I | re.S)  # Pipeline.changeParts
+CC_GAPS = {
+    "e-change-in-passage": ("e", "\"change X to Y\", \"replace X with Y\", \"swap X for Y\", \"change the word X to Y\": "
+                            "X is one word or a short phrase that occurs exactly once in a selection of 2 to 4 "
+                            "sentences; the result is the whole selection with only X changed to Y, in the selection's "
+                            "style (a name capitalized, digits if the selection writes digits), everything else byte "
+                            "for byte"),
+    "e-should-be-word": ("e", "\"X should be Y\" or \"X should say Y\" where X and Y are ordinary words or numbers, not "
+                         "names: a lowercase word, a number word or digits, a time, a price. X occurs exactly once in a "
+                         "selection of 2 to 4 sentences; the result is the whole selection with only X changed, and Y "
+                         "keeps the passage's casing (lowercase mid-sentence, digits if the selection writes digits)"),
+    "e-change-absent": ("e", "\"change X to Y\", \"replace X with Y\", \"swap X for Y\" or \"X should be Y\" where X does "
+                        "not occur anywhere in the selection (no other form of it either) and isn't a word for the "
+                        "selection itself: there is nothing to change, so x_selection is null"),
+    "d-cue-as-words": ("d", "dictations that use \"new paragraph\", \"new line\", \"next line\", \"bullet point\", \"full "
+                       "stop\", \"comma\" or \"quote\" as ordinary words in a sentence (\"the new paragraph button is "
+                       "greyed out\", \"put a comma after the date\"): kept as words, with no line break or mark, and "
+                       "nothing dropped or reworded"),
+    "d-homophone-keep": ("d", "homophones kept exactly as said (weather/whether, their/there/they're, to/too/two, "
+                         "your/you're, its/it's, then/than, affect/effect, hear/here, whose/who's, by/buy, "
+                         "piece/peace): about half the rows use the wrong one for the meaning, as a recognizer heard "
+                         "it (\"check weather the trains are running\"), the rest the right one; the target never "
+                         "changes them, only fillers and self-corrections go and punctuation and capitals are added"),
+}
+CC_GAP_SCHEMA = ('{"selection": "...", "utterance": "...", "x_said": "X as in the utterance", "x_selection": "X exactly '
+                 'as written in the selection, or null if it isn\'t there", "y_written": "Y as it must appear in the '
+                 'selection"}')
+
+
+def cc_v7():
+    """e4b-clean's rows by category: the counts and examples to replace."""
+    by = {}
+    for it in jl(LEVEL_OUT["clean"] / "items.jsonl"):
+        by.setdefault(it["cat"], []).append(it)
+    return by
+
+
+def cc_kind(by, cat):
+    return CC_GAPS[cat][0] if cat in CC_GAPS else "e" if by[cat][0].get("selection") else "d"
+
+
+def cc_bucket(it):
+    n = len((it.get("context") or {}).get("text") or "") + len((it.get("context") or {}).get("ocrText") or "")
+    return "none" if n == 0 else "long" if n >= 1500 else "short"
+
+
+def cc_plan(by):
+    """[(cat, bucket, k, rows, vocab rows)]: CC_OVER(_CAT) × v7's count per category, split by v7's screen mix."""
+    plan = []
+    for cat, rows in sorted(by.items()):
+        want = round(len(rows) * CC_OVER_CAT.get(cat, CC_OVER))
+        mix = Counter(cc_bucket(it) for it in rows)
+        vshare = sum(bool(it.get("vocabulary")) for it in rows) / len(rows)
+        for b, n in sorted(mix.items(), key=lambda x: -x[1]):
+            n = max(1, round(want * n / len(rows)))
+            for k in range(-(-n // CC_BATCH[b])):
+                m = min(CC_BATCH[b], n - k * CC_BATCH[b])
+                plan.append((cat, b, k, m, round(m * vshare)))
+    for cat in CC_GAPS:  # no screen: the behaviour is in the words
+        n = CC_GAP_WRITE
+        plan += [(cat, "none", k, min(25, n - k * 25), 0) for k in range(-(-n // 25))]
+    return plan
+
+
+def cc_example(it):
+    ctx = it.get("context") or {}
+    screen = ((ctx.get("ocrText") or "") + "\n" + (ctx.get("text") or "")).strip()
+    screen = screen[:300] + (f" …({len(screen)} characters)" if len(screen) > 300 else "")
+    base = {"app": ctx.get("appName") or "", "window": ctx.get("windowTitle") or "", "screen": screen}
+    if it.get("selection"):
+        t = json.loads(it["target"])
+        return {"selection": it["selection"], "utterance": it["transcript"]} | base | {"action": t["action"], "text": t["text"]}
+    return {"transcript": it["transcript"]} | base | {"vocabulary": [{"text": v["text"], "aliases": v.get("aliases", [])}
+                                                       for v in it.get("vocabulary") or []], "target": it["target"]}
+
+
+def cc_prompt(by, cat, b, k, n, nv):
+    r = R(f"cc-{cat}-{b}-{k}")
+    kind = cc_kind(by, cat)
+    if cat in CC_GAPS:
+        schema = CC_GAP_SCHEMA if kind == "e" else CC_SCHEMA["d"]
+        return (f"Category {cat}: {CC_GAPS[cat][1]}.\n\nWrite {n} new rows of this category. Topics for this call: "
+                f"{', '.join(r.sample(V10_TOPICS, 3))}, and anything else that fits. Vary the phrasing, the words "
+                f"chosen and the sentence shapes.\n{CC_SCREEN['none']}" + (' "vocabulary" is [].' if kind == "d" else "")
+                + f"\n\nEach row: {schema}")
+    screen = CC_SCREEN[b].format(lo=CC_LEN.get(b, (0, 0))[0], hi=CC_LEN.get(b, (0, 0))[1])
+    vocab = (f' {nv} of the rows also have a "vocabulary" list of 3 to 8 saved terms (names, products, jargon), each with '
+             f'"aliases" it is misheard as, or []; the other rows have [].' if nv else ' "vocabulary" is [].' if kind == "d" else "")
+    ex = "\n".join(json.dumps(cc_example(it), ensure_ascii=False) for it in r.sample(by[cat], min(3, len(by[cat]))))
+    return (f"Category {cat}: {CC_NOTES[cat]}.\n\nWrite {n} new rows of this category. Topics for this call: "
+            f"{', '.join(r.sample(V10_TOPICS, 3))}, and anything else that fits.\n{screen}{vocab}\n\n"
+            f"Rows of this category from an older data set, to show the behaviour only (don't reuse their wording, "
+            f"names, topics or screens):\n{ex}\n\nEach row: {CC_SCHEMA[kind]}")
+
+
+def write_cc():
+    """Claude writes the rows, CC_JOBS calls at a time (default 6); each call's file is kept, so only missing ones are
+    made. CC_DRY=1: only each category's first call."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from contamination import BLOCK
+    by = cc_v7()
+    plan = cc_plan(by)
+    if os.environ.get("CC_DRY"):
+        plan = [p for p in plan if p[2] == 0 and p[1] == max(Counter(cc_bucket(it) for it in by[p[0]]).items(), key=lambda x: x[1])[0]]
+    path = lambda p: OUTCC / "write" / f"{p[0]}-{p[1]}-{p[2]:02}.json"
+    todo = [p for p in plan if not path(p).exists()]
+    print(f"write-cc: {len(plan)} calls planned for {sum(p[3] for p in plan)} rows, {len(todo)} to make", file=sys.stderr)
+    system = CC_SYSTEM.replace("{block}", ", ".join(BLOCK))
+    stop = []  # a usage or rate limit: no new calls, and the run ends non-zero (the files made so far are kept)
+    def one(p):
+        for attempt in range(2):
+            if stop:
+                return
+            try:
+                u = {}
+                rows = claude_json(system, cc_prompt(by, *p), u)["rows"]
+                write(path(p), rows)
+                with open(OUTCC / "write" / "usage.jsonl", "a") as f:
+                    f.write(json.dumps({"call": path(p).stem, "rows": p[3]} | u) + "\n")
+                return
+            except (RuntimeError, ValueError, KeyError, AttributeError, subprocess.TimeoutExpired) as e:
+                print(f"write-cc {p[:3]}: try {attempt + 1}: {e}", file=sys.stderr)
+                if isinstance(e, RuntimeError) and re.search(r"rate.?limit|usage limit|limit reached|\b429\b|overloaded|quota", str(e), re.I):
+                    stop.append(str(e))
+        print(f"write-cc {p[:3]}: no rows", file=sys.stderr)
+    t = time.time()
+    with ThreadPoolExecutor(int(os.environ.get("CC_JOBS", "6"))) as ex:
+        list(ex.map(one, todo))
+    left = sum(not path(p).exists() for p in plan)
+    print(f"write-cc: {len(todo)} calls tried in {time.time() - t:.0f} s; {len(plan) - left}/{len(plan)} done", file=sys.stderr)
+    if stop:
+        raise SystemExit(f"write-cc stopped on a limit ({stop[0][:200]}): {left} calls left; rerun to resume")
+
+
+def cc_item(cat, kind, b, row, k):
+    """A written row as a teacher input (the writer's answer as `rule`), or None if it breaks the brief."""
+    s = lambda key: row.get(key).strip() if isinstance(row.get(key), str) else ""
+    screen, app, win = s("screen"), s("app"), s("window")
+    lo, hi = CC_LEN.get(b, (0, 0))
+    if (b == "none") != (not screen) or screen and not lo * 0.6 <= len(screen) <= hi * 1.5:
+        return None
+    ctx = {"appName": app, "windowTitle": win, "text": screen} if screen or app else {}
+    it = {"id": f"{cat}-cc-{k}", "cat": cat, "context": ctx}
+    if kind == "e" and cat in CC_GAPS:  # X and Y: the rule is the selection with X's span changed, or "" when absent
+        sel, t, xs, x, y = s("selection"), s("utterance"), s("x_said"), s("x_selection"), s("y_written")
+        m = CHANGE_RE.match(t)
+        said_x = m and (m.group(1) or m.group(2) or "").strip()
+        passage = len(re.findall(r"[.!?](?:\s|$)", sel)) >= 2  # an absent X refuses over any selection
+        if not sel or not passage and cat != "e-change-absent" or not m or not xs or xs.lower() not in said_x.lower():
+            return None
+        if cat == "e-change-absent":
+            return None if x or v10_span(sel, xs) or xs.lower() in sel.lower() else it | {
+                "transcript": t, "selection": sel, "rule": {"action": "correct", "text": ""}}
+        span = v10_span(sel, x)
+        if not span or not y or v10_span(sel, y) or y.lower() == x.lower():
+            return None
+        i, j = span.span()
+        if cat == "e-should-be-word" and y[0].isupper() and not re.search(r"(?:^|[.!?]\s+)$", sel[:i]):
+            return None  # a capital mid-sentence: the case this family is for
+        return it | {"transcript": t, "selection": sel, "rule": {"action": "correct", "text": sel[:i] + y + sel[j:]}}
+    if kind == "e":
+        sel, t, act, text = s("selection"), s("utterance"), s("action"), row.get("text") if isinstance(row.get("text"), str) else ""
+        if not sel or not t or act not in ("replace", "correct", "edit", "insertBefore", "insertAfter") or not text.strip():
+            return None
+        return it | {"transcript": t, "selection": sel, "rule": {"action": act, "text": text}}
+    t, y = s("transcript"), s("target")
+    vocab = [{"text": v["text"].strip(), "aliases": [a for a in v.get("aliases") or [] if isinstance(a, str)]}
+             for v in row.get("vocabulary") or [] if isinstance(v, dict) and isinstance(v.get("text"), str) and v["text"].strip()]
+    if not t or not y or len(t) > 800:
+        return None
+    return it | {"transcript": t, "rule": {"target": y}} | ({"vocabulary": vocab} if vocab else {})
+
+
+def cc_personal():
+    """A regex for the person running this: `claude -p` sees their profile, and the writer has put their name into
+    screens. Taken from git config and CC_PERSONAL (comma-separated), never written in the repo."""
+    git = lambda k: subprocess.run(["git", "config", k], capture_output=True, text=True).stdout.strip()
+    name, email = git("user.name").lower(), git("user.email").lower()
+    terms = {t for t in os.environ.get("CC_PERSONAL", "").lower().split(",") if t.strip()}
+    for w in name.split():
+        if "-" in w:
+            terms |= {w, w.replace("-", ""), w.replace("-", " ")}
+    if len(name.split()) > 1:
+        terms |= {name, name.replace("-", "")}
+    if email:
+        terms |= {email, email.split("@")[0]}
+    terms = {t.strip() for t in terms if len(t.strip()) >= 4}
+    return re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in sorted(terms)), re.I) if terms else None
+
+
+def cc_text(o):
+    """Every string in `o`, joined: JSON escapes such as \\n would hide a word from a (?<!\\w) match."""
+    return (" ".join(map(cc_text, o.values())) if isinstance(o, dict) else " ".join(map(cc_text, o))
+            if isinstance(o, list) else o if isinstance(o, str) else "")
+
+
+def teach_cc():
+    """OUTCC/teach.jsonl: the written rows that keep the brief, deduped, sharing nothing with a bench or held-out case.
+    Drops per category go to OUTCC/teach_stats.json."""
+    by, checker, out, seen, personal = cc_v7(), Checker(), [], set(), cc_personal()
+    stats = {}
+    for f in sorted((OUTCC / "write").glob("*.json")):
+        cat, b, _ = f.stem.rsplit("-", 2)
+        kind = cc_kind(by, cat)
+        st = stats.setdefault(cat, Counter())
+        for row in jl(f):
+            st["written"] += 1
+            it = cc_item(cat, kind, b, row if isinstance(row, dict) else {}, st["written"])
+            if not it:
+                st["brief"] += 1
+                continue
+            if personal and personal.search(cc_text(row)):
+                st["personal"] += 1
+                continue
+            key = (it["transcript"].lower(), (it.get("selection") or "").lower())
+            if key in seen:
+                st["duplicate"] += 1
+                continue
+            rule = it["rule"].get("target") or it["rule"]["text"]
+            if checker.reason(it | {"target": rule or None}):
+                st["contaminated"] += 1
+                continue
+            seen.add(key)
+            out.append(it)
+    level_only(out, "clean")
+    write(OUTCC / "teach.jsonl", out)
+    (OUTCC / "teach_stats.json").write_text(json.dumps({c: dict(s) for c, s in sorted(stats.items())}, indent=1) + "\n")
+
+
+NUMBER_WORDS = set("zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                   "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
+                   "thousand and first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
+                   "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth "
+                   "point percent".split())
+
+
+def cc_target(it, res):
+    """The teacher's reply as a target when it agrees with the writer's, or None. Dictation: what Pipeline inserted,
+    no guard rejecting it, with the writer target's words, numbers in either form (CC_WRITER: the writer's target).
+    Edit: the writer's action, and its text up to spaces and a final period (e-shorter: shorter and from the
+    selection's words); vocabulary only for a single-term correct."""
+    rule = it["rule"]
+    if not it.get("selection"):
+        y, w = (res.get("output") or "").strip(), rule["target"]
+        if res.get("rejectedBy") or res.get("label") != "Dictated" or not y:
+            return None
+        # Numbers either way: Pipeline's spokenNumbers writes some as digits after the model, and render does the same
+        # to the target. "instead": E4B's prompt keeps it, v7's d-instead drops it (CC_WRITER takes the writer's).
+        skip = NUMBER_WORDS | ({"instead"} if it["cat"] == "d-instead" else set())
+        bare = lambda s: [x for x in norm(s) if not re.search(r"\d", x) and x not in skip]
+        nums = lambda s: bool(re.search(r"\d", s)) or bool(set(norm(s)) & (NUMBER_WORDS - {"and", "one", "oh"}))
+        if bare(w) != bare(y) or nums(w) != nums(y):
+            return None
+        if it["cat"] in CC_DIGITS:
+            return w if re.search(r"\d", w) else None
+        return w if it["cat"] in CC_WRITER else y
+    if it["cat"] in CC_GAPS:  # what Pipeline pasted, after #155's splice: the writer's selection, or nothing
+        out, sel = (res.get("output") or "").strip(), it["selection"].strip()
+        if not rule["text"]:
+            return ej("correct", "") if res.get("label") == "Nothing" or out == sel else None
+        return ej("correct", rule["text"]) if res.get("label") in CC_LABELS and out == rule["text"].strip() else None
+    m = re.search(r"\{.*\}", res.get("reply") or "", re.S)
+    try:
+        j = json.loads(m.group(0)) if m else {}
+    except json.JSONDecodeError:
+        return None
+    if not m and res.get("label") in CC_LABELS:  # Pipeline answered without the model (a spelled word, "replace this with")
+        j = {"action": CC_LABELS[res["label"]], "text": res.get("output") or ""}
+        if j["action"] == "correct" and j["text"].lower() != it["selection"].lower():
+            j["vocabulary"] = {"text": j["text"], "aliases": [it["selection"].lower()]}
+    act, text, sel = j.get("action"), (j.get("text") or "").strip(), it["selection"]
+    if act != rule["action"] or not text or text == sel and act != "replace":
+        return None
+    if it["cat"] in CC_FREE:  # tone, translation, rewording: no one right text, so v6's checks on the teacher's
+        lang = next((k for k, w in (("ja", "japanese"), ("zh", "chinese|mandarin"), ("ko", "korean"))
+                     if re.search(w, it["transcript"], re.I)), None)
+        return teacher_target(it | {"lang": lang}, json.dumps(j)) if act == "edit" else None
+    flat = lambda s: re.sub(r"\s+", " ", s).strip().rstrip(".")
+    if it["cat"] == "e-shorter":
+        ok = len(text) <= 0.75 * len(sel) and set(norm(text)) <= set(norm(sel))
+    elif it["cat"] in ("e-bullets", "e-numbered"):
+        ok = text.count("\n") == rule["text"].strip().count("\n") and flat(text) == flat(rule["text"])
+    else:
+        # A name or term: exactly. A sentence or phrase: the same words (the teacher's casing and commas).
+        ok = flat(text) == flat(rule["text"]) or len(text.split()) > 3 and norm(text) == norm(rule["text"])
+    if not ok:
+        return None
+    if act == "insertAfter":
+        text = " " + text
+    elif act == "insertBefore":
+        text += " "
+    v = j.get("vocabulary")
+    vocab = v if act == "correct" and isinstance(v, dict) and v.get("text") == text and len(sel.split()) <= 3 else None
+    return ej(act, text, vocab, bool(j.get("remember")))
+
+
+def build_cc():
+    """OUTCC/items.jsonl: the agreed rows, each category capped at v7's count (a gap family at CC_GAP_KEEP)."""
+    by, skipped = cc_v7(), {}
+    cap = {c: len(v) for c, v in by.items()} | dict.fromkeys(CC_GAPS, CC_GAP_KEEP)
+    rows = taught(OUTCC, skipped, cc_target)
+    for it in rows:
+        if it["cat"] in CC_DIGITS:
+            it["digits"] = re.findall(r"\d+(?:[.:,]\d+)*", it["target"])
+    kept, items = Counter(), []
+    for it in rows:
+        if kept[it["cat"]] < cap[it["cat"]]:
+            kept[it["cat"]] += 1
+            items.append(it)
+    stats = json.loads((OUTCC / "teach_stats.json").read_text())
+    teach = Counter(it["cat"] for it in jl(OUTCC / "teach.jsonl"))
+    agreed = Counter(it["cat"] for it in rows)
+    print(f"{'category':22} {'v7':>5} {'written':>7} {'brief':>5} {'dup':>4} {'contam':>6} {'teacher':>7} {'agreed':>6} {'kept':>5}  drop")
+    for cat in sorted(cap):
+        s = stats.get(cat, {})
+        w = s.get("written", 0)
+        print(f"{cat:22} {cap[cat]:5} {w:7} {s.get('brief', 0):5} {s.get('duplicate', 0):4} {s.get('contaminated', 0) + s.get('personal', 0):6} "
+              f"{teach[cat]:7} {agreed[cat]:6} {kept[cat]:5}  {1 - agreed[cat] / w if w else 0:.0%}")
+    w = sum(s.get("written", 0) for s in stats.values())
+    print(f"{'total':22} {sum(cap.values()):5} {w:7} {'':5} {'':4} {'':6} {sum(teach.values()):7} "
+          f"{sum(agreed.values()):6} {sum(kept.values()):5}  {1 - sum(agreed.values()) / w if w else 0:.0%}")
+    personal = cc_personal()
+    assert not personal or not any(personal.search(cc_text(it)) for it in items), "personal data in items"
+    build(OUTCC, level_only(items, "clean"), skipped, Path("training/manifest-e4b-clean-claude.json"))
+
+
+def check_cc():
+    """`gen.py check`: cc_target keeps agreeing replies and drops the rest."""
+    d = {"cat": "d-filler-text", "transcript": "um so the van is ready", "rule": {"target": "So the van is ready."}}
+    ok = {"label": "Dictated", "output": " So the van is ready."}
+    assert cc_target(d, ok) == "So the van is ready."
+    assert cc_target(d, ok | {"output": " The van is ready."}) is None  # the opener "so" dropped
+    assert cc_target(d, ok | {"rejectedBy": "length"}) is None
+    n = {"cat": "d-numgroup", "transcript": "we got four forty six votes", "rule": {"target": "We got 446 votes."}}
+    assert cc_target(n, ok | {"output": "We got four forty six votes."}) == "We got 446 votes."
+    assert cc_target(n, ok | {"output": "We got four forty six new votes."}) is None
+    i = {"cat": "d-instead", "transcript": "book tuesday no friday instead", "rule": {"target": "Book Friday."}}
+    assert cc_target(i, ok | {"output": "Book Friday instead."}) == "Book Friday."
+    m = {"cat": "d-num", "transcript": "retry three times", "rule": {"target": "Retry three times."}}
+    assert cc_target(m, ok | {"output": "Retry 3 times."}) == "Retry 3 times."
+    assert cc_target(m, ok | {"output": "Retry."}) is None
+    sp = {"cat": "e-correct-spelled", "transcript": "it's Bea, B E A", "selection": "bee", "rule": {"action": "correct", "text": "Bea"}}
+    assert cc_target(sp, {"label": "Corrected", "output": "Bea"}) == ej("correct", "Bea", {"text": "Bea", "aliases": ["bee"]})
+    e = {"cat": "e-insert-after", "transcript": "then add see you soon", "selection": "Thanks.",
+         "rule": {"action": "insertAfter", "text": "See you soon."}}
+    assert cc_target(e, {"reply": ej("insertAfter", "See you soon.")}) == ej("insertAfter", " See you soon.")
+    assert cc_target(e, {"reply": ej("insertBefore", "See you soon.")}) is None
+    c = {"cat": "e-correct-context", "transcript": "fix the name", "selection": "nimbus co",
+         "rule": {"action": "correct", "text": "NimbusCo"}}
+    v = {"text": "NimbusCo", "aliases": ["nimbus co"]}
+    assert cc_target(c, {"reply": ej("correct", "NimbusCo", v)}) == ej("correct", "NimbusCo", v)
+    assert cc_target(c, {"reply": ej("correct", "Nimbus Co")}) is None
+    s = {"cat": "e-shorter", "transcript": "shorter", "selection": "Just a heads up that the lot is closed today, thanks!",
+         "rule": {"action": "edit", "text": "The lot is closed today."}}
+    assert cc_target(s, {"reply": ej("edit", "The lot is closed today.")})
+    assert cc_target(s, {"reply": ej("edit", "The parking lot is shut.")}) is None
+    t = {"cat": "e-tone", "transcript": "make this friendlier", "selection": "Send Mira the report by noon.",
+         "rule": {"action": "edit", "text": "Could you send Mira the report by noon? Thanks!"}}
+    assert cc_target(t, {"reply": ej("edit", "Hey, could you send Mira the report by noon?")})
+    assert cc_target(t, {"reply": ej("edit", "Hey, could you send the report by noon?")}) is None  # a name lost
+    sel = "The bakery opens at eight. Bring two trays and the blue cloth."
+    row = {"selection": sel, "utterance": "oh eight should be nine", "x_said": "eight", "x_selection": "eight", "y_written": "nine"}
+    g = cc_item("e-should-be-word", "e", "none", row, 1)
+    assert g["rule"]["text"] == sel.replace("eight", "nine")
+    assert cc_item("e-should-be-word", "e", "none", row | {"y_written": "Nine"}, 1) is None  # capital mid-sentence
+    assert cc_target(g, {"label": "Corrected", "output": sel.replace("eight", "nine")}) == ej("correct", sel.replace("eight", "nine"))
+    assert cc_target(g, {"label": "Corrected", "output": sel.replace("eight", "Nine")}) is None
+    a = cc_item("e-change-absent", "e", "none", {"selection": sel, "utterance": "change friday to saturday", "x_said": "friday",
+                                                 "x_selection": None, "y_written": "Saturday"}, 2)
+    assert a["rule"]["text"] == ""
+    assert cc_target(a, {"label": "Nothing", "output": ""}) == ej("correct", "")
+    assert cc_target(a, {"label": "Edited", "output": sel + " " + sel + " on Saturday"}) is None
+    assert cc_item("e-change-absent", "e", "none", {"selection": sel, "utterance": "change two to three", "x_said": "two",
+                                                    "x_selection": None, "y_written": "three"}, 3) is None  # X is there
+    print("cc check ok")
 
 
 # ---------- held-out eval ----------
@@ -2859,9 +3490,10 @@ def build(out, items, skipped, manifest):
          "contaminationRejected": rejected} | ({"skipped": skipped} if skipped else {}), indent=2) + "\n")
 
 
-def split(out, samples, as_said=False, level_copies=1):
+def split(out, samples, as_said=False, level_copies=1, level=None):
     """out/data/{train,valid}.jsonl from out/rendered.jsonl, dropping rows the pre-pass doesn't match; with `as_said`
-    (split7, #126), names with nothing in the prompt to fix them toward stay as heard (keep_heard_row)."""
+    (split7, #126), names with nothing in the prompt to fix them toward stay as heard (keep_heard_row). `level`
+    (#156): a per-level set, which fails on any row that isn't that level's prompt (level_leak)."""
     items = {i["id"]: i for i in jl(out / "items.jsonl")}
     cats = {k: i.get("baseCat", i["cat"]) for k, i in items.items()}  # a level row (#96) is checked like its base
     rows, dropped, heard = [], {}, Counter()
@@ -2876,6 +3508,9 @@ def split(out, samples, as_said=False, level_copies=1):
     if as_said:
         print(f"split: names kept as heard {+heard}", file=sys.stderr)
     print(f"split: {len(rows)} rows, dropped for pre-pass mismatch: {dropped}", file=sys.stderr)
+    if level:
+        leaks = [f"{r['id']}: {why}" for r in rows if (why := level_leak(r, level))]
+        assert not leaks, f"{len(leaks)} rows aren't {level} prompts, e.g. {leaks[:3]}"
     R("split").shuffle(rows)
     n = max(100, len(rows) // 25)
     write(out / "data" / "valid.jsonl", [{"messages": r["messages"]} for r in rows[:n]])
@@ -2901,6 +3536,8 @@ def main(cmd):
         check_sidebar()
         check_levels()
         check_v10()
+        check_levels156()
+        check_cc()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -2920,12 +3557,15 @@ def main(cmd):
         write10()
     elif cmd == "teach10":
         teach10()
-    elif cmd in ("build6", "build7", "build8", "teach8", "build10"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
+    elif cmd == "teach-e4b-clean":  # #156: v7's teacher inputs, for Claude
+        write(LEVEL_OUT["clean"] / "teach.jsonl", level_only(jl(OUT6 / "teach.jsonl"), "clean"))
+    elif cmd in ("build6", "build7", "build8", "teach8", "build10", "build-e4b-clean"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
         global AS_SAID
         skipped, v7 = {}, cmd != "build6"
         AS_SAID = v7
         items = audio_items(skipped) + program_items() + m6_dictation() + m6_edits() + m6_v8()
-        items += (keep7_dictation() + numg_dictation() + as_said_dictation() + sidebar_dictation() if v7 else []) + taught(OUT6, skipped, m6_teacher)
+        items += (keep7_dictation() + numg_dictation() + as_said_dictation() + sidebar_dictation() if v7 else []) + taught(
+            LEVEL_OUT["clean"] if cmd == "build-e4b-clean" else OUT6, skipped, m6_teacher)
         if cmd == "teach8":  # #96: build7's items are the bases; E4B writes l-verbatim-keep
             write(OUT8 / "teach.jsonl", level_items(items)[1])
             return
@@ -2933,12 +3573,25 @@ def main(cmd):
             items += level_items(items)[0] + taught(OUT8, skipped, level_teacher)
         if cmd == "build10":  # #155: v7's items, then the Claude-written change rows
             items += taught(OUT10, skipped, lambda it, o: v10_target(it, o.get("reply") or ""))
+        if cmd == "build-e4b-clean":  # #156: build7's items, Claude's teacher rows, Clean only
+            build(LEVEL_OUT["clean"], level_only(items, "clean"), skipped, Path("training/manifest-e4b-clean.json"))
+            return
         build({"build6": OUT6, "build7": OUT7, "build8": OUT8, "build10": OUT10}[cmd], items, skipped,
               Path("training") / f"manifest-v{cmd[5:]}.json")
     elif cmd in ("split", "split6", "split7", "split8", "split10"):
         v = cmd[5:]
         split({"": OUT, "6": OUT6, "7": OUT7, "8": OUT8, "10": OUT10}[v], Path("training") / f"samples{'-v' + v if v else ''}.jsonl", v in ("7", "8", "10"),
               3 if v == "8" else 1)
+    elif cmd == "write-cc":  # #156: e4b-clean-claude, see its section
+        write_cc()
+    elif cmd == "teach-cc":
+        teach_cc()
+    elif cmd == "build-cc":
+        build_cc()
+    elif cmd == "split-cc":
+        split(OUTCC, Path("training/samples-e4b-clean-claude.jsonl"), as_said=True, level="clean")
+    elif cmd == "split-e4b-clean":
+        split(LEVEL_OUT["clean"], Path("training/samples-e4b-clean.jsonl"), as_said=True, level="clean")
     elif cmd == "heldout":
         keys = {(i["transcript"], i.get("selection")) for i in jl(OUT / "items.jsonl")}
         write(Path("training/heldout.jsonl"), heldout(keys))

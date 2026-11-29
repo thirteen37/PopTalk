@@ -120,6 +120,33 @@ public enum MLXProvider {
         for messages in Prompts.warmup { _ = try await complete(id, messages, false, 60) }
     }
 
+    /// #156's two-adapter check (PoptalkBench --adapter-swap); the app never calls it. Makes the LoRA adapter in `dir`
+    /// the active one on `id`, a loaded adapter model, in place of the one it has (same rank, keys and layers). Each
+    /// `dir` is read once and stays resident. Drops `id`'s prefix caches: their KV may come from the other adapter.
+    /// Returns the seconds the swap took.
+    public static func activateAdapter(_ id: String, dir: URL) async throws -> Double {
+        let (container, prefixes, scores) = try await models.container(id)
+        let adapter = try await adapters.get(dir)
+        let start = Date()
+        try await container.perform {
+            $0.model.unload(adapter: adapter)
+            try $0.model.load(adapter: adapter)
+        }
+        prefixes.clear()
+        scores.clear()
+        return Date().timeIntervalSince(start)
+    }
+    private static let adapters = Adapters()
+    private actor Adapters {
+        var loaded: [URL: LoRAContainer] = [:]
+        func get(_ dir: URL) throws -> LoRAContainer {
+            if let a = loaded[dir] { return a }
+            let a = try LoRAContainer.from(directory: dir)
+            loaded[dir] = a
+            return a
+        }
+    }
+
     /// Unloads every model not in `ids`; memory returns once in-flight requests release theirs.
     public static func keepOnly(_ ids: [String]) async { await models.keepOnly(Set(ids)) }
 
@@ -165,6 +192,7 @@ public enum MLXProvider {
                     case .chunk(let s):
                         out += s
                         chunks += 1
+                        if chunks == 1 { ModelCallRecorder.current?.firstToken() }
                         if let limit, Pipeline.pastReplyLimit(out, limit: limit) {
                             timing.info("llm \(name, privacy: .public) stopped at reply limit \(limit) chars after \(chunks) chunks")
                             break reply
@@ -372,6 +400,9 @@ final class PrefixCache: @unchecked Sendable {
         entries.insert(e, at: 0)
         return e.item
     }
+
+    /// Drops every entry and recent prompt, as a new load starts.
+    func clear() { lock.withLock { (entries, recent) = ([], []) } }
 
     /// Stores `entry` unless it alone exceeds the budget, evicting the least recently used to fit. Returns the total MB.
     func insert(_ entry: Entry, bytes: Int) -> Int {

@@ -154,6 +154,60 @@ if args.contains("--warmup-probe") {
     exit(0)
 }
 
+// Two adapters on one base (#156), as an adapter per cleanup level would run; B may be a copy of A. Loads and warms
+// A as the app does, then B's weights beside it, printing footprint and system-wide wired memory (compare the steps'
+// deltas) at each step; then --rounds rounds of a dictation with B made active, with A made active, and with A again
+// (no swap, prefix cache warm): swap time, first token and total. --separate then also loads B as a model of its
+// own, as the app does today for two adapter ids. Run with no other GPU job.
+//   PoptalkBench --adapter-swap DIR_A DIR_B [--rounds 5] [--dictation d-long-name-before-cursor] [--separate]
+if let i = args.firstIndex(of: "--adapter-swap") {
+    guard i + 2 < args.count else { fail("usage: PoptalkBench --adapter-swap DIR_A DIR_B") }
+    let (a, b) = (args[i + 1], args[i + 2])
+    func wiredMB() -> Int {
+        var s = vm_statistics64_data_t()
+        var n = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &s) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &n) }
+        }
+        return kr == KERN_SUCCESS ? Int(s.wire_count) * Int(getpagesize()) / 1_048_576 : -1
+    }
+    func mem(_ step: String) { print("\(step): footprint \(MLXProvider.footprintMB()) MB, wired \(wiredMB()) MB") }
+    func ms(_ s: Double) -> String { String(format: "%.0f ms", s * 1000) }
+    do {
+        let id = opt("--dictation") ?? "d-long-name-before-cursor"
+        guard let d = try BenchCase.load(jsonl: String(contentsOfFile: "bench/cases.jsonl", encoding: .utf8)).first(where: { $0.id == id })
+        else { fail("no case \(id)") }
+        mem("start")
+        var t = Date()
+        try await MLXProvider.prepare(a) { _ in }
+        mem(String(format: "base + A, warmed in %.1fs", Date().timeIntervalSince(t)))
+        let (dirA, dirB) = (URL(fileURLWithPath: a), URL(fileURLWithPath: b))
+        let toB = try await MLXProvider.activateAdapter(a, dir: dirB), toA = try await MLXProvider.activateAdapter(a, dir: dirA)
+        mem("+ B resident (first swaps: to B \(ms(toB)), to A \(ms(toA)))")
+        let calls = ModelCallRecorder()
+        let pipeline = Pipeline(complete: calls.wrap(try await MLXProvider.make(preload: []).0),
+                                vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-swap-\(UUID()).json")),
+                                cleanupModel: a, editModel: a)
+        for round in 1...(opt("--rounds").flatMap(Int.init) ?? 5) {
+            for (name, dir) in [("B", dirB), ("A", dirA), ("A again", nil)] as [(String, URL?)] {
+                var swap: Double?
+                if let dir { swap = try await MLXProvider.activateAdapter(a, dir: dir) }
+                t = Date()
+                let r = await pipeline.run(d.request)
+                print("round \(round) \(name): swap \(swap.map(ms) ?? "none"), first token \(calls.call?.firstTokenSeconds.map(ms) ?? "?"), "
+                      + "total \(ms(Date().timeIntervalSince(t)))\("\(r.outcome)".contains("raw") ? " RAW" : "")")
+            }
+        }
+        mem("after the rounds")
+        if args.contains("--separate") {
+            t = Date()
+            try await MLXProvider.prepare(b) { _ in }
+            mem(String(format: "+ B as a second model, as today (%.1fs)", Date().timeIntervalSince(t)))
+        }
+    } catch { fail(error) }
+    exit(0)
+}
+
 // #75 step 2: adds `candidate` to each line of a term_probe.py pairs file: the best `termShortlist` run of `heard`
 // for `term`, or null when the shortlist drops the pair. `--score MODEL` adds `score`, `MLXProvider.termScore` of
 // the whole pair, and prints ms per pair to stderr.

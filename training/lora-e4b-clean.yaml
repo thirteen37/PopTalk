@@ -1,0 +1,46 @@
+# mlx_lm.lora config for the E4B Clean adapter (#156), the first of one adapter per cleanup level (#96): lora-v7.yaml's
+# recipe and seed on base E4B, on build7's items with Claude answering v7's teacher inputs, Clean rows only
+# (make_data_e4b_clean.zsh). Rows use the prompts the app sends any adapter (Prompts.dictationSystem / editSystem).
+#   0. swift build -c release; training/make_data_e4b_clean.zsh   no GPU (claude -p); syncs iters below to 40% of an epoch
+#   1. uv run --project training mlx_lm.lora --config training/lora-e4b-clean.yaml   holds the GPU
+#      Expect ~2.5 h (v7 took ~70 min on E2B; E4B is 42 layers at width 2560 against 35 at 1536, ~2-2.5x per step).
+#      Expect peak ~12-16 GB (mlx_lm prints "Peak mem"): ~4 GB of 4-bit weights with the per-layer embeddings in
+#      memory (mlx_lm doesn't map them from disk as the app does), ~0.2 GB of LoRA weights and Adam state, and on a
+#      3072-token row the 262k-vocab logits and their gradient (~1.6 GB each in bf16, twice that in fp32). On the 48 GB
+#      Mac that leaves ~30 GB for the app (E2B v7 ~3 GB, E4B ~5 GB) and another job. Stop it if Peak mem passes 24 GB.
+#      Batch 1 x grad-accum 4 as v7, not batch 2: the same effective batch and row order keep the A/B with v7 clean.
+#   2. mkdir -p adapters/gemma-4-e4b-poptalk-clean
+#      cp training/out/adapters-e4b-clean/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e4b-poptalk-clean/
+#      Loads unfused on base E4B, like v7 on E2B; never fuse into the 4-bit base (#103). Weights stay untracked.
+#   3. Gate against v7, back to back on one build: training/bench.zsh for v7, then for this adapter, PoptalkBench
+#      --compare, scripts/replay.zsh, then the two-adapter check (docs/reviews/2026-11-29-e4b-clean-plan.md).
+#      Ship bar: d, e, h (dictation and edit) at or above v7's, ship gate and model only, and no case 3/3 on v7 that
+#      is 0/3 here; l's Clean cases >= v7's; s within 1 of v7's; replay raw fallbacks and dropsContent <= v7's in the
+#      same session, and replay timeouts not above v7's at the app's 4 s; the two-adapter check's bars (the plan doc).
+model: mlx-community/gemma-4-e4b-it-4bit
+train: true
+data: training/out/e4b-clean/data
+adapter_path: training/out/adapters-e4b-clean
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 16             # last 16 of 42 layers, as v7's 16 of 35: halves backward cost vs all layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4, as v7
+iters: 6052                # micro-batches, ~40% of an epoch (make_data_e4b_clean.zsh syncs this and the two below)
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 1513, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 3026
+val_batches: 60
+save_every: 300
+max_seq_length: 3072       # longest v6 row ~9,300 characters, about 2,300 tokens
+grad_checkpoint: true
+seed: 61
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0
