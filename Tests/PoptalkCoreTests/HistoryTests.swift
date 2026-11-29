@@ -186,12 +186,12 @@ private func lines(_ store: HistoryStore) throws -> [Data] {
     _ = try await calls.wrap { _, _, _, _ in
         try await Task.sleep(for: .milliseconds(20))
         await Task { ModelCallRecorder.current?.firstToken() }.value
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(300))
         ModelCallRecorder.current?.firstToken()  // later chunks don't move it
         return "ok"
     }("m", [], false, 1)
     let t = try #require(calls.call?.firstTokenSeconds)
-    #expect(t >= 0.02 && t < 0.04)
+    #expect(t >= 0.02 && t < 0.3)  // wide margin: the suite runs in parallel, so sleeps overshoot
     _ = try await calls.wrap { _, _, _, _ in "ok" }("m", [], false, 1)
     #expect(calls.call?.firstTokenSeconds == nil)
 }
