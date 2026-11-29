@@ -229,6 +229,7 @@ struct SettingsView: View {
                 Picker("Model", selection: Binding(get: { ModelSettings.speechModel(speechModel) }, set: { speechModel = $0 })) {
                     ForEach(ModelSettings.speechModels, id: \.id) { Text($0.name).tag($0.id) }
                 }
+                statusRow("Status", status.value.speech)
             } header: {
                 Text("Speech model")
             } footer: {
@@ -255,6 +256,18 @@ struct SettingsView: View {
                         Text("Gemma 4 E4B uses about 3 GB of memory. On this Mac, Apple on-device may be the better choice.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    let sel = Settings.selection
+                    if showAdvanced {
+                        MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
+                        modelStatusRow("Status", sel.cleanupModel)
+                        MLXModelPicker(label: "Edit model", id: $mlxEditModel)
+                        modelStatusRow("Status", sel.editModel)
+                    } else {
+                        ForEach(sel.mlxModels, id: \.self) { id in
+                            let role = sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
+                            modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
+                        }
+                    }
                 }
             }
             Section {
@@ -267,10 +280,6 @@ struct SettingsView: View {
             }
             if showAdvanced {
                 Section("Advanced") {
-                    if provider == "mlx" {
-                        MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
-                        MLXModelPicker(label: "Edit model", id: $mlxEditModel)
-                    }
                     // Only E2B fine-tunes (the default, #103, and local adapter folders) use it.
                     if provider == "mlx" && Pipeline.recasesTerms(mlxCleanupModel) {
                         Toggle("Fix screen-term casing before cleanup", isOn: $recaseTerms)
@@ -288,17 +297,13 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section("Status") {
-                statusRow("Speech model", status.value.speech)
-                let sel = Settings.selection
-                ForEach(sel.mlxModels, id: \.self) { id in
-                    let role = sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
-                    statusRow("\(role) \(ModelSettings.displayName(id))", status.value.models[id] ?? .loading).help(id)
-                }
-            }
         }
         .formStyle(.grouped)
         .fitted()
+    }
+
+    private func modelStatusRow(_ name: String, _ id: String) -> some View {
+        statusRow(name, status.value.models[id] ?? .loading).help(id)
     }
 
     private func statusRow(_ name: String, _ s: ModelStatus) -> some View {
