@@ -6,7 +6,8 @@ Reads rows-{train,dev}.jsonl from out/decider and, from out/decider/<base> (writ
 (weight [22, H]: the LM head's rows; ids int32 [22]: codes, yes, no). Rows lacking features are skipped. Targets follow
 the rendered option order (decider_features.order). Kinds are mixed per batch (256 rows); AdamW 3e-4 with no weight
 decay (the L2 pull lam * ||R - R0||^2 replaces it), lam picked by dev loss from --lams; early stopping on dev loss
-(patience 10 evals); one temperature per kind fit on dev. The rank temperature is fit on the top-1 softmax, an
+(patience 10 evals); one temperature per kind fit on dev. Early stopping and the lam pick compare calibrated dev
+losses (T refit per candidate), since the zero-shot readout is overconfident at T = 1. The rank temperature is fit on the top-1 softmax, an
 approximation of the Plackett-Luce NLL. Reports print the baselines (uniform; noul base rate, choice per-(source, K)
 position prior, score per-scale prior), the zero-shot step-0 readout and the trained one. Counts and metrics only.
 """
@@ -84,32 +85,39 @@ def _kind_loss(k, L, ts):
     return LOSS[k](L[:, :t.shape[1]], t, m)
 
 
-def _loss(ro, items):
-    """Mean data loss per row over a mixed batch; also {kind: (loss, n)}."""
+def _loss(ro, items, T=None):
+    """Mean data loss per row over a mixed batch; also {kind: (loss, n)}. With T ({kind: temperature}) each kind's
+    logits are divided by its T first (a noul's z / T)."""
     L = ro(mx.array(np.stack([i["h"] for i in items])))
     total, per = 0.0, {}
     for k in KINDS:
         idx = [j for j, i in enumerate(items) if i["kind"] == k]
         if idx:
-            l = _kind_loss(k, L[mx.array(idx)], [items[j]["t"] for j in idx])
+            l = _kind_loss(k, L[mx.array(idx)] / (T[k] if T else 1.0), [items[j]["t"] for j in idx])
             total, per[k] = total + l * len(idx), (l, len(idx))
     return total / len(items), per
 
 
+def dev_loss(ro, dev) -> float:
+    """The model-selection loss: dev loss after calibrating on dev. At T = 1 the zero-shot readout is overconfident,
+    which would push selection away from R0 for its scale alone, not its ranking."""
+    return _loss(ro, dev, calibrate(ro, dev, warn=False))[0].item()
+
+
 def fit(train, dev, R0, lam, steps=2000, bs=256, lr=3e-4, eval_every=100, patience=10, seed=0) -> CodeReadout:
-    """Items are {kind, h [H], t [K]}. Returns the readout at the best dev data loss, step 0 (the zero-shot readout)
-    included, so training never ends worse on dev than the init (last if no dev)."""
+    """Items are {kind, h [H], t [K]}. Returns the readout at the best calibrated dev loss (dev_loss), step 0 (the
+    zero-shot readout) included, so training never ends worse on dev than the init (last if no dev)."""
     rng = np.random.default_rng(seed)
     ro = CodeReadout(R0)
     opt = optim.AdamW(learning_rate=lr, weight_decay=0.0)
     step = nn.value_and_grad(ro, lambda m, items: _loss(m, items)[0] + lam * m.drift())
-    best, best_w, bad = (_loss(ro, dev)[0].item(), tree_map(lambda a: a, ro.parameters()), 0) if dev else (0, None, 0)
+    best, best_w, bad = (dev_loss(ro, dev), tree_map(lambda a: a, ro.parameters()), 0) if dev else (0, None, 0)
     for s in range(1, steps + 1):
         _, g = step(ro, [train[j] for j in rng.integers(0, len(train), min(bs, len(train)))])
         opt.update(ro, g)
         mx.eval(ro.parameters(), opt.state)
         if dev and s % eval_every == 0:
-            d = _loss(ro, dev)[0].item()
+            d = dev_loss(ro, dev)
             if d < best:
                 best, bad, best_w = d, 0, tree_map(lambda a: a, ro.parameters())
             else:
@@ -121,7 +129,7 @@ def fit(train, dev, R0, lam, steps=2000, bs=256, lr=3e-4, eval_every=100, patien
     return ro
 
 
-def calibrate(ro, dev) -> dict:
+def calibrate(ro, dev, warn=True) -> dict:
     T = {k: 1.0 for k in KINDS}
     for k in KINDS:
         sub = [i for i in dev if i["kind"] == k]
@@ -130,10 +138,10 @@ def calibrate(ro, dev) -> dict:
         L = np.array(ro(mx.array(np.stack([i["h"] for i in sub]))), np.float64)
         if k == "noul":
             z = L[:, YES] - L[:, NO]
-            T[k] = fit_temperature(np.stack([np.zeros_like(z), z], 1), np.array([[1 - i["t"][0], i["t"][0]] for i in sub]))
+            T[k] = fit_temperature(np.stack([np.zeros_like(z), z], 1), np.array([[1 - i["t"][0], i["t"][0]] for i in sub]), warn)
         else:  # pads at NEG carry no mass, so one fit covers every K
             t, m = (np.array(a) for a in _pad([i["t"] for i in sub]))
-            T[k] = fit_temperature(np.where(m, L[:, :t.shape[1]], NEG), t)
+            T[k] = fit_temperature(np.where(m, L[:, :t.shape[1]], NEG), t, warn)
     return T
 
 
@@ -224,12 +232,12 @@ def main(argv=None):
     R0, ids = load_init(a.data, a.base)
     print(f"train {len(it['train'])} dev {len(it['dev'])} items", flush=True)
     _baselines(priors(rows["train"]), it["dev"], R0)
-    # ponytail: lam by dev loss on the same dev set that stops early and fits T; hold out a slice if dev overfits
+    # ponytail: lam by calibrated dev loss on the same dev set that stops early and fits T; hold out a slice if dev overfits
     fits = {}
     for lam in map(float, a.lams.split(",")):
         ro = fit(it["train"], it["dev"], R0, lam, a.steps)
-        fits[lam] = (_loss(ro, it["dev"])[0].item(), ro)
-        print(f"lam {lam:g}: dev loss {fits[lam][0]:.4f}, ||R - R0||^2 {ro.drift().item():.4g}", flush=True)
+        fits[lam] = (dev_loss(ro, it["dev"]), ro)
+        print(f"lam {lam:g}: calibrated dev loss {fits[lam][0]:.4f}, ||R - R0||^2 {ro.drift().item():.4g}", flush=True)
     lam = min(fits, key=lambda k: fits[k][0])
     ro = fits[lam][1]
     report("trained", _logits(ro, it["dev"]), it["dev"])

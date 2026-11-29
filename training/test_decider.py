@@ -118,8 +118,9 @@ def test_escape_cannot_push_past_cap(tok):
 @needs_tok
 def test_golden_file_matches(tok):
     rows = [json.loads(l) for l in GOLDEN.open()]
-    assert len({r["request"]["state"] for r in rows}) == 11 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
+    assert len({r["request"]["state"] for r in rows}) == 12 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
     assert any("[…]" in r["messages"][-1]["content"] for r in rows)
+    assert any("\nB) " in r["messages"][-1]["content"] for r in rows)  # the option-escape rule is pinned
     a = answer_token_ids(tok)
     for r in rows:
         req = Request(r["request"]["state"], [Question(**q) for q in r["request"]["questions"]])
@@ -253,6 +254,32 @@ def test_lam_large_keeps_R_at_init():
     tr, dv = _items(256, H, 4), _items(64, H, 5)
     moved = {lam: np.abs(np.array(fit(tr, dv, R0, lam, steps=200, eval_every=50).weight) - R0).max() for lam in (0.0, 1e4)}
     assert moved[1e4] < 2e-3 and moved[0.0] > 20 * moved[1e4]
+
+
+def test_calibrated_selection_prefers_well_ranked():
+    """dev_loss compares readouts after calibrating each: an overconfident but well-ranked one (R0 x 5) beats a shrunk,
+    worse-ranked one, though the raw T = 1 loss says the opposite."""
+    from decider_train import _loss, dev_loss
+    rng, H = np.random.default_rng(6), 8
+    R0 = np.zeros((22, H), np.float32)
+    R0[np.arange(20), np.arange(20) % H], R0[20, 0], R0[21, 0] = 1.0, 1.0, -1.0
+    items = []
+    for j in range(400):  # targets are exactly R0's (calibrated) probabilities
+        h = rng.normal(size=H).astype(np.float32)
+        t = np.array([1 / (1 + np.exp(-2 * h[0]))]) if j % 2 == 0 else np.exp(h[:4]) / np.exp(h[:4]).sum()
+        items.append({"kind": ("noul", "choice")[j % 2], "h": h, "t": t.astype(np.float32), "key": None})
+    over, bad = CodeReadout(R0 * 5), CodeReadout(0.2 * (R0 + 1.5 * rng.normal(size=R0.shape).astype(np.float32)))
+    assert _loss(over, items)[0].item() > _loss(bad, items)[0].item()
+    assert dev_loss(over, items) < dev_loss(bad, items)
+    assert _loss(over, items, {"noul": 5., "choice": 5., "score": 1., "rank": 1.})[0].item() < _loss(over, items)[0].item()
+
+
+def test_fit_temperature_warns_at_grid_edge(capsys):
+    z = np.random.default_rng(0).normal(size=(200, 3)) * 1e3
+    assert fit_temperature(z, np.full((200, 3), 1 / 3)) == pytest.approx(32) and "edge of the grid" in capsys.readouterr().out
+    fit_temperature(z, np.full((200, 3), 1 / 3), warn=False)
+    fit_temperature(np.eye(3)[[0, 1, 2] * 10] * 2, np.eye(3)[[0, 1, 2] * 10] * .8 + .2 / 3)
+    assert capsys.readouterr().out == ""
 
 
 def test_export_roundtrip(tmp_path):

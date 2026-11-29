@@ -160,8 +160,9 @@ def main(argv=None):
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=OUT)
     a = ap.parse_args(argv)
-    model, tok = load(a.base)
     init = a.out / a.base / "readout0.safetensors"
+    if not (a.zero_shot and init.exists()):  # --zero-shot needs the model only to write a missing init
+        model, tok = load(a.base)
     if not init.exists():
         from decider_heads import init_from_lm_head
         ids = answer_token_ids(tok)

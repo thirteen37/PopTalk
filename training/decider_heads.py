@@ -75,7 +75,7 @@ def rank_loss(s, t, mask):
 LOSS = {"choice": choice_loss, "score": score_loss, "rank": rank_loss}
 
 
-def fit_temperature(logits, targets) -> float:
+def fit_temperature(logits, targets, warn=True) -> float:
     """T in [0.25, 32] minimising the NLL of softmax(logits / T) against soft targets [N, K]; dense log grid. The top
     is wide because the zero-shot readout's softcapped logits are overconfident on soft targets."""
     z, t = np.asarray(logits, np.float64), np.asarray(targets, np.float64)
@@ -84,7 +84,10 @@ def fit_temperature(logits, targets) -> float:
         x = z / T
         x = x - x.max(-1, keepdims=True)
         return -(t * (x - np.log(np.exp(x).sum(-1, keepdims=True)))).sum(-1).mean()
-    return float(Ts[int(np.argmin([nll(T) for T in Ts]))])
+    i = int(np.argmin([nll(T) for T in Ts]))
+    if warn and i in (0, len(Ts) - 1):
+        print(f"warning: temperature {Ts[i]:.3g} is at the edge of the grid [0.25, 32]", flush=True)
+    return float(Ts[i])
 
 
 def export(root: Path, ro: CodeReadout, base: str, answer_ids: dict, temperature: dict, lam: float) -> Path:
