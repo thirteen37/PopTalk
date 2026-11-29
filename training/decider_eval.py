@@ -104,11 +104,14 @@ def report(score_fn, term_path, fid_path, calib: dict) -> list[tuple]:
     return rows
 
 
-def golden_scores(score_fn, golden_path, out_path) -> int:
+def golden_scores(score_fn, golden_path, out_path, header=None) -> int:
     """One line per golden line: {qi, probabilities, expected? (score), order? (rank)}, both computed here. score_fn gives
-    probabilities, or temperature-scaled raw scores for rank (softmaxed here). Returns the line count."""
+    probabilities, or temperature-scaled raw scores for rank (softmaxed here). `header`, if given, is written first
+    (the heads the scores came from). Returns the golden line count."""
     n = 0
     with open(out_path, "w") as out:
+        if header:
+            out.write(json.dumps(header) + "\n")
         for line in Path(golden_path).read_text().splitlines():
             g = json.loads(line)
             req = Request(g["request"]["state"], [Question(**q) for q in g["request"]["questions"]])
@@ -153,9 +156,12 @@ if __name__ == "__main__":
     ap.add_argument("--base", default="e2b")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--golden", action="store_true")
+    ap.add_argument("--heads", type=Path, help="heads dir (default adapters/decider-<base>-v2)")
     a = ap.parse_args()
-    fn = build_scorer(a.base)
-    if a.golden:
-        print(golden_scores(fn, HERE / "decider_golden.jsonl", HERE / "decider_golden_scores.jsonl"), "lines")
+    heads = (a.heads or HERE.parent / "adapters" / f"decider-{a.base}-v2").resolve()
+    fn = build_scorer(a.base, heads)
+    if a.golden:  # the header names the heads, repo-relative: PoptalkMLXTests loads the same ones
+        header = {"heads": str(heads.relative_to(HERE.parent.resolve()))}
+        print(golden_scores(fn, HERE / "decider_golden.jsonl", HERE / "decider_golden_scores.jsonl", header), "lines")
     if a.report:
         report(fn, HERE / "term_pairs_heldout.jsonl", HERE / "fidelity_pairs_heldout.jsonl", {})  # calib: tasksource test split, Task 4

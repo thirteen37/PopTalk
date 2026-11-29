@@ -222,9 +222,16 @@ def main(argv=None):
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=ROOT)
     ap.add_argument("--cpu", action=argparse.BooleanOptionalAction, default=True)  # the readout is tiny
+    # The zero-shot readout (readout0, bias 0, T = 1) as v2 heads under this root, no training: the Swift parity
+    # fixture until trained heads exist.
+    ap.add_argument("--export-zero-shot", type=Path)
     a = ap.parse_args(argv)
     if a.cpu:
         mx.set_default_device(mx.cpu)
+    if a.export_zero_shot:
+        R0, ids = load_init(a.data, a.base)
+        print("wrote", export(a.export_zero_shot, CodeReadout(R0), a.base, ids, dict.fromkeys(KINDS, 1.0), 0.0))
+        return
     rows = _rows(a.data, ("train", "dev", "test"))
     for s in ("dev", "test"):
         check_disjoint(rows["train"], rows[s])

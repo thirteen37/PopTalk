@@ -176,9 +176,9 @@ import json as _json  # noqa: E402
 
 import mlx.core as mx  # noqa: E402
 import numpy as np  # noqa: E402
-from safetensors.numpy import save_file  # noqa: E402
+from safetensors.numpy import load_file, save_file  # noqa: E402
 
-from decider_heads import (CodeReadout, choice_loss, export, fit_temperature, init_from_lm_head, load_heads,  # noqa: E402
+from decider_heads import (KINDS, CodeReadout, choice_loss, export, fit_temperature, init_from_lm_head, load_heads,  # noqa: E402
                            noul_loss, rank_loss, score_loss)
 from decider_train import check_disjoint, fit, load_features  # noqa: E402
 
@@ -354,6 +354,11 @@ def test_main_end_to_end_mixed_kinds(tmp_path, capsys):
     assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
     decider_train.zero_shot(tmp_path, tmp_path, "e2b")
     assert "step0" in capsys.readouterr().out
+    # the zero-shot fixture: readout0 as v2 heads, bias 0, T = 1 (the Swift parity test's heads until training lands)
+    decider_train.main(["--data", str(tmp_path), "--export-zero-shot", str(tmp_path / "zs")])
+    ro, c = load_heads(tmp_path / "zs" / "decider-e2b-v2")
+    assert c["temperature"] == dict.fromkeys(KINDS, 1.0) and not np.array(ro.bias).any()
+    assert np.array_equal(np.array(ro.weight), load_file(str(tmp_path / "e2b" / "readout0.safetensors"))["weight"])
     # a test row sharing a group_id with train fails loudly
     bad = _json.loads((tmp_path / "rows-test.jsonl").read_text().splitlines()[0])
     bad["group_id"] = "gt0"
@@ -423,8 +428,9 @@ def test_golden_expected_and_order(tmp_path):
                  + json.dumps({"request": {"state": "x", "questions": [q.__dict__ for q in qs]}, "qi": 2}) + "\n")
     fake = lambda req, qi: {0: [0.5, 0.25, 0.25], 1: [0.0, 1.0, 1.0], 2: [0.3, 0.7]}[qi]
     out = tmp_path / "o.jsonl"
-    golden_scores(fake, g, out)
-    a, b, c = [json.loads(l) for l in out.read_text().splitlines()]
+    golden_scores(fake, g, out, header={"heads": "x/decider-e2b-v2"})
+    h, a, b, c = [json.loads(l) for l in out.read_text().splitlines()]
+    assert h == {"heads": "x/decider-e2b-v2"}
     assert a["expected"] == pytest.approx(1.75) and "order" not in a
     assert b["order"] == [1, 2, 0] and sum(b["probabilities"]) == pytest.approx(1) and "expected" not in b
     assert c["probabilities"] == [0.3, 0.7] and "order" not in c and "expected" not in c
