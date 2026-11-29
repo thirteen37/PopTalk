@@ -212,6 +212,76 @@ if let path = opt("--fidelity-pairs") {
     exit(0)
 }
 
+// #75 decision heads: answers the requests in FILE with `MLXProvider.decide`, one output line per question:
+// {id?, qi, probabilities, expected?, order?, ms} (`ms` is the whole request's wall time). FILE lines are either
+// training/decider_golden.jsonl's {request: {state, questions}, qi} (answers question `qi`) or rows-<split>.jsonl's
+// {id, group_id, kind, state, question, options, …} (rows sharing a group_id are one request, in file order).
+// `--heads DIR` overrides adapters/decider-<base>-v2. `--repeat N` prints the median and p95 ms of a cold noul and a
+// cold 10-option rank on fixed invented requests with the decider prefix cache off. Numbers only, never texts.
+//   PoptalkBench --decide FILE --model M [--heads DIR] [--repeat N] [--out FILE]
+if let path = opt("--decide") {
+    guard let model = opt("--model") else { fail("--decide needs --model") }
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    let heads = opt("--heads").map { URL(fileURLWithPath: $0) }
+    struct Req { var state: String; var questions: [DecisionQuestion] = []; var lines: [(id: String?, qi: Int, pick: Int)] = [] }
+    var reqs: [Req] = [], byGroup: [String: Int] = [:]
+    func question(_ o: [String: Any]) -> DecisionQuestion? {
+        guard let k = (o["kind"] as? String).flatMap(DecisionKind.init(rawValue:)), let q = o["question"] as? String else { return nil }
+        return DecisionQuestion(kind: k, question: q, options: o["options"] as? [String] ?? [])
+    }
+    for l in text.split(separator: "\n") {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] else { fail("bad line in \(path)") }
+        if let r = o["request"] as? [String: Any], let state = r["state"] as? String, let qs = r["questions"] as? [[String: Any]] {
+            let qi = o["qi"] as? Int ?? 0
+            let all = qs.compactMap(question)
+            guard qi < qs.count, all.count == qs.count else { fail("bad request in \(path)") }
+            reqs.append(Req(state: state, questions: all, lines: [(o["id"] as? String, qi, qi)]))
+        } else if let state = o["state"] as? String, let q = question(o) {
+            let key = o["group_id"] as? String ?? o["id"] as? String ?? UUID().uuidString
+            let i = byGroup[key] ?? { reqs.append(Req(state: state)); byGroup[key] = reqs.count - 1; return reqs.count - 1 }()
+            reqs[i].lines.append((o["id"] as? String, reqs[i].questions.count, reqs[i].questions.count))
+            reqs[i].questions.append(q)
+        } else { fail("bad line in \(path)") }
+    }
+    var lines: [String] = []  // the first request's ms includes the model load
+    for r in reqs {
+        let start = Date()
+        let results = try await MLXProvider.decide(model, state: r.state, questions: r.questions, heads: heads, limit: 600)
+        let ms = Date().timeIntervalSince(start) * 1000
+        for l in r.lines {
+            let d = results[l.pick]
+            var o: [String: Any] = ["qi": l.qi, "probabilities": d.probabilities, "ms": ms]
+            if let id = l.id { o["id"] = id }
+            if let e = d.expected { o["expected"] = e }
+            if let ord = d.order { o["order"] = ord }
+            lines.append(String(decoding: try JSONSerialization.data(withJSONObject: o, options: .sortedKeys), as: UTF8.self))
+        }
+    }
+    let body = lines.joined(separator: "\n") + "\n"
+    if let out = opt("--out") { try body.write(toFile: out, atomically: true, encoding: .utf8) } else { print(body, terminator: "") }
+    if let n = opt("--repeat").flatMap(Int.init), n > 0 {
+        setenv("POPTALK_PROMPT_CACHE", "0", 1)
+        let state = "Please move the Thursday sync with the Lantern team to 3pm, the room is booked until then. Also remind Sam to send the signed budget sheet before Friday."
+        let cold: [(String, DecisionQuestion)] = [
+            ("noul", DecisionQuestion(kind: .noul, question: "Is this message urgent?", options: [])),
+            ("rank10", DecisionQuestion(kind: .rank, question: "Which action matters most?",
+                                        options: (1...10).map { "Option number \($0) about the sync" }))]
+        _ = try await MLXProvider.decide(model, state: state, questions: [cold[0].1], heads: heads, limit: 600)
+        for (name, q) in cold {
+            var ms: [Double] = []
+            for _ in 0..<n {
+                let start = Date()
+                _ = try await MLXProvider.decide(model, state: state, questions: [q], heads: heads, limit: 600)
+                ms.append(Date().timeIntervalSince(start) * 1000)
+            }
+            ms.sort()
+            FileHandle.standardError.write(Data(String(format: "cold %@: median %.0f ms, p95 %.0f ms (n=%d)\n", name, ms[(n - 1) / 2],
+                                                       ms[max(0, Int((Double(n) * 0.95).rounded(.up)) - 1)], n).utf8))
+        }
+    }
+    exit(0)
+}
+
 // Skip-gate eval (#75): runs `GateEval` on every dictation in history files (local and synced, deduped by id) and
 // compares the gate's decision with what the cleanup model replied. Prints counts only.
 //   PoptalkBench --gate-eval history.jsonl [history-*.jsonl …]

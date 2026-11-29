@@ -161,7 +161,7 @@ extension MLXProvider {
     /// holds the gate: a `complete` waiting on it ignores its own caller's timeout.
     // ponytail: checked between questions, so one question's prefill (≤ ~1k state tokens) can overrun it; and the wait
     // for a generation in flight before the gate is unbounded, as every `exclusive`.
-    static func decide(_ model: String, state: String, questions: [DecisionQuestion], heads dir: URL?, limit: TimeInterval = 1,
+    public static func decide(_ model: String, state: String, questions: [DecisionQuestion], heads dir: URL?, limit: TimeInterval = 1,
                        hook: (@Sendable (Int) throws -> Void)? = nil) async throws -> [DecisionResult] {
         guard !questions.isEmpty else { return [] }
         let dir = try dir ?? DecisionHeads.directory(for: model, roots: roots)
