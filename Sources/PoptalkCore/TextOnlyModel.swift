@@ -9,8 +9,18 @@ public enum TextOnlyModel {
 
     /// Where the text-only copy of `id` lives, for the ids that get one.
     public static func directory(for id: String, appSupport: URL) -> URL? {
-        [ModelSettings.e4b, ModelSettings.e2b].contains(id)
+        ModelSettings.family(id) != nil
             ? models(appSupport).appendingPathComponent((id as NSString).lastPathComponent + "-text") : nil
+    }
+    /// The safetensors files in the full model `dir` that hold text tensors: by its index when it has one (the 8-bit
+    /// and bf16 repos are sharded, #161), else `model.safetensors`. Nil unless every one is there.
+    public static func shards(in dir: URL) -> [String]? {
+        struct Index: Decodable { let weight_map: [String: String] }
+        let index = (try? Data(contentsOf: dir.appendingPathComponent("model.safetensors.index.json")))
+            .flatMap { try? JSONDecoder().decode(Index.self, from: $0) }
+        let names = index.map { Set($0.weight_map.filter { isText($0.key) }.values).sorted() } ?? ["model.safetensors"]
+        let ok = !names.isEmpty && names.allSatisfy { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }
+        return ok ? names : nil
     }
     /// PopTalk's own Hugging Face cache for full downloads, deleted once stripped.
     public static func download(appSupport: URL) -> URL { models(appSupport).appendingPathComponent(".download") }
@@ -19,7 +29,7 @@ public enum TextOnlyModel {
     /// The copy is built here, then renamed into place, so `isComplete` never sees a half-written one.
     public static func partial(_ dir: URL) -> URL { dir.appendingPathExtension("partial") }
     public static func isComplete(_ dir: URL) -> Bool {
-        FileManager.default.fileExists(atPath: dir.appendingPathComponent("model.safetensors").path)
+        FileManager.default.fileExists(atPath: dir.appendingPathComponent("config.json").path)
     }
 
     /// `config.json` without the vision and audio sections (the text loader reads only `text_config`).
@@ -35,11 +45,15 @@ public enum TextOnlyModel {
     /// Builds `dst` from the full model directory `src` (left untouched; it may be the shared HF cache).
     public static func make(from src: URL, to dst: URL) throws {
         let fm = FileManager.default, tmp = partial(dst)
+        guard let shards = shards(in: src) else {
+            throw NSError(domain: "TextOnlyModel", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(src.path): weights missing"])
+        }
         try? fm.removeItem(at: tmp)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         // HF snapshot files are symlinks into the cache's blobs: copy what they point at.
         func source(_ name: String) -> URL { src.appendingPathComponent(name).resolvingSymlinksInPath() }
-        try Safetensors.copy(from: source("model.safetensors"), to: tmp.appendingPathComponent("model.safetensors"), keeping: isText)
+        // No index: the loader then takes every model*.safetensors here.
+        for s in shards { try Safetensors.copy(from: source(s), to: tmp.appendingPathComponent(s), keeping: isText) }
         for f in files where fm.fileExists(atPath: source(f).path) {
             if f == "config.json" {
                 try config(Data(contentsOf: source(f))).write(to: tmp.appendingPathComponent(f))

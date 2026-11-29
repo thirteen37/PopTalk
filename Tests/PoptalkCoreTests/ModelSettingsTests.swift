@@ -126,6 +126,30 @@ private func tempDir(_ files: [String: String]) -> URL {
     #expect(ModelSettings.displayName("mlx-community/Qwen3.5-2B-MLX-4bit") == "Qwen3.5-2B-MLX-4bit")
 }
 
+// #161: an 8-bit or bf16 quant of E2B or E4B is the same family as the 4-bit id, for its text-only copy and prompts.
+@Test func gemma4FamilyIgnoresTheQuant() {
+    for q in ["4bit", "8bit", "bf16"] {
+        #expect(ModelSettings.family("mlx-community/gemma-4-e2b-it-\(q)") == ModelSettings.e2b)
+        #expect(ModelSettings.family("mlx-community/gemma-4-e4b-it-\(q)") == ModelSettings.e4b)
+        #expect(ModelSettings.family("mlx-community/gemma-4-E2B-it-qat-\(q)") == ModelSettings.e2b)
+        #expect(ModelSettings.family("mlx-community/gemma-4-E4B-it-qat-\(q)") == ModelSettings.e4b)
+    }
+    for id in [ModelSettings.fineTune, "adapters/gemma-4-e2b-it-8bit", "mlx-community/gemma-4-26b-a4b-it-8bit",
+               "mlx-community/gemma-4-26B-A4B-it-qat-4bit", "mlx-community/gemma-4-E2B-it-qat-mxfp4",
+               "mlx-community/Qwen3-0.6B-8bit", "google/gemma-4-e4b", "mlx-community/gemma-4-e4b-it-8bit/x"] {
+        #expect(ModelSettings.family(id) == nil, "\(id)")
+    }
+}
+
+@Test func adapterOnAn8BitBaseNamesThatBase() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let dir = root.appendingPathComponent("v7-8bit")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(#"{"model": "mlx-community/gemma-4-e2b-it-8bit"}"#.utf8).write(to: dir.appendingPathComponent("adapter_config.json"))
+    let base = try #require(ModelSettings.adapter("v7-8bit", roots: [root])?.base)
+    #expect(ModelSettings.family(base) == ModelSettings.e2b)
+}
+
 @Test func speechModelDefaultsToV2AndFallsBackOnUnknownIds() {
     #expect(ModelSettings.speechModels.map(\.id) == ["v2", "v3", "ultra", "bark3Clean", "phonon2"])
     #expect(suite().string(forKey: "speechModel") == "v2")

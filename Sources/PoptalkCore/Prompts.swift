@@ -118,7 +118,7 @@ public enum Prompts {
     /// (#74) or the default.
     public static func dictation(model: String, transcript: String, context: ScreenSnapshot, vocabulary: [VocabTerm],
                                  cleanup: CleanupLevel = .clean) -> [ChatMessage] {
-        let system = model != ModelSettings.e4b ? dictationSystem
+        let system = ModelSettings.family(model) != ModelSettings.e4b ? dictationSystem
             : e4bLevelRules[cleanup].map { e4bDictationSystem + "\n\n" + $0 } ?? e4bDictationSystem
         return dictation(transcript: transcript, context: context, vocabulary: vocabulary, system: system, cleanup: cleanup)
     }
@@ -170,7 +170,7 @@ public enum Prompts {
     /// `model` picks E4B's own system prompt (#74); every other model gets the default.
     public static func edit(instruction: String, selection: String, context: ScreenSnapshot, vocabulary: [VocabTerm],
                             model: String = "") -> [ChatMessage] {
-        [ChatMessage(role: "system", content: model == ModelSettings.e4b ? e4bEditSystem : editSystem),
+        [ChatMessage(role: "system", content: ModelSettings.family(model) == ModelSettings.e4b ? e4bEditSystem : editSystem),
          ChatMessage(role: "user", content: """
          \(contextBlock(context, vocabulary))
          <selection>\(esc(selection))</selection>

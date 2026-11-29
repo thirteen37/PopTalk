@@ -9,6 +9,14 @@ public enum ModelSettings {
     public static let fineTune = "adapters/gemma-4-e2b-poptalk-v7"
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
 
+    /// `e2b` or `e4b` for that model at any MLX quant (`-4bit`, `-8bit`, `-bf16`, and the QAT builds
+    /// `gemma-4-E2B-it-qat-4bit` etc.; #161), else nil: the quants share the text-only copy, the registry's settings
+    /// and E4B's prompts.
+    public static func family(_ id: String) -> String? {
+        let stem = id.lowercased().replacing(/(-qat)?-(\d+bit|bf16)$/, with: "-4bit")
+        return [e2b, e4b].contains(stem) ? stem : nil
+    }
+
     /// Model ids and adapter dirs trained on the cleanup-level tag (#96): only these get `<style cleanup=…/>`.
     /// None yet; PoptalkBench `--levels` sends it to an unmarked candidate. Verbatim needs none: it skips the model.
     public static let levelModels: Set<String> = []

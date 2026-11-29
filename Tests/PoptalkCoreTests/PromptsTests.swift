@@ -130,9 +130,12 @@ private func filler(_ n: Int) -> String { String(repeating: "a ", count: n / 2) 
         [Prompts.dictation(model: model, transcript: "hi", context: ctx, vocabulary: [])[0].content,
          Prompts.edit(instruction: "fix it", selection: "x", context: ctx, vocabulary: [], model: model)[0].content]
     }
-    #expect(systems(ModelSettings.e4b) == [Prompts.e4bDictationSystem, Prompts.e4bEditSystem])
+    for q in ["4bit", "8bit", "bf16"] {  // #161
+        #expect(systems("mlx-community/gemma-4-e4b-it-\(q)") == [Prompts.e4bDictationSystem, Prompts.e4bEditSystem])
+    }
     #expect(Prompts.e4bDictationSystem != Prompts.dictationSystem && Prompts.e4bEditSystem != Prompts.editSystem)
-    for model in [ModelSettings.fineTune, "adapters/gemma-4-e2b-poptalk-v4", "apple", "google/gemma-4-e4b"] {
+    for model in [ModelSettings.fineTune, "adapters/gemma-4-e2b-poptalk-v4", "apple", "google/gemma-4-e4b",
+                  "mlx-community/gemma-4-e2b-it-8bit"] {
         #expect(systems(model) == [Prompts.dictationSystem, Prompts.editSystem], "\(model)")
     }
     let sha = { (s: String) in SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }

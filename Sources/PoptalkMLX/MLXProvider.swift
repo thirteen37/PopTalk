@@ -64,8 +64,9 @@ public enum MLXProvider {
         }
         if let dir = TextOnlyModel.directory(for: id, appSupport: appSupport) {
             try await textOnly.make(id, dir, progress.download)
-            // The registry's settings for `id` (e.g. Gemma's extra `<turn|>` EOS), with the weights from `dir`.
-            var config = LLMModelFactory.shared.configuration(id: id)
+            // The registry's settings for `id`'s family (e.g. Gemma's extra `<turn|>` EOS; it lists only the 4-bit
+            // ids, #161), with the weights from `dir`.
+            var config = LLMModelFactory.shared.configuration(id: ModelSettings.family(id) ?? id)
             config.id = .directory(dir)
             return try await loadModelContainer(from: #hubDownloader(), using: #huggingFaceTokenizerLoader(), configuration: config, progress: progress)
         }
@@ -92,7 +93,7 @@ public enum MLXProvider {
             let patterns = ["*.safetensors", "*.json", "*.jinja"]
             let start = Date()
             if let shared = try? await HubClient.default.downloadSnapshot(of: repo, matching: patterns, localFilesOnly: true),
-               FileManager.default.fileExists(atPath: shared.appendingPathComponent("model.safetensors").path) {
+               TextOnlyModel.shards(in: shared) != nil {
                 try TextOnlyModel.make(from: shared, to: dir)
                 timing.info("text-only \(dir.lastPathComponent, privacy: .public) from shared HF cache in \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s")
                 return
