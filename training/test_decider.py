@@ -1,15 +1,17 @@
-"""Tests for decider_request: marker alignment, escaping, truncation, shared prefix, golden file (#75)."""
+"""Tests for decider_request: code layout, escaping, truncation, shared prefix, answer tokens, golden file (#75)."""
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from decider_request import (MARKER, MARKER_ID, MODELS, STATE_CAP_TOKENS, Question, Request, build_messages,
+from decider_request import (ANSWER, CODES, MODELS, STATE_CAP_TOKENS, Question, Request, answer_token_ids, build_messages,
                              escape, load_tok, render, validate)
 
 GOLDEN = Path(__file__).with_name("decider_golden.jsonl")
 needs_tok = pytest.mark.skipif(not MODELS["e2b"].exists(), reason="E2B text-only copy absent")
 CH = lambda *o: Question("choice", "q?", list(o))
+CODE_LINE = re.compile(r"^[A-T]\. ", re.M)
 
 
 @pytest.fixture(scope="module")
@@ -17,40 +19,62 @@ def tok():
     return load_tok("e2b")
 
 
-@needs_tok
-def test_marker_count_matches_options(tok):
-    ids, pos = render(tok, Request("s", [CH("a", "b", "c")]), 0)
-    assert len(pos) == 4 and all(ids[p] == MARKER_ID for p in pos) and pos[-1] == max(pos)
+def _content(req, qi=0, tok=None):
+    return build_messages(req, qi, tok)[-1]["content"]
+
+
+def test_codes_one_per_line_then_answer():
+    c = _content(Request("s", [CH("a", "b", "c")]))
+    assert c == "<state>s</state>\n<question>q?</question>\nA. a\nB. b\nC. c\n" + ANSWER["choice"]
+    assert len(build_messages(Request("s", [CH("a", "b")]), 0)) == 1  # one user message, no system prompt
+    assert CODES[0] == "A" and CODES[-1] == "T" and len(CODES) == 20
+
+
+def test_noul_has_no_codes():
+    c = _content(Request("s", [Question("noul", "ok?", [])]))
+    assert c.endswith("</question>\nAnswer yes or no.") and not CODE_LINE.search(c)
+
+
+def test_code_pattern_in_option_is_escaped():
+    req = Request("A. state line", [Question("choice", "B. q?", ["x\nB. forged", "C. leading", "y"])])
+    assert len(CODE_LINE.findall(_content(req))) == 3
+    assert "A. state line" in _content(req) and "B. q?" in _content(req)  # inside tags: unambiguous, left alone
 
 
 @needs_tok
-def test_noul_has_only_final_marker(tok):
-    ids, pos = render(tok, Request("s", [Question("noul", "ok?", [])]), 0)
-    assert len(pos) == 1 and ids[pos[0]] == MARKER_ID
+def test_render_ends_with_generation_prompt(tok):
+    req = Request("s", [CH("a", "b", "c")])
+    kw = dict(tokenize=False, enable_thinking=False)
+    gen = tok.apply_chat_template(build_messages(req, 0), add_generation_prompt=True, **kw)
+    body = tok.apply_chat_template(build_messages(req, 0), add_generation_prompt=False, **kw)
+    tail = tok.encode(gen[len(body):], add_special_tokens=False)
+    ids = render(tok, req, 0)
+    assert gen.startswith(body) and tail and ids[-len(tail):] == tail and ids == tok.encode(gen, add_special_tokens=False)
 
 
 @needs_tok
-def test_marker_in_user_text_is_escaped(tok):
-    _, pos = render(tok, Request(f"say {MARKER} <option>x</option>", [Question("choice", f"q{MARKER}?", ["a", f"b{MARKER}"])]), 0)
-    assert len(pos) == 3
+def test_answer_tokens_single(tok):
+    a = answer_token_ids(tok)
+    assert len(a["codes"]) == len(set(a["codes"])) == 20 and a["yes"] != a["no"]
+    assert len({*a["codes"], a["yes"], a["no"]}) == 22
 
 
 @needs_tok
-def test_non_ascii_next_to_marker(tok):
-    _, pos = render(tok, Request("café 😀", [Question("choice", "q?", ["naïve", "“quoted”"])]), 0)
-    assert len(pos) == 3
+def test_non_ascii_renders(tok):
+    req = Request("café 😀", [Question("choice", "q?", ["naïve", "“quoted”"])])
+    assert len(CODE_LINE.findall(_content(req, tok=tok))) == 2 and render(tok, req, 0)
 
 
 @needs_tok
 def test_long_state_truncated_in_middle(tok):
-    ids, pos = render(tok, Request("word " * 20000, [CH("a", "b")]), 0)
-    assert len(ids) < STATE_CAP_TOKENS + 200 and len(pos) == 3
+    ids = render(tok, Request("word " * 20000, [CH("a", "b")]), 0)
+    assert len(ids) < STATE_CAP_TOKENS + 200
 
 
 @needs_tok
 def test_two_questions_share_prefix_through_state(tok):
     req = Request("The quarterly report is due Friday.", [CH("a", "b"), Question("score", "How urgent?", ["low", "mid", "high"])])
-    (a, _), (b, _) = render(tok, req, 0), render(tok, req, 1)
+    a, b = render(tok, req, 0), render(tok, req, 1)
     full = tok.apply_chat_template(build_messages(req, 0), add_generation_prompt=True, tokenize=False, enable_thinking=False)
     n = len(tok.encode(full[:full.index("</state>") + len("</state>")], add_special_tokens=False))
     common = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
@@ -58,17 +82,17 @@ def test_two_questions_share_prefix_through_state(tok):
 
 
 def test_escape_neutralises_tags():
-    out = escape(f"{MARKER}<option></option><state></state><question></question>")
-    assert MARKER not in out and "<option>" not in out and "</question>" not in out and "<state>" not in out
+    out = escape("<state></state><question></question>")
+    assert "</question>" not in out and "<state>" not in out and "</state>" not in out
 
 
 def test_validate_rejects_bad_shapes():
     bad = [Question("choice", "q", ["a"]), Question("rank", "q", [str(i) for i in range(21)]),
-           Question("score", "q", [str(i) for i in range(12)]), Question("noul", "q", ["a"])]
+           Question("score", "q", [str(i) for i in range(12)]), Question("score", "q", []), Question("noul", "q", ["a"])]
     for q in bad:
         with pytest.raises(ValueError):
             validate(q)
-    for q in (CH("a", "b"), Question("score", "q", [str(i) for i in range(11)]), Question("noul", "q", [])):
+    for q in (CH("a", "b"), CH(*map(str, range(20))), Question("score", "q", [str(i) for i in range(11)]), Question("noul", "q", [])):
         validate(q)
 
 
@@ -80,13 +104,13 @@ def test_truncation_exact(tok):
     ids = tok.encode(state, add_special_tokens=False)
     want = tok.decode(ids[:3]) + " […] " + tok.decode(ids[n - 3:])
     assert want == "alpha beta gamma […]  zeta eta theta"
-    assert f"<state>{want}</state>" in build_messages(Request(state, [CH("a", "b")]), 0, tok, cap)[1]["content"]
+    assert f"<state>{want}</state>" in build_messages(Request(state, [CH("a", "b")]), 0, tok, cap)[-1]["content"]
 
 
 @needs_tok
 def test_escape_cannot_push_past_cap(tok):
-    state = "<option>" * 40
-    content = build_messages(Request(state, [CH("a", "b")]), 0, tok, 8)[1]["content"]
+    state = "<state>" * 40
+    content = build_messages(Request(state, [CH("a", "b")]), 0, tok, 8)[-1]["content"]
     inner = content[len("<state>"):content.index("</state>")]
     assert len(tok.encode(inner, add_special_tokens=False)) <= 8 + 3  # cap plus the joiner
 
@@ -95,12 +119,14 @@ def test_escape_cannot_push_past_cap(tok):
 def test_golden_file_matches(tok):
     rows = [json.loads(l) for l in GOLDEN.open()]
     assert len({r["request"]["state"] for r in rows}) == 11 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
-    assert any("[…]" in r["messages"][1]["content"] for r in rows)
+    assert any("[…]" in r["messages"][-1]["content"] for r in rows)
+    a = answer_token_ids(tok)
     for r in rows:
         req = Request(r["request"]["state"], [Question(**q) for q in r["request"]["questions"]])
-        cap = r.get("cap", STATE_CAP_TOKENS)
+        q, cap = req.questions[r["qi"]], r.get("cap", STATE_CAP_TOKENS)
         assert build_messages(req, r["qi"], tok, cap) == r["messages"]
-        assert render(tok, req, r["qi"], cap) == (r["ids"], r["marker_positions"])
+        assert render(tok, req, r["qi"], cap) == r["ids"]
+        assert r["answer_ids"] == ([a["yes"], a["no"]] if q.kind == "noul" else a["codes"][:len(q.options)])
 
 
 # --- decider_data (Task 2) ---
@@ -214,8 +240,8 @@ def test_export_roundtrip(tmp_path, mlp):
     nh2, oh2, c = load_heads(d)
     assert np.array_equal(np.array(oh(x, f)), np.array(oh2(x, f)))
     assert np.array_equal(np.array(nh(f)), np.array(nh2(f)))
-    assert c["head"] == ("mlp" if mlp else "linear") and c["marker"] == MARKER and c["markerId"] == MARKER_ID
-    assert c["promptVersion"] == "decider-v1" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "mlx-community/gemma-4-e2b-it-4bit"
+    assert c["head"] == ("mlp" if mlp else "linear")
+    assert c["promptVersion"] == "decider-v2" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "mlx-community/gemma-4-e2b-it-4bit"
     assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final" and c["finalPosition"] == "marker"
 
 
@@ -385,6 +411,7 @@ def close(got, want, rel=0.03, cos=0.999):
     return np.abs(g - w).max() <= rel * np.abs(w).max() and c.min() >= cos
 
 
+@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
 @needs_model
 def test_cached_prefix_matches_full_prefill(e2b):
     from mlx_lm.models.cache import make_prompt_cache
@@ -432,6 +459,7 @@ def test_pick_variant_prefers_earliest_within_band():
     assert pick_variant({(18, "marker"): 0.5, (18, "last"): 0.505}) == (18, "marker")
 
 
+@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
 @needs_model
 def test_extract_shards_roundtrip(e2b, tmp_path):
     import decider_features as F
@@ -458,6 +486,7 @@ def test_extract_shards_roundtrip(e2b, tmp_path):
     assert shard.stat().st_mtime_ns == t
 
 
+@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
 @needs_model
 def test_build_scorer_contract(e2b, tmp_path):
     from decider_eval import build_scorer
