@@ -1,0 +1,41 @@
+{
+ "base": "mlx-community/gemma-4-e2b-it-4bit",
+ "promptVersion": "decider-v2",
+ "answerIds": {
+  "codes": [
+   236776,
+   236799,
+   236780,
+   236796,
+   236788,
+   236811,
+   236823,
+   236814,
+   236777,
+   236863,
+   236855,
+   236798,
+   236792,
+   236797,
+   236806,
+   236791,
+   236935,
+   236794,
+   236773,
+   236774
+  ],
+  "yes": 4443,
+  "no": 1904
+ },
+ "softcap": 30.0,
+ "layer": "final",
+ "finalPosition": "last",
+ "temperature": {
+  "noul": 1.0,
+  "choice": 1.0,
+  "score": 1.0,
+  "rank": 1.0
+ },
+ "stateCap": 1024,
+ "lam": 0.0
+}

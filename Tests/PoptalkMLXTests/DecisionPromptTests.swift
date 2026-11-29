@@ -31,7 +31,7 @@ func e2bTokenizer() async throws -> any MLXLMCommon.Tokenizer {
 @Test(.enabled(if: e2bPresent, "E2B text-only copy not built"))
 func goldenRequestsTokenizeIdentically() async throws {
     let tok = try await e2bTokenizer()
-    #expect(DecisionGolden.all.count == 13)
+    #expect(DecisionGolden.all.count == 15)
     for (i, g) in DecisionGolden.all.enumerated() {
         let ids = try DecisionPrompt.tokens(tokenizer: tok, state: g.request.state, question: g.request.questions[g.qi],
                                             cap: g.cap ?? DecisionPrompt.stateCap)

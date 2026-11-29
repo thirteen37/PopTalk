@@ -19,7 +19,6 @@ private let goldenScores: (heads: URL, rows: [GoldenScore]) = {
     return (repo.appendingPathComponent(h.heads), lines.dropFirst().map { try! JSONDecoder().decode(GoldenScore.self, from: $0) })
 }()
 private let v7Present = e2bPresent && ModelSettings.adapter(ModelSettings.fineTune, roots: MLXProvider.roots) != nil
-private let headsPresent = FileManager.default.fileExists(atPath: goldenScores.heads.appendingPathComponent("heads.safetensors").path)
 
 private actor Events {
     var all: [String] = []
@@ -36,7 +35,7 @@ private struct Boom: Error {}
     b[1] = b[0]  // rows 0 and 1 tie (with equal R rows) for the rank's tie order
     var rows = r
     for j in 0 ..< H { rows[H + j] = rows[j] }
-    let h: [Float] = [0.3, -1.2, 2.0, 0.7]
+    let h: [Float] = [0.25, -1.25, 2.0, 0.75]  // fp16-exact: the readout rounds `h` through fp16
     let heads = DecisionHeads(weight: MLXArray(rows, [22, H]), bias: MLXArray(b), temperature: [.noul: 2, .choice: 0.5, .score: 1, .rank: 3],
                               answerIds: [])
     let l = (0 ..< 22).map { i in
@@ -76,21 +75,23 @@ private struct Boom: Error {}
 }
 
 /// On E2B with v7 loaded. Serialized: they share the load, and the restore check reads v7's output between decisions.
-@Suite(.serialized, .enabled(if: v7Present && headsPresent, "E2B, v7 or the golden scores' heads missing"))
+@Suite(.serialized, .enabled(if: v7Present, "E2B or v7 missing"))
 struct DeciderModelTests {
     let model = ModelSettings.fineTune
     let heads = goldenScores.heads
 
     /// Every golden request decided in Swift (one call per request, all its questions) against Python's scores from
-    /// the same heads, which read base E2B: so v7 must be bypassed (on, its logits are ~17 off base's).
-    /// The bar is 0.1, not the planned 0.02: mlx-swift-lm's Gemma 4 forward is not mlx_lm's bit for bit. On golden row 8
-    /// the final states have cosine 0.999 and the logits differ by up to 1.4, as two mlx_lm prefill paths do (cached and
-    /// full), which moves that row's two leading levels (0.75 / 0.25 at T = 1) by 0.087; the other rows are within 0.014.
+    /// the same heads, which read base E2B: so v7 must be bypassed (on, its logits are ~17 off base's). The last
+    /// request's questions share a long state, so its rows go through the prefix-cache path on both sides.
+    /// The bar is 0.1, not the planned 0.02: golden row 8 is a one-question request, where both sides run one full
+    /// uncached forward, and they still differ: mlx-swift-lm's Gemma 4 is not mlx_lm's bit for bit (final states at
+    /// cosine 0.999, logits up to 1.4 apart). That moves the row's near-tie between its two leading levels (0.75 / 0.25
+    /// at T = 1) by 0.087.
     // ponytail: zero-shot heads at T = 1; regenerate the scores from the trained heads (their T damps this) and retighten.
     @Test func deciderMatchesPythonGoldenScores() async throws {
         #expect(DecisionGolden.all.count == goldenScores.rows.count)
         let bar = 0.1
-        var maxDiff = 0.0
+        var diffs: [Double] = []
         var i = 0
         while i < DecisionGolden.all.count {
             let req = DecisionGolden.all[i].request
@@ -100,14 +101,14 @@ struct DeciderModelTests {
                 let got = rs[g.qi]
                 #expect(got.probabilities.count == want.probabilities.count, "row \(i)")
                 let d = zip(got.probabilities, want.probabilities).map { abs($0 - $1) }.max() ?? 0
-                maxDiff = max(maxDiff, d)
+                diffs.append(d)
                 #expect(d <= bar, "row \(i): max probability difference \(d)")
                 if let e = want.expected { #expect(abs(got.expected! - e) <= bar * Double(want.probabilities.count), "row \(i)") }
                 #expect(got.order == want.order, "row \(i)")
                 i += 1
             }
         }
-        print("decider golden parity: max probability difference \(maxDiff)")
+        print("decider golden parity: max probability difference per row", diffs.map { String(format: "%.4f", $0) })
     }
 
     /// A decision that throws mid-way leaves v7 on: every LoRA flag true, and the same greedy cleanup as before it
@@ -162,8 +163,8 @@ struct DeciderModelTests {
         #expect(shared > 100)
         #expect(decider.lastReused == shared)
         #expect(zip(both[1].probabilities, alone[0].probabilities).allSatisfy { abs($0 - $1) <= 0.02 })
-        // Asked again, the stored state prefix serves both questions.
-        _ = try await MLXProvider.decide(model, state: "1 " + state, questions: qs, heads: heads)
+        // A later one-question decision on the same state starts from the stored prefix.
+        _ = try await MLXProvider.decide(model, state: "1 " + state, questions: [qs[0]], heads: heads)
         #expect(decider.lastReused == shared)
     }
 

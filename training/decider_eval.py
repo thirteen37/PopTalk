@@ -131,9 +131,9 @@ def golden_scores(score_fn, golden_path, out_path, header=None) -> int:
 
 def build_scorer(base: str, heads=None):
     """score_fn over the exported readout (adapters/decider-<base>-v2 unless `heads` names a dir), read as in training:
-    the last-token final state, rounded through fp16 like the shards."""
+    the last-token final state, rounded through fp16 like the shards, a shared state's prefix cached."""
     import mlx.core as mx
-    from decider_features import hidden_last, load
+    from decider_features import boundary, copy_cache, hidden_last, load, prefill
     from decider_heads import NO, YES, load_heads
     from decider_request import render
     ro, c = load_heads(heads or HERE.parent / "adapters" / f"decider-{base}-v2")
@@ -141,8 +141,12 @@ def build_scorer(base: str, heads=None):
     T = c["temperature"]
 
     def score(req, qi):
-        q = req.questions[qi]
-        h = hidden_last(model, render(tok, req, qi)).astype(mx.float16).astype(mx.float32)
+        """As decider_features.features: a request with several questions is prefilled to their renders' common
+        prefix, then the question's rest runs on a copy (re-prefilled per call; the same numbers as once)."""
+        q, ids = req.questions[qi], render(tok, req, qi)
+        n = boundary([render(tok, req, i) for i in range(len(req.questions))]) if len(req.questions) > 1 else 0
+        cache = copy_cache(prefill(model, ids[:n])) if n else None
+        h = hidden_last(model, ids[n:], cache).astype(mx.float16).astype(mx.float32)
         l = ro(h[None])[0]
         if q.kind == "noul":
             return [mx.sigmoid((l[YES] - l[NO]) / T["noul"]).item()]

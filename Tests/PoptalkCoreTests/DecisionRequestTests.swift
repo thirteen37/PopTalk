@@ -15,7 +15,7 @@ private let golden: [Golden] = {
 }()
 
 @Test func goldenRequestsRenderIdentically() throws {
-    #expect(golden.count == 13)
+    #expect(golden.count == 15)
     for g in golden {
         let q = g.request.questions[g.qi]
         try DecisionRequest.validate(q)

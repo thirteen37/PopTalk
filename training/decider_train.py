@@ -13,6 +13,8 @@ position prior, score per-scale prior), the zero-shot step-0 readout and the tra
 """
 import argparse
 import json
+import shutil
+import tempfile
 from pathlib import Path
 
 import mlx.core as mx
@@ -20,7 +22,7 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 from mlx.utils import tree_map
-from safetensors.numpy import load_file
+from safetensors.numpy import load_file, save_file
 
 from decider_eval import auc
 from decider_features import order
@@ -222,15 +224,21 @@ def main(argv=None):
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=ROOT)
     ap.add_argument("--cpu", action=argparse.BooleanOptionalAction, default=True)  # the readout is tiny
-    # The zero-shot readout (readout0, bias 0, T = 1) as v2 heads under this root, no training: the Swift parity
-    # fixture until trained heads exist.
+    # The zero-shot readout (readout0, bias 0, T = 1) as fp16 v2 heads in this dir, no training: PoptalkMLXTests'
+    # committed parity fixture (Tests/PoptalkMLXTests/Fixtures/decider-e2b-v2-zeroshot).
     ap.add_argument("--export-zero-shot", type=Path)
     a = ap.parse_args(argv)
     if a.cpu:
         mx.set_default_device(mx.cpu)
     if a.export_zero_shot:
         R0, ids = load_init(a.data, a.base)
-        print("wrote", export(a.export_zero_shot, CodeReadout(R0), a.base, ids, dict.fromkeys(KINDS, 1.0), 0.0))
+        with tempfile.TemporaryDirectory() as t:
+            d, out = export(Path(t), CodeReadout(R0), a.base, ids, dict.fromkeys(KINDS, 1.0), 0.0), a.export_zero_shot
+            out.mkdir(parents=True, exist_ok=True)
+            w = load_file(str(d / "heads.safetensors"))
+            save_file({k: v.astype(np.float16) for k, v in w.items()}, str(out / "heads.safetensors"))
+            shutil.copy(d / "config.json", out)
+        print("wrote", out)
         return
     rows = _rows(a.data, ("train", "dev", "test"))
     for s in ("dev", "test"):

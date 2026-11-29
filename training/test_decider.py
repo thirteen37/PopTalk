@@ -118,7 +118,7 @@ def test_escape_cannot_push_past_cap(tok):
 @needs_tok
 def test_golden_file_matches(tok):
     rows = [json.loads(l) for l in GOLDEN.open()]
-    assert len({r["request"]["state"] for r in rows}) == 12 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
+    assert len({r["request"]["state"] for r in rows}) == 13 and {q["kind"] for r in rows for q in r["request"]["questions"]} == {"noul", "choice", "score", "rank"}
     assert any("[…]" in r["messages"][-1]["content"] for r in rows)
     assert any("\nB) " in r["messages"][-1]["content"] for r in rows)  # the option-escape rule is pinned
     a = answer_token_ids(tok)
@@ -354,11 +354,13 @@ def test_main_end_to_end_mixed_kinds(tmp_path, capsys):
     assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
     decider_train.zero_shot(tmp_path, tmp_path, "e2b")
     assert "step0" in capsys.readouterr().out
-    # the zero-shot fixture: readout0 as v2 heads, bias 0, T = 1 (the Swift parity test's heads until training lands)
+    # the zero-shot fixture: readout0 as fp16 v2 heads in the given dir, bias 0, T = 1 (PoptalkMLXTests' parity heads)
     decider_train.main(["--data", str(tmp_path), "--export-zero-shot", str(tmp_path / "zs")])
-    ro, c = load_heads(tmp_path / "zs" / "decider-e2b-v2")
+    assert load_file(str(tmp_path / "zs" / "heads.safetensors"))["readout.weight"].dtype == np.float16
+    ro, c = load_heads(tmp_path / "zs")
     assert c["temperature"] == dict.fromkeys(KINDS, 1.0) and not np.array(ro.bias).any()
-    assert np.array_equal(np.array(ro.weight), load_file(str(tmp_path / "e2b" / "readout0.safetensors"))["weight"])
+    r0 = load_file(str(tmp_path / "e2b" / "readout0.safetensors"))["weight"]
+    assert np.array_equal(np.array(ro.weight), r0.astype(np.float16).astype(np.float32))
     # a test row sharing a group_id with train fails loudly
     bad = _json.loads((tmp_path / "rows-test.jsonl").read_text().splitlines()[0])
     bad["group_id"] = "gt0"

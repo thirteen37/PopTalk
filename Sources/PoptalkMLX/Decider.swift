@@ -41,9 +41,11 @@ final class DecisionHeads: @unchecked Sendable {
                   answerIds: c.answerIds.codes + [c.answerIds.yes, c.answerIds.no])
     }
 
-    /// `softcap(R·h) + b` for the last token's final-norm state `h` [H], as decider_heads.CodeReadout.
+    /// `softcap(R·h) + b` for the last token's final-norm state `h` [H], as decider_heads.CodeReadout; `h` is rounded
+    /// through fp16 first, as the training shards store it.
     func logits(_ h: MLXArray) -> [Double] {
-        (tanh(matmul(weight, h) / softcap) * softcap + bias).asArray(Float.self).map(Double.init)
+        let h = h.asType(.float16).asType(.float32)
+        return (tanh(matmul(weight, h) / softcap) * softcap + bias).asArray(Float.self).map(Double.init)
     }
 
     func result(_ h: MLXArray, _ q: DecisionQuestion) -> DecisionResult {
@@ -88,6 +90,8 @@ final class Decider: @unchecked Sendable {
     private(set) var tap: TapEmbedding?
     private(set) var lora: [any LoRALayer] = []
     private var heads: (dir: URL, heads: DecisionHeads)?
+    /// The tokenizer's readout tokens (codes, yes, no), each decision's heads checked against them.
+    private var answerIds: [Int]?
     /// Tokens the last decision's last question didn't prefill itself (shared prefix or stored entry), for tests.
     private(set) var lastReused = 0
 
@@ -109,6 +113,8 @@ final class Decider: @unchecked Sendable {
             lora = ctx.model.namedModules().compactMap { $0.1 as? any LoRALayer }
         }
         let tap = tap!
+        if answerIds == nil { let a = try DecisionPrompt.answerIds(tokenizer: ctx.tokenizer); answerIds = a.codes + [a.yes, a.no] }
+        guard heads.answerIds == answerIds else { throw LLMError(description: "decider: heads made for another tokenizer") }
         for l in lora { l.loraEnabled = false }
         defer { for l in lora { l.loraEnabled = true } }
 
@@ -135,6 +141,9 @@ final class Decider: @unchecked Sendable {
                 try hook?(i)
                 _ = ctx.model(LMInput.Text(tokens: MLXArray(p[start...].map(Int32.init))[.newAxis]), cache: c, state: nil)
             }) else { throw LLMError(description: "decider: the readout tap saw no hidden state") }
+            guard h.dim(0) == heads.weight.dim(1) else {
+                throw LLMError(description: "decider: heads are \(heads.weight.dim(1)) wide, the model's hidden size is \(h.dim(0))")
+            }
             results.append(heads.result(h, questions[i]))
         }
         return (results, prompts.reduce(0) { $0 + $1.count }, reused)
@@ -152,21 +161,18 @@ extension MLXProvider {
     /// holds the gate: a `complete` waiting on it ignores its own caller's timeout.
     // ponytail: checked between questions, so one question's prefill (≤ ~1k state tokens) can overrun it; and the wait
     // for a generation in flight before the gate is unbounded, as every `exclusive`.
-    static func decide(_ model: String, state: String, questions: [DecisionQuestion], heads dir: URL?, limit: TimeInterval = 10,
+    static func decide(_ model: String, state: String, questions: [DecisionQuestion], heads dir: URL?, limit: TimeInterval = 1,
                        hook: (@Sendable (Int) throws -> Void)? = nil) async throws -> [DecisionResult] {
         guard !questions.isEmpty else { return [] }
         let dir = try dir ?? DecisionHeads.directory(for: model, roots: roots)
         let (container, _, _, gate, decider) = try await models.container(model)
         let start = Date()
         // Tokenised before the gate, so the exclusive part is model work only.
-        let (prompts, ids) = try await container.perform { ctx in
-            let a = try DecisionPrompt.answerIds(tokenizer: ctx.tokenizer)
-            return (try questions.map { try DecisionPrompt.tokens(tokenizer: ctx.tokenizer, state: state, question: $0) },
-                    a.codes + [a.yes, a.no])
+        let prompts = try await container.perform { ctx in
+            try questions.map { try DecisionPrompt.tokens(tokenizer: ctx.tokenizer, state: state, question: $0) }
         }
         let (results, tokens, reused) = try await gate.exclusive {
             let heads = try decider.heads(dir)
-            guard heads.answerIds == ids else { throw LLMError(description: "decider: heads made for another tokenizer") }
             let deadline = Date().addingTimeInterval(limit)
             return try await container.perform { ctx in try decider.run(ctx, prompts, questions, heads, deadline: deadline, hook: hook) }
         }
