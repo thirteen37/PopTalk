@@ -52,10 +52,17 @@ final class MappedPLE: Embedding {
         let length = (t.range.upperBound - start + page - 1) / page * page
         guard let p = mmap(nil, length, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, off_t(start)), p != MAP_FAILED
         else { throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
-        let raw = MLXArray(rawPointer: p, [length], dtype: .uint8) { munmap(p, length) }
+        let type = dtype(t.dtype)!, size = type.size
         let skip = t.range.lowerBound - start
-        let a = raw[skip ..< skip + t.range.count, stream: .cpu].view(dtype: dtype(t.dtype)!, stream: .cpu)
-            .reshaped(t.shape, stream: .cpu)
+        let a: MLXArray
+        if length <= Int(Int32.max) {  // bytes, then a view: works at any offset (4-bit E4B's scales aren't aligned)
+            let raw = MLXArray(rawPointer: p, [length], dtype: .uint8) { munmap(p, length) }
+            a = raw[skip ..< skip + t.range.count, stream: .cpu].view(dtype: type, stream: .cpu).reshaped(t.shape, stream: .cpu)
+        } else {  // past MLX's Int32 dimensions as bytes (8-bit E2B's PLE weight, ~2.35 GB, #161): elements, if aligned
+            guard skip % size == 0 else { munmap(p, length); throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]) }
+            let raw = MLXArray(rawPointer: p, [length / size], dtype: type) { munmap(p, length) }
+            a = raw[skip / size ..< (skip + t.range.count) / size, stream: .cpu].reshaped(t.shape, stream: .cpu)
+        }
         eval(a)
         return a
     }
