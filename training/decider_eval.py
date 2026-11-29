@@ -129,6 +129,48 @@ def golden_scores(score_fn, golden_path, out_path, header=None) -> int:
     return n
 
 
+def _rendered(row):
+    """The row as the Python path renders it: options (and the target) in decider_features.order's permutation."""
+    from decider_features import order  # imports mlx, so not at the top
+    perm = order(row, False)
+    r = dict(row, options=[row["options"][i] for i in perm])
+    if row["kind"] != "noul":
+        r["target"] = [row["target"][i] for i in perm]
+    return r
+
+
+def to_swift(split, out_path, data=HERE / "out" / "decider") -> int:
+    """Write rows-<split> in rendered order, the file for `PoptalkBench --decide`. Returns the row count."""
+    rows = [_rendered(json.loads(l)) for l in (Path(data) / f"rows-{split}.jsonl").read_text().splitlines()]
+    Path(out_path).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return len(rows)
+
+
+def swift_metrics(split, swift_path, data=HERE / "out" / "decider") -> dict:
+    """Drift gate (Ruling 18): {kind: {n, ece, auc (noul)}} from `--decide`'s output on to_swift's file, matched by id.
+    ECE: noul p(yes) against target >= 0.5; the others top-class probability against whether it is the target's top."""
+    rows = {r["id"]: r for r in map(json.loads, (Path(data) / f"rows-{split}.jsonl").read_text().splitlines())}
+    by = {k: ([], []) for k in KINDS}
+    ns = {k: 0 for k in KINDS}
+    for line in Path(swift_path).read_text().splitlines():
+        o = json.loads(line)
+        r = _rendered(rows[o["id"]])
+        p, k = o["probabilities"], r["kind"]
+        if k == "noul":
+            by[k][0].append(p[0]); by[k][1].append(int(r["target"][0] >= 0.5))
+        else:
+            top = max(range(len(p)), key=p.__getitem__)
+            by[k][0].append(p[top]); by[k][1].append(int(top == max(range(len(p)), key=r["target"].__getitem__)))
+        ns[k] += 1
+    out = {}
+    for k, (ps, ys) in by.items():
+        if ps:
+            out[k] = {"n": ns[k], "ece": ece(ps, ys)}
+            if k == "noul" and 0 < sum(ys) < len(ys):
+                out[k]["auc"] = auc(ps, ys)
+    return out
+
+
 def build_scorer(base: str, heads=None):
     """score_fn over the exported readout (adapters/decider-<base>-v2 unless `heads` names a dir), read as in training:
     the last-token final state, rounded through fp16 like the shards, a shared state's prefix cached."""
@@ -160,8 +202,17 @@ if __name__ == "__main__":
     ap.add_argument("--base", default="e2b")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--golden", action="store_true")
+    ap.add_argument("--split", default="dev")
+    ap.add_argument("--to-swift", type=Path, help="write rows-<split> in rendered order for PoptalkBench --decide, then exit")
+    ap.add_argument("--from-swift", type=Path, help="PoptalkBench --decide's output on that file: print per-kind ECE and noul AUC, then exit")
     ap.add_argument("--heads", type=Path, help="heads dir (default adapters/decider-<base>-v2)")
     a = ap.parse_args()
+    if a.to_swift:
+        raise SystemExit(print(to_swift(a.split, a.to_swift), "rows"))
+    if a.from_swift:
+        for k, d in swift_metrics(a.split, a.from_swift).items():
+            print(k, *(f"{m}={v:.4f}" if isinstance(v, float) else f"{m}={v}" for m, v in d.items()))
+        raise SystemExit
     heads = (a.heads or HERE.parent / "adapters" / f"decider-{a.base}-v2").resolve()
     fn = build_scorer(a.base, heads)
     if a.golden:  # the header names the heads, repo-relative: PoptalkMLXTests loads the same ones

@@ -577,3 +577,21 @@ def test_merge_claude_idempotent(tmp_path):
     assert merge_claude(tmp_path)["dev"] == (1, 3)  # a rerun doesn't duplicate
     ids = [json.loads(l)["id"] for l in (tmp_path / "rows-train.jsonl").read_text().splitlines()]
     assert ids == ["x-train", "poptalk/echo/train", "poptalk/term/1"]
+
+
+def test_swift_bridge_roundtrip(tmp_path):
+    from decider_eval import swift_metrics, to_swift
+    rows = [{"id": f"n{i}", "group_id": f"n{i}", "kind": "noul", "state": "s", "question": "q?", "options": [], "target": [float(i % 2)],
+             "source": "x"} for i in range(4)]
+    rows += [{"id": "c0", "group_id": "c0", "kind": "choice", "state": "s", "question": "q?", "options": ["a", "b"], "target": [1.0, 0.0],
+              "source": "poptalk/echo/1"}]
+    (tmp_path / "rows-dev.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert to_swift("dev", tmp_path / "in.jsonl", tmp_path) == 5
+    sent = [json.loads(l) for l in (tmp_path / "in.jsonl").read_text().splitlines()]
+    # a perfect fake answers the rendered rows: noul by target, choice on the rendered target's top
+    out = [{"id": r["id"], "qi": 0, "probabilities": [0.95 if r["target"][0] else 0.05]} if r["kind"] == "noul"
+           else {"id": r["id"], "qi": 0, "probabilities": [0.9 if t else 0.1 for t in r["target"]]} for r in sent]
+    (tmp_path / "out.jsonl").write_text("".join(json.dumps(o) + "\n" for o in out))
+    m = swift_metrics("dev", tmp_path / "out.jsonl", tmp_path)
+    assert m["noul"]["n"] == 4 and m["noul"]["auc"] == 1 and m["noul"]["ece"] == pytest.approx(0.05)
+    assert m["choice"]["n"] == 1 and m["choice"]["ece"] == pytest.approx(0.1)
