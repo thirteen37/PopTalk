@@ -1,9 +1,11 @@
-"""Decision heads on frozen Gemma hidden states, their losses, temperature fit and export (#75).
+"""Code readout on the frozen model's last-token state, its losses, temperature fit and export (#75, plan 7).
 
-NoulHead: p = sigmoid((w.h_final + b) / T_noul). OptionHead: s_i = w.[h_i ; h_final] + b (linear, or MLP 2H-256-1).
-Losses take scores [B, K] with a bool mask [B, K] (pads False) and soft targets [B, K]; the loss is the mean over rows.
-The temperatures are stored in config.json and applied by the consumer; the weights are trained at T = 1.
-Export: adapters/decider-<base>-v1/{heads.safetensors, config.json}; the keys are the contract the Swift port reads.
+CodeReadout: logits = softcap(h @ R.T, 30) + b over 22 rows: the codes A..T (rows 0-19), then yes (20) and no (21).
+init_from_lm_head copies the LM head's rows for those tokens (the tied embedding, dequantized), so step 0 is the
+zero-shot model. noul: z = l_yes - l_no, p = sigmoid(z / T); choice, score, rank: the question's first K codes,
+softmax(l / T) (a rank orders by logit). Losses take scores [B, K] with a bool mask [B, K] (pads False) and soft
+targets [B, K]; the loss is the mean over rows. Temperatures are fit per kind and applied by the consumer.
+Export: adapters/decider-<base>-v2/{heads.safetensors, config.json}; the keys are the contract the Swift port reads.
 """
 import json
 from pathlib import Path
@@ -17,31 +19,30 @@ from decider_request import PROMPT_VERSION, STATE_CAP_TOKENS
 
 NEG = -1e9
 EMD_WEIGHT = 0.5
+SOFTCAP = 30.0  # E2B and E4B final_logit_softcapping
+YES, NO = 20, 21
 BASE_IDS = {"e2b": "mlx-community/gemma-4-e2b-it-4bit", "e4b": "mlx-community/gemma-4-e4b-it-4bit"}  # alias -> ModelSettings id
 KINDS = ("noul", "choice", "score", "rank")
 
 
-class NoulHead(nn.Module):
-    def __init__(self, H: int):
+class CodeReadout(nn.Module):
+    def __init__(self, R0, b0=None):
         super().__init__()
-        self.lin = nn.Linear(H, 1)
+        self.weight = mx.array(R0, dtype=mx.float32)
+        self.bias = mx.zeros(self.weight.shape[0]) if b0 is None else mx.array(b0, dtype=mx.float32)
+        self._r0 = self.weight  # "_": not a parameter
 
-    def __call__(self, final):  # [B, H] -> logit [B]
-        return self.lin(final)[:, 0]
+    def __call__(self, h):  # [N, H] -> [N, 22]
+        return mx.tanh(h @ self.weight.T / SOFTCAP) * SOFTCAP + self.bias
+
+    def drift(self):
+        return mx.sum((self.weight - self._r0) ** 2)
 
 
-class OptionHead(nn.Module):
-    def __init__(self, H: int, mlp: bool = False):
-        super().__init__()
-        self.mlp = mlp
-        if mlp:
-            self.l0, self.l2 = nn.Linear(2 * H, 256), nn.Linear(256, 1)
-        else:
-            self.lin = nn.Linear(2 * H, 1)
-
-    def __call__(self, opts, final):  # [B, K, H], [B, H] -> scores [B, K]
-        x = mx.concatenate([opts, mx.broadcast_to(final[:, None], opts.shape)], axis=-1)
-        return (self.l2(nn.gelu(self.l0(x))) if self.mlp else self.lin(x))[..., 0]
+def init_from_lm_head(model, answer_ids: dict) -> CodeReadout:
+    """Embedding lookup dequantizes the rows, the same weights embed_tokens.as_linear multiplies by."""
+    ids = mx.array([*answer_ids["codes"], answer_ids["yes"], answer_ids["no"]])
+    return CodeReadout(model.model.embed_tokens(ids).astype(mx.float32))
 
 
 def _masked(s, mask):
@@ -75,9 +76,10 @@ LOSS = {"choice": choice_loss, "score": score_loss, "rank": rank_loss}
 
 
 def fit_temperature(logits, targets) -> float:
-    """T in [0.25, 8] minimising the NLL of softmax(logits / T) against soft targets [N, K]; dense log grid."""
+    """T in [0.25, 32] minimising the NLL of softmax(logits / T) against soft targets [N, K]; dense log grid. The top
+    is wide because the zero-shot readout's softcapped logits are overconfident on soft targets."""
     z, t = np.asarray(logits, np.float64), np.asarray(targets, np.float64)
-    Ts = np.exp(np.linspace(np.log(0.25), np.log(8), 400))
+    Ts = np.exp(np.linspace(np.log(0.25), np.log(32), 600))
     def nll(T):
         x = z / T
         x = x - x.max(-1, keepdims=True)
@@ -85,33 +87,19 @@ def fit_temperature(logits, targets) -> float:
     return float(Ts[int(np.argmin([nll(T) for T in Ts]))])
 
 
-def _weights(nh: NoulHead, oh: OptionHead) -> dict:
-    w = {"noul.weight": nh.lin.weight, "noul.bias": nh.lin.bias}
-    if oh.mlp:
-        w |= {"option.0.weight": oh.l0.weight, "option.0.bias": oh.l0.bias,
-              "option.2.weight": oh.l2.weight, "option.2.bias": oh.l2.bias}
-    else:
-        w |= {"option.weight": oh.lin.weight, "option.bias": oh.lin.bias}
-    return {k: np.array(v, dtype=np.float32) for k, v in w.items()}
-
-
-def export(root: Path, nh: NoulHead, oh: OptionHead, base: str, layer, temperature: dict, position: str = "marker") -> Path:
-    d = Path(root) / f"decider-{base}-v1"
+def export(root: Path, ro: CodeReadout, base: str, answer_ids: dict, temperature: dict, lam: float) -> Path:
+    d = Path(root) / f"decider-{base}-v2"
     d.mkdir(parents=True, exist_ok=True)
-    save_file(_weights(nh, oh), str(d / "heads.safetensors"))
+    save_file({"readout.weight": np.array(ro.weight, np.float32), "readout.bias": np.array(ro.bias, np.float32)},
+              str(d / "heads.safetensors"))
     (d / "config.json").write_text(json.dumps({
-        "base": BASE_IDS.get(base, base), "layer": layer, "finalPosition": position, "head": "mlp" if oh.mlp else "linear",
-        "temperature": {k: temperature[k] for k in KINDS}, "promptVersion": PROMPT_VERSION,
-        "stateCap": STATE_CAP_TOKENS}, indent=1, ensure_ascii=False))
+        "base": BASE_IDS.get(base, base), "promptVersion": PROMPT_VERSION, "answerIds": answer_ids, "softcap": SOFTCAP,
+        "layer": "final", "finalPosition": "last", "temperature": {k: temperature[k] for k in KINDS},
+        "stateCap": STATE_CAP_TOKENS, "lam": lam}, indent=1))
     return d
 
 
 def load_heads(d: Path):
     c = json.loads((Path(d) / "config.json").read_text())
     w = load_file(str(Path(d) / "heads.safetensors"))
-    H = w["noul.weight"].shape[1]
-    nh, oh = NoulHead(H), OptionHead(H, c["head"] == "mlp")
-    mods = {"noul": nh.lin} | ({"option.0": oh.l0, "option.2": oh.l2} if oh.mlp else {"option": oh.lin})
-    for p, m in mods.items():
-        m.weight, m.bias = mx.array(w[f"{p}.weight"]), mx.array(w[f"{p}.bias"])
-    return nh, oh, c
+    return CodeReadout(w["readout.weight"], w["readout.bias"]), c

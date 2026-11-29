@@ -1,11 +1,14 @@
 #!/usr/bin/env -S uv run --project training
-"""Train, calibrate and export the decision heads on cached Gemma features (#75).
+"""Train, calibrate and export the code readout on cached last-token features (#75, plan 7).
 
-Reads rows-{train,dev}.jsonl from out/decider and the shards of out/decider/<base> (written by the feature task):
-<split>-NNN.safetensors holds h_<layer> fp16 [markers, H], row int32 (row = 0-based line of rows-<split>.jsonl) and
-slot int32 (option index, or -1 for the final marker). Rows lacking features are skipped. Kinds are mixed per batch
-(256 rows); AdamW 1e-3; early stopping on dev loss; temperatures are fit on dev per kind. The rank temperature is fit on
-the top-1 softmax of the scores, an approximation of the Plackett-Luce NLL.
+Reads rows-{train,dev}.jsonl from out/decider and, from out/decider/<base> (written by decider_features), the shards
+<split>-NNN.safetensors (h_final fp16 [N, H], row int32: 0-based line of rows-<split>.jsonl) and readout0.safetensors
+(weight [22, H]: the LM head's rows; ids int32 [22]: codes, yes, no). Rows lacking features are skipped. Targets follow
+the rendered option order (decider_features.order). Kinds are mixed per batch (256 rows); AdamW 3e-4 with no weight
+decay (the L2 pull lam * ||R - R0||^2 replaces it), lam picked by dev loss from --lams; early stopping on dev loss
+(patience 10 evals); one temperature per kind fit on dev. The rank temperature is fit on the top-1 softmax, an
+approximation of the Plackett-Luce NLL. Reports print the baselines (uniform; noul base rate, choice per-(source, K)
+position prior, score per-scale prior), the zero-shot step-0 readout and the trained one. Counts and metrics only.
 """
 import argparse
 import json
@@ -18,7 +21,9 @@ import numpy as np
 from mlx.utils import tree_map
 from safetensors.numpy import load_file
 
-from decider_heads import KINDS, LOSS, NoulHead, OptionHead, export, fit_temperature, noul_loss
+from decider_eval import auc
+from decider_features import order
+from decider_heads import KINDS, LOSS, NEG, NO, YES, CodeReadout, export, fit_temperature, noul_loss
 
 OUT = Path(__file__).parent / "out" / "decider"
 ROOT = Path(__file__).parent.parent / "adapters"
@@ -33,137 +38,204 @@ def check_disjoint(train: list[dict], other: list[dict]):
             raise ValueError(f"{len(shared)} {f} values shared between train and dev/test, e.g. {sorted(shared)[:3]}")
 
 
-def load_features(root: Path, base: str, split: str, layer) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """{row index: (options [n, H] float32, final [H] float32)}; rows with a missing slot or final are dropped."""
-    parts: dict[int, dict[int, np.ndarray]] = {}
-    for p in sorted((Path(root) / base).glob(f"{split}-*.safetensors")):
-        w = load_file(str(p))
-        for r, s, h in zip(w["row"].tolist(), w["slot"].tolist(), w[f"h_{layer}"].astype(np.float32)):
-            parts.setdefault(r, {})[s] = h
+def load_features(root: Path, base: str, split: str) -> dict[int, np.ndarray]:
+    """{row index: h_final float32 [H]}. `split` "test" doesn't read the test-rev shards; "test-rev" reads only them."""
     out = {}
-    for r, d in parts.items():
-        n = max(d) + 1  # a noul row has only the final marker: n == 0
-        if -1 in d and all(i in d for i in range(n)):
-            out[r] = (np.stack([d[i] for i in range(n)]) if n else np.zeros((0, d[-1].shape[0]), np.float32), d[-1])
+    for p in sorted((Path(root) / base).glob(f"{split}-[0-9]*.safetensors")):
+        w = load_file(str(p))
+        out |= dict(zip(w["row"].tolist(), w["h_final"].astype(np.float32)))
     return out
 
 
-def _batch(items):
-    """items of one kind -> (opts [B,K,H], final [B,H], target [B,K], mask [B,K]) padded to the longest."""
-    K, H = max(len(i["t"]) for i in items), items[0]["fin"].shape[0]
-    o, t, m = np.zeros((len(items), K, H), np.float32), np.zeros((len(items), K), np.float32), np.zeros((len(items), K), bool)
-    for b, i in enumerate(items):
-        n = len(i["t"])
-        o[b, :n] = i["opts"]
-        t[b, :n], m[b, :n] = i["t"], True
-    return mx.array(o), mx.array(np.stack([i["fin"] for i in items])), mx.array(t), mx.array(m)
+def load_init(root: Path, base: str):
+    w = load_file(str(Path(root) / base / "readout0.safetensors"))
+    ids = w["ids"].tolist()
+    return w["weight"], {"codes": ids[:20], "yes": ids[YES], "no": ids[NO]}
 
 
-def _loss(nh, oh, items):
-    """Mean loss per row over a mixed batch; also {kind: (sum, n)} for reporting."""
+def _target(row, reverse=False) -> np.ndarray:
+    t = np.array(row["target"], np.float32)
+    return t if row["kind"] == "noul" else t[order(row, reverse)]
+
+
+def _key(row):
+    """Prior key: choice by (source, K), score by (source, scale)."""
+    k = row["kind"]
+    return (row["source"], len(row["options"])) if k == "choice" else (row["source"], tuple(row["options"])) if k == "score" else None
+
+
+def _items(rows, feats, reverse=False):
+    return [{"kind": r["kind"], "h": feats[i], "t": _target(r, reverse), "key": _key(r)} for i, r in enumerate(rows) if i in feats]
+
+
+def _pad(ts):
+    K = max(len(t) for t in ts)
+    t, m = np.zeros((len(ts), K), np.float32), np.zeros((len(ts), K), bool)
+    for b, x in enumerate(ts):
+        t[b, :len(x)], m[b, :len(x)] = x, True
+    return mx.array(t), mx.array(m)
+
+
+def _kind_loss(k, L, ts):
+    """L: readout logits [B, 22] of one kind's rows; ts: their targets."""
+    if k == "noul":
+        return noul_loss(L[:, YES] - L[:, NO], mx.array(np.array([t[0] for t in ts], np.float32)))
+    t, m = _pad(ts)
+    return LOSS[k](L[:, :t.shape[1]], t, m)
+
+
+def _loss(ro, items):
+    """Mean data loss per row over a mixed batch; also {kind: (loss, n)}."""
+    L = ro(mx.array(np.stack([i["h"] for i in items])))
     total, per = 0.0, {}
     for k in KINDS:
-        sub = [i for i in items if i["kind"] == k]
-        if not sub:
-            continue
-        o, f, t, m = _batch(sub) if k != "noul" else (None, mx.array(np.stack([i["fin"] for i in sub])),
-                                                      mx.array(np.array([i["t"][0] for i in sub], np.float32)), None)
-        l = noul_loss(nh(f), t) if k == "noul" else LOSS[k](oh(o, f), t, m)
-        total = total + l * len(sub)
-        per[k] = (l, len(sub))
+        idx = [j for j, i in enumerate(items) if i["kind"] == k]
+        if idx:
+            l = _kind_loss(k, L[mx.array(idx)], [items[j]["t"] for j in idx])
+            total, per[k] = total + l * len(idx), (l, len(idx))
     return total / len(items), per
 
 
-def fit(train, dev, H, mlp=False, steps=2000, bs=256, lr=1e-3, eval_every=100, patience=5, seed=0):
-    """Items are {kind, opts [n,H], fin [H], t [n]}. Returns (NoulHead, OptionHead) at the best dev loss (last if no dev)."""
-    mx.random.seed(seed)
+def fit(train, dev, R0, lam, steps=2000, bs=256, lr=3e-4, eval_every=100, patience=10, seed=0) -> CodeReadout:
+    """Items are {kind, h [H], t [K]}. Returns the readout at the best dev data loss, step 0 (the zero-shot readout)
+    included, so training never ends worse on dev than the init (last if no dev)."""
     rng = np.random.default_rng(seed)
-    nh, oh = NoulHead(H), OptionHead(H, mlp)
-    model = nn.Module()  # container: train both heads together
-    model.nh, model.oh = nh, oh
-    opt = optim.AdamW(learning_rate=lr)
-    step = nn.value_and_grad(model, lambda md, items: _loss(md.nh, md.oh, items)[0])
-    best, best_w, bad = float("inf"), None, 0
+    ro = CodeReadout(R0)
+    opt = optim.AdamW(learning_rate=lr, weight_decay=0.0)
+    step = nn.value_and_grad(ro, lambda m, items: _loss(m, items)[0] + lam * m.drift())
+    best, best_w, bad = (_loss(ro, dev)[0].item(), tree_map(lambda a: a, ro.parameters()), 0) if dev else (0, None, 0)
     for s in range(1, steps + 1):
-        batch = [train[j] for j in rng.integers(0, len(train), min(bs, len(train)))]
-        loss, g = step(model, batch)
-        opt.update(model, g)
-        mx.eval(model.parameters(), opt.state)
+        _, g = step(ro, [train[j] for j in rng.integers(0, len(train), min(bs, len(train)))])
+        opt.update(ro, g)
+        mx.eval(ro.parameters(), opt.state)
         if dev and s % eval_every == 0:
-            d = _loss(nh, oh, dev)[0].item()
+            d = _loss(ro, dev)[0].item()
             if d < best:
-                best, bad, best_w = d, 0, tree_map(lambda a: a, model.parameters())
+                best, bad, best_w = d, 0, tree_map(lambda a: a, ro.parameters())
             else:
                 bad += 1
                 if bad >= patience:
                     break
     if best_w is not None:
-        model.update(best_w)
-    return nh, oh
+        ro.update(best_w)
+    return ro
 
 
-def train_heads(X, fin, y, H, mlp=False, steps=200):
-    """Option head only, hard labels y over X [N,K,H] (the synthetic-test entry point); returns head(opts, final) -> [B,K]."""
-    items = [{"kind": "choice", "opts": X[i], "fin": fin[i], "t": np.eye(X.shape[1], dtype=np.float32)[y[i]]} for i in range(len(y))]
-    return fit(items, None, H, mlp, steps)[1]
-
-
-def _items(rows, feats):
-    out = []
-    for i, r in enumerate(rows):
-        if i in feats:
-            o, f = feats[i]
-            if r["kind"] == "noul" or len(o) == len(r["target"]):
-                out.append({"kind": r["kind"], "opts": o, "fin": f, "t": np.array(r["target"], np.float32)})
-    return out
-
-
-def calibrate(nh, oh, dev) -> dict:
+def calibrate(ro, dev) -> dict:
     T = {k: 1.0 for k in KINDS}
     for k in KINDS:
         sub = [i for i in dev if i["kind"] == k]
         if not sub:
             continue
+        L = np.array(ro(mx.array(np.stack([i["h"] for i in sub]))), np.float64)
         if k == "noul":
-            z = np.array(nh(mx.array(np.stack([i["fin"] for i in sub]))))
+            z = L[:, YES] - L[:, NO]
             T[k] = fit_temperature(np.stack([np.zeros_like(z), z], 1), np.array([[1 - i["t"][0], i["t"][0]] for i in sub]))
-        else:  # one row at a time: K varies, so no padding in the fit
-            Ks = {len(i["t"]) for i in sub}
-            sc, tg = [], []
-            for K in Ks:
-                g = [i for i in sub if len(i["t"]) == K]
-                sc.append(np.array(oh(mx.array(np.stack([i["opts"] for i in g])), mx.array(np.stack([i["fin"] for i in g])))))
-                tg.append(np.stack([i["t"] for i in g]))
-            # ponytail: one T per kind from a per-K fit average; refit per K if calibration differs a lot by option count
-            T[k] = float(np.mean([fit_temperature(a, b) for a, b in zip(sc, tg)]))
+        else:  # pads at NEG carry no mass, so one fit covers every K
+            t, m = (np.array(a) for a in _pad([i["t"] for i in sub]))
+            T[k] = fit_temperature(np.where(m, L[:, :t.shape[1]], NEG), t)
     return T
+
+
+def priors(rows) -> dict:
+    """{"noul": train base rate, key: mean rendered-order target with one uniform pseudo-row} from train rows (targets
+    only, no features). The pseudo-row keeps a key seen once from a near one-hot prior."""
+    acc = {}
+    for r in rows:
+        acc.setdefault("noul" if r["kind"] == "noul" else _key(r), []).append(_target(r))
+    return {k: np.mean(v, 0) if k == "noul" else (np.sum(v, 0) + 1 / len(v[0])) / (len(v) + 1)
+            for k, v in acc.items() if k is not None}
+
+
+def _prior_logits(items, P):
+    """Readout-shaped [N, 22] logits that reproduce each baseline's probabilities through the losses."""
+    L = np.zeros((len(items), 22), np.float32)
+    for j, i in enumerate(items):
+        if i["kind"] == "noul":
+            p = float(np.clip(P["noul"][0], 1e-6, 1 - 1e-6))
+            L[j, YES] = np.log(p / (1 - p))
+        elif i["key"] in P:
+            L[j, :len(i["t"])] = np.log(P[i["key"]])
+    return L
+
+
+def metrics(L, items) -> dict:
+    """{kind: (n, loss, accuracy or noul AUC)}; L [N, 22] readout logits. Accuracy: argmax against the target's."""
+    L, out = mx.array(L), {}
+    for k in KINDS:
+        idx = [j for j, i in enumerate(items) if i["kind"] == k]
+        if not idx:
+            continue
+        sub, ts = L[mx.array(idx)], [items[j]["t"] for j in idx]
+        loss = _kind_loss(k, sub, ts).item()
+        s = np.array(sub)
+        if k == "noul":
+            ys = [t[0] >= 0.5 for t in ts]
+            q = auc((s[:, YES] - s[:, NO]).tolist(), ys) if 0 < sum(ys) < len(ys) else float("nan")
+        else:
+            q = float(np.mean([np.argmax(r[:len(t)]) == np.argmax(t) for r, t in zip(s, ts)]))
+        out[k] = (len(idx), loss, q)
+    return out
+
+
+def report(name, L, items):
+    m = metrics(L, items)
+    print(f"{name:8} " + " | ".join(f"{k} n {n} loss {l:.4f} {'auc' if k == 'noul' else 'acc'} {q:.3f}"
+                                    for k, (n, l, q) in m.items()), flush=True)
+    return m
+
+
+def _logits(ro, items):
+    return np.array(ro(mx.array(np.stack([i["h"] for i in items]))))
+
+
+def _baselines(P, dev, R0):
+    report("uniform", np.zeros((len(dev), 22), np.float32), dev)
+    report("prior", _prior_logits(dev, P), dev)
+    report("step0", _logits(CodeReadout(R0), dev), dev)
+
+
+def _rows(data: Path, splits):
+    return {s: [json.loads(l) for l in (Path(data) / f"rows-{s}.jsonl").open()] for s in splits}
+
+
+def zero_shot(data: Path, feats: Path, base: str):
+    """The init readout's dev metrics per kind, beside the baselines; no training."""
+    rows = _rows(data, ("train", "dev"))
+    R0, _ = load_init(feats, base)
+    _baselines(priors(rows["train"]), _items(rows["dev"], load_features(feats, base, "dev")), R0)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="e2b")
-    ap.add_argument("--head", choices=["linear", "mlp"], default="linear")
-    ap.add_argument("--layer", default="final")
-    ap.add_argument("--position", choices=["marker", "last"], default="marker")  # where the features' slot -1 was read
     ap.add_argument("--steps", type=int, default=2000)
+    ap.add_argument("--lams", default="0,1e-3,1e-2,1e-1,1")
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=ROOT)
-    # ponytail: the owner forbids GPU use for now, so CPU is the default; pass --no-cpu once GPU use is allowed
-    ap.add_argument("--cpu", action=argparse.BooleanOptionalAction, default=True)
+    ap.add_argument("--cpu", action=argparse.BooleanOptionalAction, default=True)  # the readout is tiny
     a = ap.parse_args(argv)
     if a.cpu:
         mx.set_default_device(mx.cpu)
-    layer = int(a.layer) if a.layer.isdigit() else a.layer
-    rows = {s: [json.loads(l) for l in (a.data / f"rows-{s}.jsonl").open()] for s in ("train", "dev", "test")}
+    rows = _rows(a.data, ("train", "dev", "test"))
     for s in ("dev", "test"):
         check_disjoint(rows["train"], rows[s])
-    it = {s: _items(rows[s], load_features(a.data, a.base, s, layer)) for s in ("train", "dev")}
-    H = it["train"][0]["fin"].shape[0]
-    nh, oh = fit(it["train"], it["dev"], H, a.head == "mlp", a.steps)
-    T = calibrate(nh, oh, it["dev"])
-    _, per = _loss(nh, oh, it["dev"])
-    print({k: round(l.item(), 4) for k, (l, n) in per.items()}, "T", T)
-    print("wrote", export(a.out, nh, oh, a.base, layer, T, a.position))
+    it = {s: _items(rows[s], load_features(a.data, a.base, s)) for s in ("train", "dev")}
+    R0, ids = load_init(a.data, a.base)
+    print(f"train {len(it['train'])} dev {len(it['dev'])} items", flush=True)
+    _baselines(priors(rows["train"]), it["dev"], R0)
+    # ponytail: lam by dev loss on the same dev set that stops early and fits T; hold out a slice if dev overfits
+    fits = {}
+    for lam in map(float, a.lams.split(",")):
+        ro = fit(it["train"], it["dev"], R0, lam, a.steps)
+        fits[lam] = (_loss(ro, it["dev"])[0].item(), ro)
+        print(f"lam {lam:g}: dev loss {fits[lam][0]:.4f}, ||R - R0||^2 {ro.drift().item():.4g}", flush=True)
+    lam = min(fits, key=lambda k: fits[k][0])
+    ro = fits[lam][1]
+    report("trained", _logits(ro, it["dev"]), it["dev"])
+    T = calibrate(ro, it["dev"])
+    print(f"lam {lam:g} T {T}")
+    print("wrote", export(a.out, ro, a.base, ids, T, lam))
 
 
 if __name__ == "__main__":

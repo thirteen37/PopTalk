@@ -6,7 +6,9 @@ generation prompt: the state the LM head turns into the answer token. Its cached
 
 Shards (the decider_train contract): <out>/<base>/<split>-NNN.safetensors with h_final fp16 [N, H] and row int32
 (0-based line of rows-<split>.jsonl). --two-orders also writes test-rev-NNN, choice and rank rows with their options
-reversed (never score). Shards that exist are skipped. Prints counts and timings only, never texts.
+reversed (never score). Shards that exist are skipped. readout0.safetensors holds the readout's init (weight [22, H],
+the LM head's rows; ids int32 [22]: codes, yes, no). --zero-shot prints that readout's dev metrics, no training.
+Prints counts and timings only, never texts.
 
 Groups: rows sharing a group_id share a state. Each group's cache boundary is the longest common token prefix of its
 renders (the chat template closes the user turn, so a prefix render is not a token prefix), leaving each question at
@@ -28,7 +30,7 @@ from mlx_lm.models.cache import make_prompt_cache
 from mlx_lm.utils import load_model
 from safetensors.numpy import save_file
 
-from decider_request import MODELS, Question, Request, load_tok, render
+from decider_request import MODELS, Question, Request, answer_token_ids, load_tok, render
 
 OUT = Path(__file__).parent / "out" / "decider"
 SHARD_ROWS = 2000
@@ -154,10 +156,21 @@ def main(argv=None):
     ap.add_argument("--splits", "--split", default="dev")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--two-orders", action="store_true")
+    ap.add_argument("--zero-shot", action="store_true")
     ap.add_argument("--data", type=Path, default=OUT)
     ap.add_argument("--out", type=Path, default=OUT)
     a = ap.parse_args(argv)
     model, tok = load(a.base)
+    init = a.out / a.base / "readout0.safetensors"
+    if not init.exists():
+        from decider_heads import init_from_lm_head
+        ids = answer_token_ids(tok)
+        init.parent.mkdir(parents=True, exist_ok=True)
+        _write(init, {"weight": np.array(init_from_lm_head(model, ids).weight),
+                      "ids": np.array([*ids["codes"], ids["yes"], ids["no"]], np.int32)})
+    if a.zero_shot:
+        from decider_train import zero_shot
+        return zero_shot(a.data, a.out, a.base)
     for s in a.splits.split(","):
         rows = _read(a.data, s)
         groups = select(rows, a.limit)

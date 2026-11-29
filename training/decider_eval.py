@@ -2,9 +2,9 @@
 """Gate evaluation for the decision heads (#75, docs/plans/2026-11-29-decision-heads.md 5.6).
 
 Pure parts (ece, kendall_tau, auc, transfer_requests, gate_table) are tested on the CPU. report() and golden_scores()
-take an injected scorer `score_fn(request, qi) -> list[float]`: calibrated probabilities, except temperature-scaled raw
-scores for rank. build_scorer() is the real one (decider_features.hidden_at + the exported heads). Prints counts and
-metrics only, never pair texts.
+take an injected scorer `score_fn(request, qi) -> list[float]`: calibrated probabilities, except temperature-scaled
+logits for rank. build_scorer() is the real one (decider_features.hidden_last + the exported code readout). Prints
+counts and metrics only, never pair texts.
 """
 import argparse
 import ast
@@ -127,25 +127,24 @@ def golden_scores(score_fn, golden_path, out_path) -> int:
 
 
 def build_scorer(base: str, heads=None):
-    """score_fn over the exported heads (adapters/decider-<base>-v1 unless `heads` names a dir), read as in training:
-    h_<layer> at the option markers and at config finalPosition, rounded through fp16 like the shards."""
+    """score_fn over the exported readout (adapters/decider-<base>-v2 unless `heads` names a dir), read as in training:
+    the last-token final state, rounded through fp16 like the shards."""
     import mlx.core as mx
-    from decider_features import hidden_at, load
-    from decider_heads import load_heads
+    from decider_features import hidden_last, load
+    from decider_heads import NO, YES, load_heads
     from decider_request import render
-    nh, oh, c = load_heads(heads or HERE.parent / "adapters" / f"decider-{base}-v1")
+    ro, c = load_heads(heads or HERE.parent / "adapters" / f"decider-{base}-v2")
     model, tok = load(base)
-    layer, T = c["layer"], c["temperature"]
+    T = c["temperature"]
 
     def score(req, qi):
-        kind = req.questions[qi].kind
-        ids, marks = render(tok, req, qi)
-        fin = marks[-1] if c.get("finalPosition", "marker") == "marker" else len(ids) - 1
-        h = hidden_at(model, ids, [*marks[:-1], fin], [layer])[layer].astype(mx.float16).astype(mx.float32)
-        if kind == "noul":
-            return [mx.sigmoid(nh(h[None, -1]) / T["noul"]).item()]
-        s = oh(h[None, :-1], h[None, -1])[0] / T[kind]
-        return (s if kind == "rank" else mx.softmax(s)).tolist()
+        q = req.questions[qi]
+        h = hidden_last(model, render(tok, req, qi)).astype(mx.float16).astype(mx.float32)
+        l = ro(h[None])[0]
+        if q.kind == "noul":
+            return [mx.sigmoid((l[YES] - l[NO]) / T["noul"]).item()]
+        s = l[:len(q.options)] / T[q.kind]
+        return (s if q.kind == "rank" else mx.softmax(s)).tolist()
     return score
 
 

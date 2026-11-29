@@ -177,9 +177,11 @@ import mlx.core as mx  # noqa: E402
 import numpy as np  # noqa: E402
 from safetensors.numpy import save_file  # noqa: E402
 
-from decider_heads import (NoulHead, OptionHead, choice_loss, export, fit_temperature, load_heads, noul_loss,  # noqa: E402
-                           rank_loss, score_loss)
-from decider_train import check_disjoint, load_features, train_heads  # noqa: E402
+from decider_heads import (CodeReadout, choice_loss, export, fit_temperature, init_from_lm_head, load_heads,  # noqa: E402
+                           noul_loss, rank_loss, score_loss)
+from decider_train import check_disjoint, fit, load_features  # noqa: E402
+
+IDS = {"codes": list(range(100, 120)), "yes": 7, "no": 9}
 
 
 def _lse(x):
@@ -213,36 +215,59 @@ def test_temperature_recovers_known_T():
     assert abs(fit_temperature(z * 3, t) - 3) < 0.2
 
 
-def test_heads_learn_separable_synthetic():
-    rng = np.random.default_rng(1)
-    N, K, H = 256, 3, 8
-    X = rng.normal(size=(N, K, H)).astype(np.float32)
-    y = rng.integers(0, K, N)
-    X[np.arange(N), y, 0] += 4  # class = the option whose dim 0 is large
-    fin = rng.normal(size=(N, H)).astype(np.float32)
-    for mlp in (False, True):
-        head = train_heads(X, fin, y, H, mlp=mlp, steps=200)
-        pred = np.array(head(mx.array(X), mx.array(fin))).argmax(1)
-        assert (pred == y).mean() > 0.95, mlp
+class _FakeLM:
+    """The tied-embedding shape of mlx_lm's Gemma 4: model.model.embed_tokens, here 4-bit like the real one."""
+    def __init__(self, V=128, H=64):
+        import mlx.nn as nn
+        self.model = nn.Module()
+        self.model.embed_tokens = nn.QuantizedEmbedding.from_embedding(nn.Embedding(V, H), group_size=64, bits=4)
 
 
-@pytest.mark.parametrize("mlp", [False, True])
-def test_export_roundtrip(tmp_path, mlp):
+def test_step0_noul_equals_zero_shot_probe():
+    from mlx_lm.models.gemma4_text import logit_softcap
+    lm = _FakeLM()
+    ro = init_from_lm_head(lm, IDS)
+    h = mx.random.normal((5, 64))
+    full = logit_softcap(30.0, lm.model.embed_tokens.as_linear(h))  # the zero-shot probe's logits
+    L = ro(h)
+    assert L.shape == (5, 22)
+    assert mx.allclose(L[:, 20] - L[:, 21], full[:, 7] - full[:, 9], atol=1e-4).item()
+    assert mx.allclose(L[:, :20], full[:, 100:120], atol=1e-4).item()
+
+
+def _items(n, H, seed):
+    """Mixed kinds whose answer is linear in h: noul by dim 0's sign, choice/score/rank by the largest of dims 1-3."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for j in range(n):
+        h = rng.normal(size=H).astype(np.float32)
+        k = ("noul", "choice", "score", "rank")[j % 4]
+        t = np.array([float(h[0] > 0)], np.float32) if k == "noul" else np.eye(3, dtype=np.float32)[int(np.argmax(h[1:4]))]
+        out.append({"kind": k, "h": h, "t": t, "key": None})
+    return out
+
+
+def test_lam_large_keeps_R_at_init():
     H = 8
-    nh, oh = NoulHead(H), OptionHead(H, mlp)
-    x, f = mx.random.normal((2, 3, H)), mx.random.normal((2, H))
-    d = export(tmp_path, nh, oh, base="e2b", layer="final", temperature=dict(noul=1., choice=2., score=1., rank=1.))
+    R0 = np.random.default_rng(3).normal(size=(22, H)).astype(np.float32)
+    tr, dv = _items(256, H, 4), _items(64, H, 5)
+    moved = {lam: np.abs(np.array(fit(tr, dv, R0, lam, steps=200, eval_every=50).weight) - R0).max() for lam in (0.0, 1e4)}
+    assert moved[1e4] < 2e-3 and moved[0.0] > 20 * moved[1e4]
+
+
+def test_export_roundtrip(tmp_path):
+    H = 8
+    ro = CodeReadout(np.random.default_rng(0).normal(size=(22, H)).astype(np.float32), np.arange(22, dtype=np.float32))
+    T = dict(noul=1., choice=2., score=1., rank=1.)
+    d = export(tmp_path, ro, base="e2b", answer_ids=IDS, temperature=T, lam=0.01)
     from safetensors.numpy import load_file
     w = load_file(str(d / "heads.safetensors"))
-    keys = {"noul.weight", "noul.bias"} | ({"option.0.weight", "option.0.bias", "option.2.weight", "option.2.bias"}
-                                          if mlp else {"option.weight", "option.bias"})
-    assert set(w) == keys
-    nh2, oh2, c = load_heads(d)
-    assert np.array_equal(np.array(oh(x, f)), np.array(oh2(x, f)))
-    assert np.array_equal(np.array(nh(f)), np.array(nh2(f)))
-    assert c["head"] == ("mlp" if mlp else "linear")
-    assert c["promptVersion"] == "decider-v2" and c["stateCap"] == STATE_CAP_TOKENS and c["base"] == "mlx-community/gemma-4-e2b-it-4bit"
-    assert set(c["temperature"]) == {"noul", "choice", "score", "rank"} and c["layer"] == "final" and c["finalPosition"] == "marker"
+    assert d.name == "decider-e2b-v2" and set(w) == {"readout.weight", "readout.bias"} and w["readout.weight"].shape == (22, H)
+    ro2, c = load_heads(d)
+    x = mx.random.normal((3, H))
+    assert np.array_equal(np.array(ro(x)), np.array(ro2(x)))
+    assert c == {"base": "mlx-community/gemma-4-e2b-it-4bit", "promptVersion": "decider-v2", "answerIds": IDS, "softcap": 30.0,
+                 "layer": "final", "finalPosition": "last", "temperature": T, "stateCap": STATE_CAP_TOKENS, "lam": 0.01}
 
 
 def test_check_disjoint():
@@ -255,55 +280,53 @@ def test_check_disjoint():
         check_disjoint([{"id": "a", "example_id": "e"}], [{"id": "b", "example_id": "e"}])
 
 
+def _shard(d, name, rows, h):
+    save_file({"h_final": h.astype(np.float16), "row": np.array(rows, np.int32)}, str(d / f"{name}.safetensors"))
+
+
 def test_load_features_synthetic_shards(tmp_path):
     H = 4
     d = tmp_path / "e2b"
     d.mkdir()
-    # row 0: 2 options + final; row 1 split across shards: option 1 + final in shard 1, option 0 in shard 0
-    def shard(n, row, slot, h):
-        save_file({"h_20": h.astype(np.float16),
-                  "row": np.array(row, np.int32), "slot": np.array(slot, np.int32)}, str(d / f"train-{n:03d}.safetensors"))
-    h = np.arange(6 * H, dtype=np.float32).reshape(6, H)
-    shard(0, [0, 0, 0, 1], [1, 0, -1, 0], h[:4])
-    shard(1, [1, 1, 2], [1, -1, -1], h[3:6])
-    feats = load_features(tmp_path, "e2b", "train", 20)
-    o0, f0 = feats[0]
-    assert np.array_equal(o0, h[[1, 0]]) and np.array_equal(f0, h[2])
-    o1, f1 = feats[1]
-    assert np.array_equal(o1, h[[3, 3]]) and np.array_equal(f1, h[4])
-    o2, f2 = feats[2]  # noul row: only the final marker
-    assert o2.shape == (0, H) and np.array_equal(f2, h[5])
+    h = np.arange(5 * H, dtype=np.float32).reshape(5, H)
+    _shard(d, "test-000", [2, 0], h[:2]), _shard(d, "test-001", [1], h[2:3]), _shard(d, "test-rev-000", [0, 1], h[3:])
+    f = load_features(tmp_path, "e2b", "test")
+    assert sorted(f) == [0, 1, 2] and np.array_equal(f[2], h[0]) and np.array_equal(f[1], h[2])  # rev shards are not test
+    r = load_features(tmp_path, "e2b", "test-rev")
+    assert sorted(r) == [0, 1] and np.array_equal(r[0], h[3])
 
 
-def test_main_end_to_end_mixed_kinds(tmp_path):
+def test_main_end_to_end_mixed_kinds(tmp_path, capsys):
     import decider_train
+    from decider_features import order
     rng = np.random.default_rng(2)
     H = 6
     kinds = [("noul", 0, [0.7]), ("choice", 3, [.2, .5, .3]), ("score", 4, [.1, .2, .3, .4]), ("rank", 3, [.5, .3, .2])]
     (tmp_path / "e2b").mkdir()
+    save_file({"weight": rng.normal(size=(22, H)).astype(np.float32), "ids": np.array([*IDS["codes"], 7, 9], np.int32)},
+              str(tmp_path / "e2b" / "readout0.safetensors"))
     def split(name, n, ids):
-        rows, rs, sl, hs = [], [], [], []
+        rows = []
         for i in range(n):
             k, no, tg = kinds[i % 4]
+            src = "poptalk/x" if i % 8 == 1 else "x"  # some choice rows render permuted
             rows.append({"id": f"{ids}{i}", "group_id": f"g{ids}{i}", "kind": k, "state": "s", "question": "q",
-                         "options": [f"o{j}" for j in range(no)], "target": tg, "source": "x"})
-            for j in [*range(no), -1]:
-                rs.append(i), sl.append(j), hs.append(rng.normal(size=H))
+                         "options": [f"o{j}" for j in range(no)], "target": tg, "source": src})
         (tmp_path / f"rows-{name}.jsonl").write_text("\n".join(_json.dumps(r) for r in rows))
         if name != "test":
-            save_file({"h_final": np.array(hs, np.float16), "row": np.array(rs, np.int32), "slot": np.array(sl, np.int32)},
-                      str(tmp_path / "e2b" / f"{name}-000.safetensors"))
+            _shard(tmp_path / "e2b", f"{name}-000", list(range(n)), rng.normal(size=(n, H)))
         return rows
     split("train", 40, "t"), split("dev", 20, "d"), split("test", 8, "x")
-    for head in ("linear", "mlp"):
-        out = tmp_path / head
-        decider_train.main(["--data", str(tmp_path), "--out", str(out), "--head", head, "--steps", "120", "--position", "last"])
-        d = out / "decider-e2b-v1"
-        c = _json.loads((d / "config.json").read_text())
-        assert c["head"] == head and c["finalPosition"] == "last" and set(c["temperature"]) == {"noul", "choice", "score", "rank"}
-        assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
-        nh, oh, _ = load_heads(d)
-        assert oh.mlp == (head == "mlp")
+    row = {"kind": "choice", "id": "t1", "source": "poptalk/x", "options": list("abc"), "target": [.2, .5, .3]}
+    assert np.allclose(decider_train._target(row), np.array(row["target"])[order(row, False)])  # rendered order
+    decider_train.main(["--data", str(tmp_path), "--out", str(tmp_path / "a"), "--steps", "120", "--lams", "0,0.1"])
+    o = capsys.readouterr().out
+    assert all(w in o for w in ("uniform", "prior", "step0", "trained", "acc", "lam"))
+    c = _json.loads((tmp_path / "a" / "decider-e2b-v2" / "config.json").read_text())
+    assert c["answerIds"] == IDS and c["lam"] in (0.0, 0.1) and set(c["temperature"]) == {"noul", "choice", "score", "rank"}
+    assert all(np.isfinite(v) and v > 0 for v in c["temperature"].values())
+    decider_train.zero_shot(tmp_path, tmp_path, "e2b")
+    assert "step0" in capsys.readouterr().out
     # a test row sharing a group_id with train fails loudly
     bad = _json.loads((tmp_path / "rows-test.jsonl").read_text().splitlines()[0])
     bad["group_id"] = "gt0"
@@ -462,7 +485,8 @@ def test_extract_shards_roundtrip(e2b, tmp_path):
     args = ["--splits", "dev,test", "--two-orders", "--data", str(tmp_path), "--out", str(tmp_path)]
     F.main(args)
     d = tmp_path / "e2b"
-    assert sorted(p.name for p in d.glob("*.safetensors")) == ["dev-000.safetensors", "test-000.safetensors", "test-rev-000.safetensors"]
+    assert sorted(p.name for p in d.glob("*.safetensors")) == ["dev-000.safetensors", "readout0.safetensors", "test-000.safetensors",
+                                                                   "test-rev-000.safetensors"]
     w, rev = load_file(str(d / "dev-000.safetensors")), load_file(str(d / "test-rev-000.safetensors"))
     assert set(w) == {"h_final", "row"} and w["h_final"].dtype == np.float16 and w["h_final"].shape == (4, 1536)
     assert sorted(w["row"].tolist()) == [0, 1, 2, 3] and sorted(rev["row"].tolist()) == [0, 3]  # never score or noul
@@ -480,18 +504,31 @@ def test_extract_shards_roundtrip(e2b, tmp_path):
     assert (d / "dev-000.safetensors").stat().st_mtime_ns == t
 
 
-@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
+@needs_model
+def test_init_readout_equals_model_logits(e2b):
+    from mlx_lm.models.gemma4_text import logit_softcap
+    from decider_features import hidden_last
+    model, tok = e2b
+    a = answer_token_ids(tok)
+    ids, rows = render(tok, Request("Lunch at noon or one?", [CH("noon", "one")]), 0), mx.array([*a["codes"], a["yes"], a["no"]])
+    want, h = model(mx.array(ids)[None])[0, -1][rows], hidden_last(model, ids)
+    assert mx.array_equal(logit_softcap(30.0, h @ model.model.embed_tokens(rows).T), want).item()  # bf16: bit-exact
+    got = init_from_lm_head(model, a)(h.astype(mx.float32)[None])[0]  # the fp32 readout: within bf16 rounding
+    assert mx.abs(got - want.astype(mx.float32)).max().item() <= 0.125  # one bf16 ulp at |logit| in [16, 32)
+
+
 @needs_model
 def test_build_scorer_contract(e2b, tmp_path):
     from decider_eval import build_scorer
+    model, tok = e2b
     T = dict(noul=1., choice=2., score=1., rank=3.)
-    d = export(tmp_path, NoulHead(1536), OptionHead(1536), "e2b", 12, T, "last")
+    d = export(tmp_path, init_from_lm_head(model, answer_token_ids(tok)), "e2b", answer_token_ids(tok), T, 0.0)
     fn = build_scorer("e2b", d)
     req = Request("Lunch at noon or one?", [Question("noul", "Is it about food?", []), CH("noon", "one"),
                                              Question("rank", "Order them.", ["a", "b", "c"])])
     (p,), ch, rk = fn(req, 0), fn(req, 1), fn(req, 2)
     assert 0 < p < 1 and len(ch) == 2 and sum(ch) == pytest.approx(1, abs=1e-5) and len(rk) == 3
-    assert sum(rk) != pytest.approx(1, abs=1e-3)  # rank: raw scores / T, not probabilities
+    assert sum(rk) != pytest.approx(1, abs=1e-3)  # rank: logits / T, not probabilities
 
 
 # --- merge-claude (#75 Task 3) ---
