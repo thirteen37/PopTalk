@@ -252,7 +252,7 @@ struct SettingsView: View {
                     LabeledContent("Model", value: appleModel)
                 default:
                     // #101: E4B needs about 3 GB (the default fine-tune about 1.6); Apple's model runs in the system.
-                    if ProcessInfo.processInfo.physicalMemory <= 8 << 30, [mlxCleanupModel, mlxEditModel].contains(ModelSettings.e4b) {
+                    if ProcessInfo.processInfo.physicalMemory <= 8 << 30, [mlxCleanupModel, mlxEditModel].contains(where: { ModelSettings.family($0) == ModelSettings.e4b }) {
                         Text("Gemma 4 E4B uses about 3 GB of memory. On this Mac, Apple on-device may be the better choice.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
