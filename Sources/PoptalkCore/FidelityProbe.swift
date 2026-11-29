@@ -12,8 +12,9 @@ extension Pipeline {
     /// ponytail: one threshold for every level and E2B fine-tune; refit per adapter (fidelity_probe.py prints "fpr5").
     public static let fidelityProbeThreshold = 2.0
     /// Per-adapter thresholds by adapter folder name, each fpr5 from fidelity_probe.py --adapter; others get v7's.
-    /// E4B Clean (#156): fit P 0.98 R 0.70 (3 of 78 ok rejected), held-out P 0.96 R 0.62.
-    static let fidelityProbeThresholds = ["gemma-4-e4b-poptalk-clean": -5.02]
+    /// Held-out P/R at each: E4B Clean (#156) 0.96/0.62; on 8-bit E4B (#161) 0.98/0.81; all-Claude data 0.99/0.71.
+    static let fidelityProbeThresholds = ["gemma-4-e4b-poptalk-clean": -5.02, "gemma-4-e4b-poptalk-clean-8bit": -6.49,
+                                          "gemma-4-e4b-poptalk-clean-claude": -3.52]
     public static func fidelityProbeThreshold(_ model: String) -> Double {
         fidelityProbeThresholds[URL(fileURLWithPath: model).lastPathComponent] ?? fidelityProbeThreshold
     }

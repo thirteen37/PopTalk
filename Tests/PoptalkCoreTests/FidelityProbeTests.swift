@@ -103,4 +103,6 @@ private func dictate(_ said: String, reply: String, score: Double?, probe: Bool 
     #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e2b-poptalk-v7") == Pipeline.fidelityProbeThreshold)
     #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e4b-poptalk-clean") == -5.02)
     #expect(Pipeline.fidelityProbeThreshold("/abs/path/adapters/gemma-4-e4b-poptalk-clean/") == -5.02)
+    #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e4b-poptalk-clean-8bit") == -6.49)
+    #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e4b-poptalk-clean-claude") == -3.52)
 }
