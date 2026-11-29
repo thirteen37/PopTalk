@@ -31,6 +31,16 @@ private let golden: [Golden] = {
     }
 }
 
+/// The resource is a copy of training/'s golden file; a regenerated original must be copied again.
+private let trainingGolden = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("../../training/decider_golden.jsonl")
+
+@Test(.enabled(if: FileManager.default.fileExists(atPath: trainingGolden.path), "training/decider_golden.jsonl absent"))
+func goldenCopyMatchesTraining() throws {
+    let copy = try Data(contentsOf: Bundle.module.url(forResource: "decider_golden", withExtension: "jsonl")!)
+    #expect(try Data(contentsOf: trainingGolden) == copy)
+}
+
 @Test func validateRejectsBadShapes() {
     func q(_ k: DecisionKind, _ n: Int) -> DecisionQuestion { .init(kind: k, question: "q", options: (0 ..< n).map { "o\($0)" }) }
     for ok in [q(.noul, 0), q(.choice, 2), q(.choice, 20), q(.rank, 20), q(.score, 2), q(.score, 11)] {

@@ -46,3 +46,19 @@ func tapMatchesStockLogits() async throws {
 @Test func tapIsNilWithoutGemmaEmbedding() {
     #expect(TapEmbedding.install(in: Linear(4, 4)) == nil)
 }
+
+/// `read` on a small fake embedding (no model): the last row comes out as a float32 copy, and the tap is off and empty
+/// afterwards, also when the body throws or never reaches the head.
+@Test func readCopiesTheLastRowAndClears() throws {
+    struct Stop: Error {}
+    let tap = TapEmbedding(QuantizedEmbedding(embeddingCount: 8, dimensions: 64))
+    let h = MLXRandom.normal([1, 3, 64], key: MLXRandom.key(75)).asType(.bfloat16)
+    let row = try #require(tap.read { _ = tap.asLinear(h) })
+    #expect(row.shape == [64] && row.dtype == .float32)
+    #expect(arrayEqual(row, h[0, 2].asType(.float32)).item(Bool.self))
+    #expect(!tap.tapping && tap.captured == nil)
+    #expect(tap.asLinear(h).shape == [1, 3, 8])  // off again: the real head
+    #expect(throws: Stop.self) { _ = try tap.read { _ = tap.asLinear(h); throw Stop() } }
+    #expect(!tap.tapping && tap.captured == nil)
+    #expect(tap.read {} == nil)
+}
