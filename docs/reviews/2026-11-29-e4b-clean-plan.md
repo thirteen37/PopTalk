@@ -72,6 +72,164 @@ Everything up to the GPU is done: the data is built, the config is written, and 
    ```
    Optional reference: the same with `adapters/gemma-4-e2b-poptalk-v7` and a copy of it. For prefill/gen splits, run `/usr/bin/log stream --level info --predicate 'subsystem == "io.lyx.poptalk"'` alongside.
 
+5. **All-Claude set, once its data is built** (see the next section; the full Claude run isn't done yet). Train it (~2.5 h), then bench and replay it back to back with v7 and e4b-clean on one build:
+   ```
+   uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude.yaml
+   mkdir -p adapters/gemma-4-e4b-poptalk-clean-claude
+   cp training/out/adapters-e4b-clean-claude/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e4b-poptalk-clean-claude/
+   zsh training/bench.zsh adapters/gemma-4-e2b-poptalk-v7
+   zsh training/bench.zsh adapters/gemma-4-e4b-poptalk-clean
+   zsh training/bench.zsh adapters/gemma-4-e4b-poptalk-clean-claude
+   scripts/replay.zsh current
+   scripts/replay.zsh --model adapters/gemma-4-e4b-poptalk-clean current
+   scripts/replay.zsh --model adapters/gemma-4-e4b-poptalk-clean-claude current
+   ```
+   The ship bar is the same. The two-adapter check doesn't need repeating: the adapters have the same shape.
+
+## All-Claude Clean set: `e4b-clean-claude` (dry run done, full run not started)
+
+`training/make_data_e4b_clean_claude.zsh` builds a second Clean set beside `e4b-clean`, which stays unchanged for the A/B. The code is in the gen.py section "E4B Clean, all Claude-written". The training config is `training/lora-e4b-clean-claude.yaml`: same recipe, iters synced by the script.
+
+### Where the reused rows came from
+
+None of e4b-clean's 14,638 reused rows was written by Claude:
+
+| Source | Rows | Generator |
+|---|---|---|
+| gen.py templates over the lexicon | 11,288 | text_dictation 2,279; program_edits 2,643; v3_dictation 761; v3_edits 388; v4_dictation 628; v5 259; v6_dictation 599; m6_dictation 810; m6_edits 700; keep7 358; numgroup 463; as_said 500; sidebar 300; v7_dictation (mutators over template bases) 600 |
+| v8's sentence pool (real-use lengths, reused since v6) | 2,324 | m6_v8: d-v8-*, d-guard-*, and small shares of the correction families |
+| `say` + Parakeet over template text | 1,026 | the five *-audio categories |
+| E4B teacher | 0 | e4b-clean already replaced these with Claude's answers |
+
+The 1,126 Claude-taught rows (tone, translate, rephrase, run-ons) stay as they are. Their targets are Claude's, but their inputs come from templates. Replacing those too would take about 45 more writer calls.
+
+### The pipeline
+
+1. **write-cc:** for each of the 61 categories, Claude (`claude -p`, Opus) writes rows, inputs and targets both, at v7's count. Each call states the screen bucket (none, short at 150–1,000 characters, long at 1,500–2,500), using v7's per-category mix of buckets and its share of rows with vocabulary. It gets a one-line note on the category and 3 v7 rows as behaviour examples, with a rule against reusing their wording. Bench and prompt names are listed as banned.
+2. **teach-cc:** rows that break the brief, duplicates, and rows that hit a bench or held-out case are dropped (`contamination.Checker` on the input and the writer's target).
+3. **Teacher:** `PoptalkDatagen pipeline --model claude-cli:…` answers each row through the app's Pipeline, on E4B's Clean prompts with its guards.
+4. **build-cc:** keeps a row only when the teacher agrees with the writer. A dictation needs the same words, with numbers allowed in either form and no guard rejection. An edit needs the same action and text: names exact, sentences the same words. Each category is capped at v7's count. Afterwards `Phrases` checks the target for bench phrases, then render, then split with the level checks.
+5. **Writer's target instead of the teacher's** in two categories, where E4B's prompt contradicts the app's behaviour. In d-numgroup the prompt keeps numbers as said, so the writer's digits are used, checked against the teacher's other words. In d-instead the prompt keeps "instead", which v7 drops.
+6. **The *-audio categories** are recognizer-style transcripts written by Claude. Running speech for real would mean `say` + Parakeet, and I didn't run it under the no-GPU rule.
+
+### Dry run: each category's first call (2026-11-29)
+
+| | Calls | Rows | Cost |
+|---|---|---|---|
+| Writer | 61 | 880 | $8.02 |
+| Teacher | 33 batch calls | 852 | $3.64 |
+
+- 804 rows were kept after the teacher's checks. That's 9% dropped: 28 at the brief and contamination stage, 48 where the teacher disagreed.
+- The drop is 0–21% in every category except e-correct-spelled at 36%. There, Pipeline's own spelled-word rule answers before the model and gets some wrong ("capital P lowercase g …" → "gBouncer", "S-I-O-B-H-A-N, capital S" → "siobhanS"). That's worth its own issue.
+- What the teacher's disagreements catch: a dropped sentence-opening So, Well or Actually; a cue kept; a dropsContent reject; a wrong spelling.
+- The first pass dropped 21% overall. It counted digits against number words and "instead" as disagreements, and those checks are now relaxed.
+- `CC_OVER` is set from these rates: 1.25× by default, 1.45× for the 20%+ categories, 1.8× for e-correct-spelled.
+
+### Full run: size, for pricing
+
+- **Writer:** 1,918 calls for 18,886 rows (61 done).
+
+  | Bucket | Calls | Rows per call | Input tokens per call | Output tokens per call | claude -p cost per call |
+  |---|---|---|---|---|---|
+  | long | 1,138 | 6 | ~2,750 | ~8,700 | $0.186 |
+  | short | 590 | 14 | ~2,500 | ~5,700 | $0.124 |
+  | none | 190 | 25 | ~2,300 | ~3,800 | $0.085 |
+
+  - The input is the same 2,897-character system prompt plus a 1.5–2.5k-character user message per call; the system prompt can be cached.
+  - Total: about 5.0M input and 14M output tokens, about $300 at the dry run's claude -p rates.
+- **Teacher:** about 730 batch calls of ~26 rows each. Each is ~9.3k input tokens, almost all the cached system prompt (E4B's GEPA prompt plus the batch instructions), and ~2.7k output tokens. Total about 6.8M input and 2.0M output, about $80 at the dry run's rate.
+
+Rows per call for each category, and the dry call's input and output tokens:
+
+| Category | v7 rows | Rows to write | Calls | Rows/call (none/short/long) | Dry call: in / out tokens |
+|---|---|---|---|---|---|
+| d-as-said | 500 | 625 | 55 | 25/14/6 | 2585 / 5316 |
+| d-cancel | 330 | 478 | 43 | 25/14/6 | 2606 / 7289 |
+| d-correct-later | 282 | 352 | 31 | 25/14/6 | 2396 / 4524 |
+| d-correction-audio | 85 | 106 | 10 | 25/14/6 | 2489 / 4941 |
+| d-correction-m6 | 250 | 362 | 32 | 25/14/6 | 2359 / 4967 |
+| d-correction-text | 511 | 741 | 60 | 25/14/6 | 2417 / 5471 |
+| d-email-url | 118 | 148 | 12 | 25/14/6 | 2330 / 5323 |
+| d-filler-audio | 55 | 69 | 6 | 25/14/6 | 2367 / 5499 |
+| d-filler-text | 222 | 278 | 21 | 25/14/6 | 2352 / 4967 |
+| d-guard-answer | 157 | 196 | 31 | -/14/6 | 2754 / 11090 |
+| d-guard-ask | 221 | 276 | 42 | -/14/6 | 2747 / 10601 |
+| d-guard-do | 199 | 249 | 38 | -/14/6 | 2892 / 8125 |
+| d-guard-short | 147 | 184 | 30 | -/14/6 | 2792 / 6832 |
+| d-imperative | 199 | 248 | 28 | 25/14/6 | 2507 / 4642 |
+| d-instead | 325 | 406 | 35 | 25/14/6 | 2505 / 7750 |
+| d-keep-audio | 63 | 78 | 6 | 16/14/6 | 2354 / 3893 |
+| d-keep-cue | 60 | 75 | 7 | 20/14/6 | 2401 / 5212 |
+| d-keep-lead | 358 | 448 | 56 | 25/14/6 | 2588 / 6456 |
+| d-keep-marks | 144 | 180 | 14 | 25/14/6 | 2371 / 6131 |
+| d-keep-opener | 60 | 74 | 10 | 6/14/6 | 2763 / 7491 |
+| d-keep-text | 124 | 155 | 14 | 25/14/6 | 2573 / 5124 |
+| d-list | 119 | 149 | 12 | 25/14/6 | 2520 / 5358 |
+| d-multi-screen | 146 | 182 | 21 | -/14/6 | 2932 / 6958 |
+| d-multi-text | 189 | 274 | 21 | 25/14/6 | 2545 / 5307 |
+| d-mutated | 658 | 822 | 88 | 25/14/6 | 2705 / 5545 |
+| d-names-audio | 767 | 959 | 97 | -/14/6 | 2602 / 7336 |
+| d-names-text | 795 | 994 | 105 | -/14/6 | 2575 / 5676 |
+| d-names-vocab | 103 | 130 | 10 | 25/14/6 | 2759 / 9942 |
+| d-no-echo | 249 | 311 | 32 | -/14/6 | 2457 / 4529 |
+| d-no-list | 150 | 188 | 26 | 20/14/6 | 2652 / 10865 |
+| d-num | 160 | 200 | 16 | 25/14/6 | 2496 / 4916 |
+| d-numgroup | 463 | 579 | 50 | 25/14/6 | 2445 / 6291 |
+| d-question-audio | 56 | 71 | 6 | 19/14/4 | 2404 / 4853 |
+| d-question-text | 125 | 156 | 14 | 25/14/6 | 2336 / 4351 |
+| d-restate | 268 | 389 | 35 | 25/14/6 | 2459 / 4408 |
+| d-short-sidebar | 300 | 375 | 63 | -/-/6 | 2644 / 10694 |
+| d-spelled | 74 | 92 | 8 | 25/14/6 | 2365 / 5140 |
+| d-terminal | 298 | 372 | 62 | -/-/6 | 2816 / 6853 |
+| d-terminal-names | 120 | 150 | 25 | -/-/6 | 2811 / 6930 |
+| d-v8-long | 251 | 314 | 49 | -/14/6 | 2905 / 9527 |
+| d-v8-names | 176 | 220 | 35 | -/14/6 | 2877 / 13125 |
+| d-v8-say | 457 | 571 | 87 | -/14/6 | 2850 / 6888 |
+| d-v8-short | 513 | 641 | 100 | -/14/6 | 2744 / 6030 |
+| e-bullets | 231 | 290 | 18 | 25/14/6 | 2271 / 5635 |
+| e-case | 91 | 114 | 7 | 25/14/4 | 2184 / 3305 |
+| e-context-m6 | 250 | 312 | 40 | -/14/6 | 2553 / 10630 |
+| e-correct-context | 448 | 560 | 68 | -/14/6 | 2506 / 8618 |
+| e-correct-grammar | 153 | 191 | 11 | 25/14/6 | 2426 / 3616 |
+| e-correct-joined | 119 | 149 | 19 | -/14/6 | 2533 / 6616 |
+| e-correct-spelled | 421 | 758 | 50 | 25/14/6 | 2296 / 5483 |
+| e-correct-typo | 195 | 243 | 14 | 25/14/6 | 2251 / 3580 |
+| e-insert-after | 250 | 362 | 21 | 25/14/6 | 2246 / 4234 |
+| e-insert-before | 150 | 189 | 11 | 25/14/3 | 2239 / 4419 |
+| e-insert-imperative | 60 | 75 | 6 | 25/14/1 | 2262 / 4316 |
+| e-insert-m6 | 450 | 562 | 38 | 25/14/6 | 2490 / 5025 |
+| e-numbered | 82 | 101 | 7 | 25/14/6 | 2397 / 4727 |
+| e-replace | 367 | 459 | 25 | 25/14/6 | 2327 / 2450 |
+| e-replace-bare | 98 | 122 | 7 | 25/14/5 | 2162 / 2020 |
+| e-replace-tense | 78 | 98 | 6 | 25/14/5 | 2164 / 2867 |
+| e-shorter | 255 | 319 | 19 | 25/14/6 | 2331 / 4227 |
+| e-spelled-misheard | 93 | 115 | 8 | 25/14/6 | 2288 / 3157 |
+| total | 14638 | 18886 | 1918 | | |
+
+The dry call is the category's first call, in its most common bucket. Output size follows the bucket.
+
+### What an API backend (Message Batches) would replace
+
+- **Writer:** the only `claude -p` call is `claude_json()` in `training/gen.py`.
+  - Prompts: `CC_SYSTEM` (with `contamination.BLOCK` filled in) and `cc_prompt()`.
+  - Plan: `cc_plan()`.
+  - Output and cache: one file per call in `training/out/e4b-clean-claude/write/<cat>-<bucket>-NN.json`. A file that exists is done. `usage.jsonl` holds the token counts.
+  - A batch backend would submit `write_cc()`'s `todo` list in one batch and write the same files.
+- **Teacher:**
+  - Prompts: the app's own. `claudePipeline` (`Sources/PoptalkDatagen/ClaudeTeacher.swift`) runs `runPipeline` (`Sources/PoptalkDatagen/main.swift`) with `ModelSettings.e4b`, so `Pipeline` builds them through `Prompts.dictation` / `Prompts.edit` (`Sources/PoptalkCore/Prompts.swift`).
+  - Batching: `TeacherBatch` (`Sources/PoptalkCore/TeacherBatch.swift`). `system(_:)` adds the batch instructions to the app's system prompt, `input(_:)` builds the JSON array of rows, and `parse` / `valid` / `answer(_:size:jobs:maxCalls:run:store:)` handle the replies.
+  - Backend: only the `run` closure (`claudeRun` / `claudeCall`) would change.
+  - Rounds: `claudePipeline` already collects each round's cache misses before answering them, so one Message Batch per round fits as it is.
+  - Cache: `ReplyCache`, one file per model call in `training/out/claude-cache/<TeacherBatch.Call.key>.txt`. The key is SHA-256 of (model, json flag, system, user) for each row, not each batch. Replies stored under the same model string (`claude-opus-5-5`) are reused by every rerun, whichever backend wrote them.
+
+### To finish (no GPU)
+
+```
+CC_JOBS=6 zsh training/make_data_e4b_clean_claude.zsh
+```
+
+It writes the remaining 1,857 calls, runs the teacher, builds, renders, splits and syncs the config's iters. If a category comes up short, raise its `CC_OVER_CAT` and rerun: only the missing calls are made.
+
 ## Ship bar
 
 - **Model:** see the header of `training/lora-e4b-clean.yaml`. In short:
@@ -88,7 +246,8 @@ Everything up to the GPU is done: the data is built, the config is written, and 
 
 ## Not settled
 
-- **Prompt choice:** default prompts, as above. Training on GEPA needs the routing change first.
+- **Prompt choice:** settled. The user kept the default prompts for adapters, with no GEPA.
+- **e4b-clean-claude:** the full Claude run is waiting on the choice between claude -p and the API.
 - **v10's change rows and v9's look-alike rows (#134) are not included.** v10 failed on e-grammar and on replay, and the #134 rows live only on `v9-rebuild`. Add either as its own A/B once E4B Clean has a baseline.
 - **Full `swift test` gate:** not run, because PoptalkMLXTests loads the real models. PoptalkCoreTests passed (506 tests). Run the full gate before merging.
 - **Time and memory figures are estimates.** mlx_lm's "Peak mem" and the first report's it/s will settle them.
