@@ -108,8 +108,10 @@ public struct Pipeline: Sendable {
     // Object must be the selection itself (or absent): "replace the commas with …" is an edit.
     // "change this to French / bullet points" is usually a transform, so change/changed stay with the model.
     // The lookahead keeps "replace this with something shorter / a more formal one" with the model too.
+    // #157: so does a style or format ask ("swap this to a casual tone", "… with a bulleted list", "… to Japanese").
+    private static let styleWords = #"tone|style|voice|register|casual|formal|informal|polite|friendly|professional|bullet(?:s|ed)?|list|numbered|(?:title|sentence|upper|lower|camel|snake)\s*case|caps|english|french|spanish|german|italian|portuguese|japanese|chinese|korean"#
     private static let replaceWith = try! NSRegularExpression(
-        pattern: #"^\s*(?:replace|replaced|replacing|swap|swapped)(?:\s+(?:this|that|it|the\s+selection))?\s+(?:with|to|for)\s+(?!(?:be|more|less|something|a\s+(?:more|less))\b)([\s\S]+)$"#,
+        pattern: #"^\s*(?:replace|replaced|replacing|swap|swapped)(?:\s+(?:this|that|it|the\s+selection))?\s+(?:with|to|for)\s+(?!(?:be|more|less|something|a\s+(?:more|less))\b)(?![\s\S]*\b(?:"# + styleWords + #")\b)([\s\S]+)$"#,
         options: .caseInsensitive)
 
     public func run(_ r: Request) async -> PipelineResult {

@@ -177,6 +177,8 @@ private let todoist = "Todoist — Projects: Inbox, Meal Prep, Work. Today: Buy 
     ("replace it with Q4 roadmap", "Q3 plan", "Q4 roadmap"),
     ("Um, swap that for the blue one", "red one", "the blue one"),
     ("Replace with Final draft.", "Draft one.", "Final draft."),
+    ("replace this with see you Thursday", "see you Tuesday", "see you Thursday"),
+    ("replace this with the quarterly report", "the monthly report", "the quarterly report"),
 ])
 func replaceThisWithBypassesLLM(utterance: String, selection: String, expected: String) async {
     let calls = Calls()
@@ -186,7 +188,10 @@ func replaceThisWithBypassesLLM(utterance: String, selection: String, expected: 
 }
 
 @Test(arguments: ["replace the commas with semicolons", "change the tone to formal", "change this to Wednesday",
-                  "change this to French", "replace this with something shorter"])
+                  "change this to French", "replace this with something shorter",
+                  // #157: a style or format ask after "replace/swap this with/to" is an edit, not new text.
+                  "swap this to a casual tone", "replace this with a bulleted list", "replace it with something more formal",
+                  "swap it to Japanese", "replace this with title case"])
 func replaceEditsStillReachModel(utterance: String) async {
     let calls = Calls()
     _ = await pipeline(reply: #"{"action":"edit","text":"y"}"#, calls: calls).run(req(utterance, selection: "a, b, c"))
