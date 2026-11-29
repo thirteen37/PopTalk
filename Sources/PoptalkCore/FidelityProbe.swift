@@ -11,6 +11,12 @@ extension Pipeline {
     /// three levels) on the v7 E2B LoRA: on fidelity_pairs_heldout.jsonl (231 rows), precision 1.00, recall 0.58.
     /// ponytail: one threshold for every level and E2B fine-tune; refit per adapter (fidelity_probe.py prints "fpr5").
     public static let fidelityProbeThreshold = 2.0
+    /// Per-adapter thresholds by adapter folder name, each fpr5 from fidelity_probe.py --adapter; others get v7's.
+    /// E4B Clean (#156): fit P 0.98 R 0.70 (3 of 78 ok rejected), held-out P 0.96 R 0.62.
+    static let fidelityProbeThresholds = ["gemma-4-e4b-poptalk-clean": -5.02]
+    public static func fidelityProbeThreshold(_ model: String) -> Double {
+        fidelityProbeThresholds[URL(fileURLWithPath: model).lastPathComponent] ?? fidelityProbeThreshold
+    }
 
     /// What each level lets a cleanup change, as the probe is told.
     public static let fidelityLevelRules: [CleanupLevel: String] = [

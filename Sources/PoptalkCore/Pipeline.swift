@@ -188,7 +188,7 @@ public struct Pipeline: Sendable {
                 let start = Date()
                 let score = try? await fidelityScore(cleanupModel, Self.fidelityCheck(transcript: transcript, reply: cleaned, level: level))
                 fidelity = (score, Date().timeIntervalSince(start))
-                if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold { rejectedBy = "fidelityProbe" }
+                if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
             }
             var res = result(rejectedBy == nil ? .insert(space + cleaned, label: "Dictated") : .insert(space + transcript, label: "Dictated (raw)"))
             res.rejectedBy = rejectedBy
