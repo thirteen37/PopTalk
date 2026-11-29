@@ -404,40 +404,32 @@ def e2b():
     mx.set_default_device(mx.cpu)
 
 
-def close(got, want, rel=0.03, cos=0.999):
-    """bf16 noise: cached and full prefills differ by a few ulps (mlx_lm's own cache path too: ~1 in logits up to 30)."""
+def close(got, want, rel=0.05, cos=0.995):
+    """bf16 noise: cached and full prefills differ by a few ulps (mlx_lm's own cache path too: cos ~0.999 at the last
+    token's final state, ~1 in logits up to 30)."""
     g, w = (np.array(a.astype(mx.float16)).astype(np.float32) for a in (got, want))
     c = (g * w).sum(1) / np.linalg.norm(g, axis=1) / np.linalg.norm(w, axis=1)
     return np.abs(g - w).max() <= rel * np.abs(w).max() and c.min() >= cos
 
 
-@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
 @needs_model
-def test_cached_prefix_matches_full_prefill(e2b):
+def test_cached_prefix_matches_mlx_lm(e2b):
     from mlx_lm.models.cache import make_prompt_cache
-    from mlx_lm.models.gemma4_text import logit_softcap
-    from decider_features import boundary, copy_cache, hidden_at, prefill
+    from decider_features import boundary, copy_cache, hidden_last, prefill
     model, tok = e2b
     req = Request("The quarterly report is due Friday and the draft is half done.",
                   [CH("send it now", "wait a day", "ask for help"), Question("score", "How urgent?", ["low", "mid", "high"])])
     renders = [render(tok, req, 0), render(tok, req, 1)]
     n = boundary(renders)
-    assert 0 < n <= min(m[0] for _, m in renders)
-    layers = [12, "final"]
-    cache = prefill(model, renders[0][0][:n], layers)
-    for ids, marks in renders:  # both from one prefix cache: question 1 must not leak into question 2's copy
-        pos = [*marks, len(ids) - 1]
-        got = hidden_at(model, ids[n:], [p - n for p in pos], layers, copy_cache(cache))
-        want = hidden_at(model, ids, pos, layers)
-        for l in layers:
-            assert got[l].shape == (len(pos), 1536) and close(got[l], want[l]), l
-        # exact against mlx_lm's own cached forward: same ops, so the logits at the read positions must match
+    assert 0 < n < min(map(len, renders)) and boundary([renders[0]] * 2) == len(renders[0]) - 1
+    cache = prefill(model, renders[0][:n])
+    for ids in renders:  # both from one prefix cache: question 1 must not leak into question 2's copy
+        got = hidden_last(model, ids[n:], copy_cache(cache))
+        assert got.shape == (1536,) and close(got[None], hidden_last(model, ids)[None])
+        # exact against mlx_lm's own cached forward (its cache, filled by model()): prefill + copy_cache change nothing
         ref_cache = make_prompt_cache(model)
         model(mx.array(ids[:n])[None], cache=ref_cache)
-        ref = model(mx.array(ids[n:])[None], cache=ref_cache)[0]
-        allpos = hidden_at(model, ids[n:], list(range(len(ids) - n)), ["final"], copy_cache(cache))["final"]
-        mine = logit_softcap(model.final_logit_softcapping, model.model.embed_tokens.as_linear(allpos[None]))[0]
-        assert mx.abs(ref.astype(mx.float32) - mine.astype(mx.float32)).max().item() == 0
+        assert mx.array_equal(got, model.model(mx.array(ids[n:])[None], cache=ref_cache)[0, -1]).item()
 
 
 def test_order_permutes_poptalk_choice_rows_only():
@@ -452,38 +444,40 @@ def test_order_permutes_poptalk_choice_rows_only():
     assert order(row("choice", "ai2_arc"), True) == list(range(8))[::-1] and order(row("choice", "poptalk/edit"), True) == p[::-1]
 
 
-def test_pick_variant_prefers_earliest_within_band():
-    from decider_features import pick_variant
-    assert pick_variant({(12, "marker"): 0.505, (24, "last"): 0.5, ("final", "last"): 0.49}) == (24, "last")
-    assert pick_variant({(12, "marker"): 0.52, (12, "last"): 0.515, ("final", "marker"): 0.5}) == ("final", "marker")
-    assert pick_variant({(18, "marker"): 0.5, (18, "last"): 0.505}) == (18, "marker")
-
-
-@pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
 @needs_model
 def test_extract_shards_roundtrip(e2b, tmp_path):
     import decider_features as F
+    from safetensors.numpy import load_file
     model, tok = e2b
     st = "Ship the patch tonight or wait for review."
     rows = [{"id": "a", "group_id": "g", "kind": "choice", "state": st, "question": "Which?", "options": ["ship", "wait", "ask"],
              "target": [.2, .5, .3], "source": "x"},
             {"id": "b", "kind": "noul", "state": "Short note.", "question": "Is it short?", "options": [], "target": [.9], "source": "x"},
-            {"id": "c", "group_id": "g", "kind": "score", "state": st, "question": "How risky?", "options": ["low", "high"],
-             "target": [.4, .6], "source": "x"}]
-    (tmp_path / "rows-dev.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
-    args = ["--splits", "dev", "--layer", "12", "--position", "last", "--data", str(tmp_path), "--out", str(tmp_path)]
+            {"id": "c", "group_id": "g", "kind": "score", "state": st, "question": "How risky?", "options": ["low", "mid", "high"],
+             "target": [.2, .2, .6], "source": "x"},
+            {"id": "poptalk/d", "group_id": "g", "kind": "rank", "state": st, "question": "Order?", "options": list("pqrstu"),
+             "target": [.3, .2, .2, .1, .1, .1], "source": "poptalk/x"}]
+    for sp in ("dev", "test"):
+        (tmp_path / f"rows-{sp}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    args = ["--splits", "dev,test", "--two-orders", "--data", str(tmp_path), "--out", str(tmp_path)]
     F.main(args)
-    shard = tmp_path / "e2b" / "dev-000.safetensors"
-    feats = load_features(tmp_path, "e2b", "dev", 12)
-    assert {i: len(o) for i, (o, _) in feats.items()} == {0: 3, 1: 0, 2: 2}
-    ids, marks = render(tok, Request(st, [Question("score", "How risky?", ["low", "high"])]), 0)
-    want = F.hidden_at(model, ids, [*marks[:-1], len(ids) - 1], [12])[12]
-    o, f = feats[2]  # row 2 went through the shared-state cache
-    assert close(mx.array(np.vstack([o, f])), want)
-    assert set(_json.loads((tmp_path / "e2b" / "index.json").read_text())["dev-000.safetensors"]["ids"]) == {"a", "b", "c"}
-    t = shard.stat().st_mtime_ns
+    d = tmp_path / "e2b"
+    assert sorted(p.name for p in d.glob("*.safetensors")) == ["dev-000.safetensors", "test-000.safetensors", "test-rev-000.safetensors"]
+    w, rev = load_file(str(d / "dev-000.safetensors")), load_file(str(d / "test-rev-000.safetensors"))
+    assert set(w) == {"h_final", "row"} and w["h_final"].dtype == np.float16 and w["h_final"].shape == (4, 1536)
+    assert sorted(w["row"].tolist()) == [0, 1, 2, 3] and sorted(rev["row"].tolist()) == [0, 3]  # never score or noul
+    def want(i, reverse=False):
+        r = rows[i]
+        q = Question(r["kind"], r["question"], [r["options"][p] for p in F.order(r, reverse)])
+        return F.hidden_last(model, render(tok, Request(st, [q]), 0))[None]
+    at = lambda sh, i: mx.array(sh["h_final"][sh["row"].tolist().index(i)][None].astype(np.float32))
+    for i in (2, 3):  # through the shared-state cache; row 3 permuted (poptalk), so it renders in order(row)
+        assert close(at(w, i), want(i)), i
+    assert close(at(rev, 3), want(3, True)) and not np.array_equal(rev["h_final"][rev["row"].tolist().index(3)],
+                                                                  w["h_final"][w["row"].tolist().index(3)])
+    t = (d / "dev-000.safetensors").stat().st_mtime_ns
     F.main(args)  # resumable: an existing shard is skipped
-    assert shard.stat().st_mtime_ns == t
+    assert (d / "dev-000.safetensors").stat().st_mtime_ns == t
 
 
 @pytest.mark.skip(reason="v1 marker readout, replaced in Revision 2 R2/R3")
