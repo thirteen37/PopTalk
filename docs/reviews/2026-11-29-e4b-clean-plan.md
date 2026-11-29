@@ -72,7 +72,7 @@ Everything up to the GPU is done: the data is built, the config is written, and 
    ```
    Optional reference: the same with `adapters/gemma-4-e2b-poptalk-v7` and a copy of it. For prefill/gen splits, run `/usr/bin/log stream --level info --predicate 'subsystem == "io.lyx.poptalk"'` alongside.
 
-5. **All-Claude set, once its data is built** (see the next section; the full Claude run isn't done yet). Train it (~2.5 h), then bench and replay it back to back with v7 and e4b-clean on one build:
+5. **All-Claude set** (built; see the next section). Train it (~2.5 h), then bench and replay it back to back with v7 and e4b-clean on one build:
    ```
    uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude.yaml
    mkdir -p adapters/gemma-4-e4b-poptalk-clean-claude
@@ -86,7 +86,7 @@ Everything up to the GPU is done: the data is built, the config is written, and 
    ```
    The ship bar is the same. The two-adapter check doesn't need repeating: the adapters have the same shape.
 
-## All-Claude Clean set: `e4b-clean-claude` (dry run done, full run not started)
+## All-Claude Clean set: `e4b-clean-claude` (built, ready to train)
 
 `training/make_data_e4b_clean_claude.zsh` builds a second Clean set beside `e4b-clean`, which stays unchanged for the A/B. The code is in the gen.py section "E4B Clean, all Claude-written". The training config is `training/lora-e4b-clean-claude.yaml`: same recipe, iters synced by the script.
 
@@ -101,7 +101,7 @@ None of e4b-clean's 14,638 reused rows was written by Claude:
 | `say` + Parakeet over template text | 1,026 | the five *-audio categories |
 | E4B teacher | 0 | e4b-clean already replaced these with Claude's answers |
 
-The 1,126 Claude-taught rows (tone, translate, rephrase, run-ons) stay as they are. Their targets are Claude's, but their inputs come from templates. Replacing those too would take about 45 more writer calls.
+The 1,126 Claude-taught rows (tone, translate, rephrase, run-ons) had Claude's targets on template inputs. The full run rewrote them too (118 writer calls), so every input and target in the set is Claude's.
 
 ### The pipeline
 
@@ -125,7 +125,53 @@ The 1,126 Claude-taught rows (tone, translate, rephrase, run-ons) stay as they a
 - The first pass dropped 21% overall. It counted digits against number words and "instead" as disagreements, and those checks are now relaxed.
 - `CC_OVER` is set from these rates: 1.25× by default, 1.45× for the 20%+ categories, 1.8× for e-correct-spelled.
 
-### Full run: size, for pricing
+### Full run (2026-11-29): done, on claude -p
+
+- **Writer:** 2,066 calls in all, $320.29. That's 5.3M input and 14.8M output tokens, from `write/usage.jsonl`. Another 63 attempts failed on malformed JSON and weren't logged; the retry covered most of them.
+- **Teacher:** 769 batch calls, $103.27.
+- **Total:** about $424 at claude -p rates.
+- **Teacher prompts:** the teacher answered on E4B's Clean prompts, the gap families included, so the set is consistent. From the next build on, the teacher answers on the default prompts the adapters train and run on (`Prompts.dictationSystem` / `editSystem`). That drops the d-numgroup / d-instead writer-target exceptions (`CC_WRITER`). The switch goes in `claudePipeline`, `Sources/PoptalkDatagen/ClaudeTeacher.swift`: it passes `ModelSettings.e4b` to `runPipeline`, and that picks E4B's prompts.
+- **Result:**
+  - 19,689 teacher inputs.
+  - 18,071 agreed with the writer, a 14% drop from the 20,943 rows written.
+  - 15,894 kept after the caps.
+  - 15,754 rows after split: 15,124 train and 630 valid, 6,048 iters.
+
+Two bugs found and fixed on the way:
+
+- **The teacher hung for 2 h before its first call.** `claudePipeline`'s per-row loop called `Misses.all` twice per row, and `all` sorts every miss by its SHA-256 key. That's quadratic in the 18,941 rows. A plain `count` fixed it, and the pre-scan now takes seconds.
+- **`claude -p` leaks the user's profile into the writer.** Despite `--system-prompt`, the writer put the user's name into the screens of 78 written rows. `cc_personal()` now builds a filter at runtime from git config and `CC_PERSONAL`, so no personal data is in the repo. `teach-cc` drops matching rows, and `build-cc` asserts none are left. The writer brief now forbids it too. The built data has 0 matches. The e4b-clean set and v7 never had any.
+
+**Gap families** (docs/reviews/2026-11-29-e4b-clean-regressions.md). Each is capped at 80, from 130 written, with no screen:
+
+| Family | Kept | Agreed / teacher inputs | Drop | What fails |
+|---|---|---|---|---|
+| e-change-in-passage ("change X to Y", X in the selection) | 80 | 115 / 127 | 12% | |
+| e-change-absent (X not in the selection) | 80 | 101 / 125 | 22% | the teacher invents an edit; the target is an empty `correct`, which Pipeline turns into nothing pasted, #155's refusal |
+| e-should-be-word (number and lowercase fixes, the passage's casing) | 80 | 120 / 123 | 8% | Y capitalized mid-sentence is dropped at the brief |
+| d-cue-as-words ("new paragraph" etc. as plain words) | 80 | 123 / 126 | 5% | |
+| d-homophone-keep (weather/whether etc. kept as said) | 59 | 59 / 130 | 55% | E4B's prompt makes the teacher fix homophones, and those rows drop |
+
+**Per category, the final rows against e4b-clean.** These are the categories that differ; all others are equal to e4b-clean's count:
+
+| Category | e4b-clean | e4b-clean-claude |
+|---|---|---|
+| d-as-said | 500 | 489 |
+| d-keep-marks | 144 | 70 |
+| d-num | 160 | 153 |
+| d-numgroup | 463 | 457 |
+| d-v8-names | 176 | 170 |
+| d-v8-short | 513 | 377 |
+| e-bullets | 231 | 206 |
+| e-replace-tense | 78 | 67 |
+| e-shorter | 255 | 212 |
+| e-tone | 325 | 319 |
+| e-translate | 283 | 249 |
+| 15 others | | 1–4 fewer each |
+| 5 gap families | 0 | 379 |
+| total | 15,764 | 15,754 |
+
+### Full run: size, for pricing (estimated before the run)
 
 - **Writer:** 1,918 calls for 18,886 rows (61 done).
 
@@ -222,13 +268,13 @@ The dry call is the category's first call, in its most common bucket. Output siz
   - Rounds: `claudePipeline` already collects each round's cache misses before answering them, so one Message Batch per round fits as it is.
   - Cache: `ReplyCache`, one file per model call in `training/out/claude-cache/<TeacherBatch.Call.key>.txt`. The key is SHA-256 of (model, json flag, system, user) for each row, not each batch. Replies stored under the same model string (`claude-opus-5-5`) are reused by every rerun, whichever backend wrote them.
 
-### To finish (no GPU)
+### Rebuild or top up (no GPU)
 
 ```
 CC_JOBS=6 zsh training/make_data_e4b_clean_claude.zsh
 ```
 
-It writes the remaining 1,857 calls, runs the teacher, builds, renders, splits and syncs the config's iters. If a category comes up short, raise its `CC_OVER_CAT` and rerun: only the missing calls are made.
+A rerun with every reply cached makes no Claude calls: it rebuilds, renders, splits and syncs the config's iters. To top up a short category, raise its `CC_OVER_CAT` and rerun; only the missing calls are made. A usage or rate limit stops the writer cleanly, and the next rerun resumes from the saved files.
 
 ## Ship bar
 
@@ -247,7 +293,11 @@ It writes the remaining 1,857 calls, runs the teacher, builds, renders, splits a
 ## Not settled
 
 - **Prompt choice:** settled. The user kept the default prompts for adapters, with no GEPA.
-- **e4b-clean-claude:** the full Claude run is waiting on the choice between claude -p and the API.
+- **e4b-clean-claude shortfalls:**
+  - d-v8-short is 377 of 513: Claude repeats 1–5-word replies, and duplicates are dropped.
+  - d-keep-marks is 70 of 144: when the prepass leaves "new line" or "open bracket" as words, the teacher writes the mark anyway, and split's prepass check drops those rows, as for v7.
+  - e-shorter, e-bullets and e-translate are 25–43 rows short.
+  - Top-ups are cheap reruns (raise `CC_OVER_CAT`) if the bench points at these.
 - **v10's change rows and v9's look-alike rows (#134) are not included.** v10 failed on e-grammar and on replay, and the #134 rows live only on `v9-rebuild`. Add either as its own A/B once E4B Clean has a baseline.
 - **Full `swift test` gate:** not run, because PoptalkMLXTests loads the real models. PoptalkCoreTests passed (506 tests). Run the full gate before merging.
 - **Time and memory figures are estimates.** mlx_lm's "Peak mem" and the first report's it/s will settle them.
