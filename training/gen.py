@@ -19,7 +19,7 @@
   gen.py teach-e4b-clean / build-e4b-clean / split-e4b-clean   E4B Clean adapter (#156): build7's items with
                           Claude answering v7's teacher inputs, Clean rows only, in out/e4b-clean/ (make_data_e4b_clean.zsh)
   gen.py write-cc / teach-cc / build-cc / split-cc   E4B Clean, all Claude-written (#156): e4b-clean's template,
-                          pool and audio rows rewritten by Claude, in out/e4b-clean-claude/ (make_data_e4b_clean_claude.zsh)
+                          pool and audio rows rewritten by Claude, in out/e4b-clean-claude2/ (make_data_e4b_clean_claude2.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -2724,15 +2724,31 @@ def check_levels156():
 #             cc_target keeps a reply that agrees with the writer: a dictation's words, an edit's action and text. So
 #             two Claude calls agree on every target. Each category is capped at v7's count.
 # The *-audio rows were Parakeet on `say`; here Claude writes the recognizer's transcript (no speech run: no GPU).
+# e4b-clean-claude2 (this code; e4b-clean-claude is commit df58c77's): the teacher answers on the prompts the adapters
+# train and run on (`--prompts default`), so no category takes the writer's target; every category is topped up to
+# e4b-clean's count (split caps it there after its pre-pass check, build-cc keeps CC_SLACK more for that); and the
+# bench's weak areas get families of their own (CC_GAP_SPEC). It starts from e4b-clean-claude's writer files.
 
-OUTCC = OUT / "e4b-clean-claude"
+OUTCC = OUT / "e4b-clean-claude2"
 CC_FREE = {"e-tone", "e-translate", "e-rephrase"}  # free-form rewrites: the teacher's text, through teacher_target
 CC_OVER = 1.25  # rows written per row kept; the dry run (2026-11-29) dropped 9% overall, up to 36% (CC_OVER_CAT)
 CC_OVER_CAT = {"e-correct-spelled": 1.8} | dict.fromkeys(["d-cancel", "d-correction-m6", "d-correction-text", "d-multi-text",
                                                            "d-restate", "e-insert-after"], 1.45)
+# claude2 top-ups, from e4b-clean-claude's shortfalls: d-keep-marks lost half at split's pre-pass check, d-v8-short to
+# duplicates; the rest to the teacher's checks.
+CC_OVER_CAT |= {"d-keep-marks": 4.3, "d-v8-short": 1.6, "e-shorter": 1.65, "e-translate": 1.55, "e-bullets": 1.55,
+                "e-replace-tense": 1.65, "d-as-said": 1.4, "d-num": 1.55, "d-numgroup": 1.5, "d-v8-names": 1.4,
+                # and from the first default-prompt teacher pass (2026-11-30), where agreement fell
+                "d-cancel": 1.85, "d-instead": 2.2, "d-keep-opener": 1.45, "d-multi-screen": 1.35, "d-mutated": 1.35,
+                "d-v8-long": 1.35, "e-insert-before": 1.9, "e-replace": 1.4, "e-replace-bare": 2.0, "e-tone": 1.3}
+CC_TARGET = {"d-list": 200}  # over e4b-clean's count: spoken lists are a weak area (claude2)
+CC_SLACK = 1.3  # build-cc keeps this many times the target, so split's pre-pass drops still leave the target
+CC_SLACK_CAT = {"d-keep-marks": 3.5}  # its split drops two rows in three (the teacher writes marks the pre-pass left as words)
 CC_BATCH = {"none": 25, "short": 14, "long": 6}
-CC_DIGITS = {"d-numgroup"}  # E4B's prompt keeps numbers as said: the writer's digits, checked against the teacher
-CC_WRITER = CC_DIGITS | {"d-instead"}  # the writer's target where the app's behaviour differs from E4B's prompt
+CC_DIGITS = {"d-numgroup"}  # digits by context: the teacher's must have the writer's digit groups
+# Kept as said (the user's verbatim rule), where the default prompt lets the teacher tidy them: the writer's target when
+# it uses only the transcript's words and the teacher's differs in at most 3 words.
+CC_AS_SAID = {"d-article-keep", "d-homophone-keep"}
 CC_LABELS = {"Replaced": "replace", "Corrected": "correct", "Edited": "edit", "insertBefore": "insertBefore",
              "insertAfter": "insertAfter"}
 NAMES = "people's names misheard by the recognizer (split, respelled, sound-alike words)"
@@ -2928,6 +2944,31 @@ CC_GAPS = {
 CC_GAP_SCHEMA = ('{"selection": "...", "utterance": "...", "x_said": "X as in the utterance", "x_selection": "X exactly '
                  'as written in the selection, or null if it isn\'t there", "y_written": "Y as it must appear in the '
                  'selection"}')
+# claude2: the areas e4b-clean-claude lost on the bench (from their category names only, not the cases), each with the
+# words its target must and must not have (`must_contain`, `must_not_contain`), checked on the teacher's reply.
+CC_GAPS |= {
+    "d-names-screen-fix": ("d", NAMES + " and product, company and project names misheard the same way, in a dictation "
+                           "over a realistic screen (a chat, an email thread, a tracker, a terminal) that shows each "
+                           "right spelling once or twice among other names: fixed to exactly the screen's spelling. "
+                           "must_contain lists those screen spellings as they appear in the target"),
+    "d-lookalike-keep": ("d", "the transcript says an ordinary word or a correctly heard name, and the screen shows a "
+                         "look-alike name one or two letters off (a brand like \"Baskit\" when the user says \"basket\", "
+                         "a person \"Jonna\" when they say \"Joanna\" about someone else): the word stays exactly as "
+                         "said. must_contain is the word as said, must_not_contain the screen's look-alike"),
+    "d-cancel-cue": ("d", "a dictation that cancels part of itself with \"never mind\", \"scratch that\", \"forget that\", "
+                     "\"cancel that\" or \"delete that\" (the cancelled sentence or clause goes, the cue goes, the rest "
+                     "stays word for word; sometimes the cancel comes first and new text follows): must_not_contain a "
+                     "word or two that only the cancelled part had"),
+    "d-article-keep": ("d", "articles and small words kept exactly as said, even when unusual or nonstandard (\"a hour\", "
+                       "\"went to hospital\", \"the both of them\", \"an uniform\", \"in the hospital\", \"on accident\"): "
+                       "nothing added, dropped or fixed; only fillers and self-corrections go. must_contain is the "
+                       "unusual phrase as said"),
+}
+# (rows kept, rows written, screen buckets) per gap family; the #156 families: (CC_GAP_KEEP, CC_GAP_WRITE, no screen)
+CC_GAP_SPEC = {"d-names-screen-fix": (110, 200, ("short", "long")), "d-lookalike-keep": (80, 150, ("short", "long")),
+               "d-cancel-cue": (80, 200, ("none", "short")), "d-article-keep": (80, 130, ("none", "short")),
+               "e-change-absent": (80, 170, ("none",))}
+CC_GAP_MUST = ', "must_contain": ["..."], "must_not_contain": ["..."]}'
 
 
 def cc_v7():
@@ -2951,7 +2992,7 @@ def cc_plan(by):
     """[(cat, bucket, k, rows, vocab rows)]: CC_OVER(_CAT) × v7's count per category, split by v7's screen mix."""
     plan = []
     for cat, rows in sorted(by.items()):
-        want = round(len(rows) * CC_OVER_CAT.get(cat, CC_OVER))
+        want = round(CC_TARGET.get(cat, len(rows)) * CC_OVER_CAT.get(cat, CC_OVER))
         mix = Counter(cc_bucket(it) for it in rows)
         vshare = sum(bool(it.get("vocabulary")) for it in rows) / len(rows)
         for b, n in sorted(mix.items(), key=lambda x: -x[1]):
@@ -2959,9 +3000,11 @@ def cc_plan(by):
             for k in range(-(-n // CC_BATCH[b])):
                 m = min(CC_BATCH[b], n - k * CC_BATCH[b])
                 plan.append((cat, b, k, m, round(m * vshare)))
-    for cat in CC_GAPS:  # no screen: the behaviour is in the words
-        n = CC_GAP_WRITE
-        plan += [(cat, "none", k, min(25, n - k * 25), 0) for k in range(-(-n // 25))]
+    for cat in CC_GAPS:  # the #156 families have no screen: the behaviour is in the words
+        _, n, buckets = CC_GAP_SPEC.get(cat, (CC_GAP_KEEP, CC_GAP_WRITE, ("none",)))
+        for b in buckets:
+            m, size = round(n / len(buckets)), CC_BATCH[b]
+            plan += [(cat, b, k, min(size, m - k * size), 0) for k in range(-(-m // size))]
     return plan
 
 
@@ -2981,11 +3024,13 @@ def cc_prompt(by, cat, b, k, n, nv):
     r = R(f"cc-{cat}-{b}-{k}")
     kind = cc_kind(by, cat)
     if cat in CC_GAPS:
-        schema = CC_GAP_SCHEMA if kind == "e" else CC_SCHEMA["d"]
+        schema = (CC_GAP_SCHEMA if kind == "e" else CC_SCHEMA["d"][:-1] + CC_GAP_MUST if cat in CC_GAP_SPEC
+                  else CC_SCHEMA["d"])
+        lo, hi = CC_LEN.get(b, (0, 0))
         return (f"Category {cat}: {CC_GAPS[cat][1]}.\n\nWrite {n} new rows of this category. Topics for this call: "
                 f"{', '.join(r.sample(V10_TOPICS, 3))}, and anything else that fits. Vary the phrasing, the words "
-                f"chosen and the sentence shapes.\n{CC_SCREEN['none']}" + (' "vocabulary" is [].' if kind == "d" else "")
-                + f"\n\nEach row: {schema}")
+                f"chosen and the sentence shapes.\n{CC_SCREEN[b].format(lo=lo, hi=hi)}"
+                + (' "vocabulary" is [].' if kind == "d" else "") + f"\n\nEach row: {schema}")
     screen = CC_SCREEN[b].format(lo=CC_LEN.get(b, (0, 0))[0], hi=CC_LEN.get(b, (0, 0))[1])
     vocab = (f' {nv} of the rows also have a "vocabulary" list of 3 to 8 saved terms (names, products, jargon), each with '
              f'"aliases" it is misheard as, or []; the other rows have [].' if nv else ' "vocabulary" is [].' if kind == "d" else "")
@@ -3072,7 +3117,21 @@ def cc_item(cat, kind, b, row, k):
              for v in row.get("vocabulary") or [] if isinstance(v, dict) and isinstance(v.get("text"), str) and v["text"].strip()]
     if not t or not y or len(t) > 800:
         return None
-    return it | {"transcript": t, "rule": {"target": y}} | ({"vocabulary": vocab} if vocab else {})
+    rule = {"target": y}
+    if cat in CC_GAP_SPEC:  # the words the target must and must not have, checked here on the writer's and later the teacher's
+        terms = lambda k: [w.strip() for w in row.get(k) or [] if isinstance(w, str) and w.strip()]
+        must, must_not = terms("must_contain"), terms("must_not_contain")
+        has = lambda text, w: re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I)
+        seen = screen + " " + " ".join(v["text"] for v in vocab)
+        if (not must and cat != "d-cancel-cue" or not must_not and cat in ("d-lookalike-keep", "d-cancel-cue")
+                or not all(has(y, w) for w in must) or any(has(y, w) for w in must_not)
+                or cat == "d-names-screen-fix" and not all(w in seen and w not in t for w in must)
+                or cat == "d-lookalike-keep" and not (all(has(t, w) for w in must) and all(w in seen for w in must_not))
+                or cat == "d-cancel-cue" and not all(has(t, w) for w in must + must_not)
+                or cat == "d-article-keep" and not all(has(t, w) for w in must)):  # its must_not is the fix it must not make
+            return None
+        rule |= {"must": must, "must_not": must_not}
+    return it | {"transcript": t, "rule": rule} | ({"vocabulary": vocab} if vocab else {})
 
 
 def cc_personal():
@@ -3116,7 +3175,7 @@ def teach_cc():
             if personal and personal.search(cc_text(row)):
                 st["personal"] += 1
                 continue
-            key = (it["transcript"].lower(), (it.get("selection") or "").lower())
+            key = (it["transcript"].lower(), (it.get("selection") or "").lower(), it["context"].get("text", ""))  # a short reply recurs over new screens, as in v7
             if key in seen:
                 st["duplicate"] += 1
                 continue
@@ -3140,24 +3199,36 @@ NUMBER_WORDS = set("zero oh one two three four five six seven eight nine ten ele
 
 def cc_target(it, res):
     """The teacher's reply as a target when it agrees with the writer's, or None. Dictation: what Pipeline inserted,
-    no guard rejecting it, with the writer target's words, numbers in either form (CC_WRITER: the writer's target).
-    Edit: the writer's action, and its text up to spaces and a final period (e-shorter: shorter and from the
-    selection's words); vocabulary only for a single-term correct."""
+    no guard rejecting it, with the writer target's words, numbers in either form (CC_DIGITS: the writer's digit
+    groups), the gap row's must / must_not words, and a list's lines. Edit: the writer's action, and its text up to
+    spaces and a final period (e-shorter: shorter and from the selection's words); vocabulary only for a single-term
+    correct."""
     rule = it["rule"]
     if not it.get("selection"):
         y, w = (res.get("output") or "").strip(), rule["target"]
         if res.get("rejectedBy") or res.get("label") != "Dictated" or not y:
             return None
         # Numbers either way: Pipeline's spokenNumbers writes some as digits after the model, and render does the same
-        # to the target. "instead": E4B's prompt keeps it, v7's d-instead drops it (CC_WRITER takes the writer's).
-        skip = NUMBER_WORDS | ({"instead"} if it["cat"] == "d-instead" else set())
-        bare = lambda s: [x for x in norm(s) if not re.search(r"\d", x) and x not in skip]
+        # to the target.
+        bare = lambda s: [x for x in norm(s) if not re.search(r"\d", x) and x not in NUMBER_WORDS]
         nums = lambda s: bool(re.search(r"\d", s)) or bool(set(norm(s)) & (NUMBER_WORDS - {"and", "one", "oh"}))
-        if bare(w) != bare(y) or nums(w) != nums(y):
+        digits = lambda s: re.findall(r"\d+(?:[.:,]\d+)*", s)
+        if it["cat"] in CC_AS_SAID:  # the default prompt lets the teacher tidy these words; the user's rule keeps them
+            said = set(norm(it["transcript"])) | NUMBER_WORDS
+            ops = difflib.SequenceMatcher(a=bare(w), b=bare(y), autojunk=False).get_opcodes()
+            moved = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in ops if op != "equal")
+            ok = (set(norm(w)) <= said | {x for x in norm(w) if re.search(r"\d", x)} and moved <= 3
+                  and all(re.search(rf"(?<!\w){re.escape(t)}(?!\w)", w, re.I) for t in rule.get("must", [])))
+            return w if ok else None
+        word = lambda t: re.search(rf"(?<!\w){re.escape(t)}(?!\w)", y, re.I)
+        if (bare(w) != bare(y) or nums(w) != nums(y) or it["cat"] in CC_DIGITS and (not digits(w) or digits(w) != digits(y))
+                or not all(map(word, rule.get("must", []))) or any(map(word, rule.get("must_not", [])))):
             return None
-        if it["cat"] in CC_DIGITS:
-            return w if re.search(r"\d", w) else None
-        return w if it["cat"] in CC_WRITER else y
+        lines = y.split("\n")
+        if it["cat"] == "d-list" and not (sum(bool(re.match(r"(- |\d+\. )\S", l)) for l in lines) >= 2 and all(
+                re.match(r"(- |\d+\. )\S", l) or i == 0 and l.endswith(":") for i, l in enumerate(lines))):
+            return None
+        return y
     if it["cat"] in CC_GAPS:  # what Pipeline pasted, after #155's splice: the writer's selection, or nothing
         out, sel = (res.get("output") or "").strip(), it["selection"].strip()
         if not rule["text"]:
@@ -3180,10 +3251,16 @@ def cc_target(it, res):
                      if re.search(w, it["transcript"], re.I)), None)
         return teacher_target(it | {"lang": lang}, json.dumps(j)) if act == "edit" else None
     flat = lambda s: re.sub(r"\s+", " ", s).strip().rstrip(".")
-    if it["cat"] == "e-shorter":
-        ok = len(text) <= 0.75 * len(sel) and set(norm(text)) <= set(norm(sel))
+    if it["cat"] == "e-shorter":  # shorter, and mostly the selection's words
+        ws = norm(text)
+        ok = len(text) <= 0.75 * len(sel) and sum(x in set(norm(sel)) for x in ws) >= 0.8 * len(ws)
     elif it["cat"] in ("e-bullets", "e-numbered"):
-        ok = text.count("\n") == rule["text"].strip().count("\n") and flat(text) == flat(rule["text"])
+        # The default prompt says nothing on list format and the teacher keeps a lead-in and capitals; the target is the
+        # writer's list in v7's form (items as written, as list_keeps_casing asserts), when the teacher's has its items.
+        items = lambda s: [re.sub(r"^(- |\d+\. )", "", l).strip().rstrip(".").lower() for l in s.split("\n")
+                           if re.match(r"(- |\d+\. )", l)]
+        t = ej("edit", rule["text"].strip())
+        return t if items(text) and items(text) == items(rule["text"]) and list_keeps_casing(it | {"target": t}) else None
     else:
         # A name or term: exactly. A sentence or phrase: the same words (the teacher's casing and commas).
         ok = flat(text) == flat(rule["text"]) or len(text.split()) > 3 and norm(text) == norm(rule["text"])
@@ -3198,17 +3275,23 @@ def cc_target(it, res):
     return ej(act, text, vocab, bool(j.get("remember")))
 
 
+def cc_caps(by):
+    """Rows per category in the built set: e4b-clean's count (CC_TARGET over it), a gap family's CC_GAP_SPEC keep."""
+    return ({c: CC_TARGET.get(c, len(v)) for c, v in by.items()} | dict.fromkeys(CC_GAPS, CC_GAP_KEEP)
+            | {c: s[0] for c, s in CC_GAP_SPEC.items()})
+
+
 def build_cc():
-    """OUTCC/items.jsonl: the agreed rows, each category capped at v7's count (a gap family at CC_GAP_KEEP)."""
+    """OUTCC/items.jsonl: the agreed rows, each category capped at CC_SLACK × its cc_caps count (split caps at it)."""
     by, skipped = cc_v7(), {}
-    cap = {c: len(v) for c, v in by.items()} | dict.fromkeys(CC_GAPS, CC_GAP_KEEP)
+    cap = cc_caps(by)
     rows = taught(OUTCC, skipped, cc_target)
     for it in rows:
         if it["cat"] in CC_DIGITS:
             it["digits"] = re.findall(r"\d+(?:[.:,]\d+)*", it["target"])
     kept, items = Counter(), []
     for it in rows:
-        if kept[it["cat"]] < cap[it["cat"]]:
+        if kept[it["cat"]] < round(cap[it["cat"]] * CC_SLACK_CAT.get(it["cat"], CC_SLACK)):  # split caps at the target, after its pre-pass drops
             kept[it["cat"]] += 1
             items.append(it)
     stats = json.loads((OUTCC / "teach_stats.json").read_text())
@@ -3225,7 +3308,7 @@ def build_cc():
           f"{sum(agreed.values()):6} {sum(kept.values()):5}  {1 - sum(agreed.values()) / w if w else 0:.0%}")
     personal = cc_personal()
     assert not personal or not any(personal.search(cc_text(it)) for it in items), "personal data in items"
-    build(OUTCC, level_only(items, "clean"), skipped, Path("training/manifest-e4b-clean-claude.json"))
+    build(OUTCC, level_only(items, "clean"), skipped, Path("training/manifest-e4b-clean-claude2.json"))
 
 
 def check_cc():
@@ -3236,10 +3319,26 @@ def check_cc():
     assert cc_target(d, ok | {"output": " The van is ready."}) is None  # the opener "so" dropped
     assert cc_target(d, ok | {"rejectedBy": "length"}) is None
     n = {"cat": "d-numgroup", "transcript": "we got four forty six votes", "rule": {"target": "We got 446 votes."}}
-    assert cc_target(n, ok | {"output": "We got four forty six votes."}) == "We got 446 votes."
-    assert cc_target(n, ok | {"output": "We got four forty six new votes."}) is None
+    assert cc_target(n, ok | {"output": "We got 446 votes."}) == "We got 446 votes."
+    assert cc_target(n, ok | {"output": "We got four forty six votes."}) is None  # the digits must agree
+    assert cc_target(n, ok | {"output": "We got 4 46 votes."}) is None
     i = {"cat": "d-instead", "transcript": "book tuesday no friday instead", "rule": {"target": "Book Friday."}}
-    assert cc_target(i, ok | {"output": "Book Friday instead."}) == "Book Friday."
+    assert cc_target(i, ok | {"output": "Book Friday instead."}) is None  # no writer-target exception any more
+    assert cc_target(i, ok | {"output": "Book Friday."}) == "Book Friday."
+    li = {"cat": "d-list", "transcript": "groceries bullet point milk bullet point eggs", "rule": {"target": "Groceries:\n- milk\n- eggs"}}
+    assert cc_target(li, ok | {"output": "Groceries:\n- milk\n- eggs"})
+    assert cc_target(li, ok | {"output": "Groceries: milk, eggs"}) is None
+    k = {"cat": "d-lookalike-keep", "transcript": "bring the basket", "rule": {"target": "Bring the basket.", "must": ["basket"],
+                                                                             "must_not": ["Baskit"]}}
+    assert cc_target(k, ok | {"output": "Bring the basket."}) and cc_target(k, ok | {"output": "Bring the Baskit."}) is None
+    row = {"transcript": "bring the basket", "screen": "Baskit: shipping update for the order " * 6, "app": "Mail", "window": "Inbox",
+           "target": "Bring the basket.", "must_contain": ["basket"], "must_not_contain": ["Baskit"]}
+    assert cc_item("d-lookalike-keep", "d", "short", row, 1)["rule"]["must_not"] == ["Baskit"]
+    assert cc_item("d-lookalike-keep", "d", "short", row | {"must_not_contain": ["Basket"]}, 1) is None  # not on screen
+    assert cc_item("d-names-screen-fix", "d", "short", row | {"must_contain": ["Baskit"], "must_not_contain": [],
+                                                              "target": "Bring the Baskit."}, 1)
+    assert cc_item("d-names-screen-fix", "d", "short", row | {"must_contain": ["Basquet"], "must_not_contain": [],
+                                                              "target": "Bring the Basquet."}, 1) is None  # not on screen
     m = {"cat": "d-num", "transcript": "retry three times", "rule": {"target": "Retry three times."}}
     assert cc_target(m, ok | {"output": "Retry 3 times."}) == "Retry 3 times."
     assert cc_target(m, ok | {"output": "Retry."}) is None
@@ -3276,6 +3375,15 @@ def check_cc():
     assert cc_target(a, {"label": "Edited", "output": sel + " " + sel + " on Saturday"}) is None
     assert cc_item("e-change-absent", "e", "none", {"selection": sel, "utterance": "change two to three", "x_said": "two",
                                                     "x_selection": None, "y_written": "three"}, 3) is None  # X is there
+    a = {"cat": "d-article-keep", "transcript": "i think the most of them uh came", "rule": {
+        "target": "I think the most of them came.", "must": ["the most of"], "must_not": []}}
+    assert cc_target(a, ok | {"output": "I think most of them came."}) == "I think the most of them came."
+    assert cc_target(a | {"rule": a["rule"] | {"target": "I think the most of them all came."}},
+                     ok | {"output": "I think most of them came."}) is None  # "all" isn't in the transcript
+    b = {"cat": "e-bullets", "transcript": "bullet these", "selection": "Bring milk, eggs and bread.",
+         "rule": {"action": "edit", "text": "- milk\n- eggs\n- bread"}}
+    assert cc_target(b, {"reply": ej("edit", "Bring:\n- Milk\n- Eggs\n- Bread")}) == ej("edit", "- milk\n- eggs\n- bread")
+    assert cc_target(b, {"reply": ej("edit", "Bring:\n- Milk\n- Eggs")}) is None
     print("cc check ok")
 
 
@@ -3490,10 +3598,11 @@ def build(out, items, skipped, manifest):
          "contaminationRejected": rejected} | ({"skipped": skipped} if skipped else {}), indent=2) + "\n")
 
 
-def split(out, samples, as_said=False, level_copies=1, level=None):
+def split(out, samples, as_said=False, level_copies=1, level=None, caps=None):
     """out/data/{train,valid}.jsonl from out/rendered.jsonl, dropping rows the pre-pass doesn't match; with `as_said`
     (split7, #126), names with nothing in the prompt to fix them toward stay as heard (keep_heard_row). `level`
-    (#156): a per-level set, which fails on any row that isn't that level's prompt (level_leak)."""
+    (#156): a per-level set, which fails on any row that isn't that level's prompt (level_leak). `caps`: at most that
+    many rows per category, after the pre-pass drops (items.jsonl's order)."""
     items = {i["id"]: i for i in jl(out / "items.jsonl")}
     cats = {k: i.get("baseCat", i["cat"]) for k, i in items.items()}  # a level row (#96) is checked like its base
     rows, dropped, heard = [], {}, Counter()
@@ -3505,6 +3614,9 @@ def split(out, samples, as_said=False, level_copies=1, level=None):
             kept = keep_heard_row(row) if as_said and cats[row["id"]] in KEEP_HEARD_CATS else row
             heard[cats[row["id"]]] += kept != row
             rows.append(kept)
+    if caps:
+        n = Counter()
+        rows = [r for r in rows if (n.update([cats[r["id"]]]) or n[cats[r["id"]]] <= caps.get(cats[r["id"]], 10 ** 9))]
     if as_said:
         print(f"split: names kept as heard {+heard}", file=sys.stderr)
     print(f"split: {len(rows)} rows, dropped for pre-pass mismatch: {dropped}", file=sys.stderr)
@@ -3589,7 +3701,7 @@ def main(cmd):
     elif cmd == "build-cc":
         build_cc()
     elif cmd == "split-cc":
-        split(OUTCC, Path("training/samples-e4b-clean-claude.jsonl"), as_said=True, level="clean")
+        split(OUTCC, Path("training/samples-e4b-clean-claude2.jsonl"), as_said=True, level="clean", caps=cc_caps(cc_v7()))
     elif cmd == "split-e4b-clean":
         split(LEVEL_OUT["clean"], Path("training/samples-e4b-clean.jsonl"), as_said=True, level="clean")
     elif cmd == "heldout":
