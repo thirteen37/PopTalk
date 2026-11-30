@@ -16,8 +16,9 @@ import PoptalkSpeech
 //       Dictation targets get Pipeline.spokenNumbers too, so they keep the digits the model sees (#59).
 //   teach --model ID          {id, messages} → {id, output}   (in-process MLX, greedy, like the app)
 //   pipeline --model ID       {id, transcript, selection?, context?, vocabulary?, cleanup?} → {id, label, output, reply?, rejectedBy?}
-//       --model claude-cli:MODEL [--cache DIR] [--batch 25] [--jobs 4] [--max-batches N]: Claude through `claude -p`
-//       in batches, with E4B's prompts (ClaudeTeacher.swift, #133); --max-batches caps the calls for a dry run.
+//       --model claude-cli:MODEL [--cache DIR] [--batch 25] [--jobs 4] [--max-batches N] [--prompts default]: Claude
+//       through `claude -p` in batches, with E4B's prompts, or with --prompts default the adapters' (ClaudeTeacher.swift,
+//       #133, #156); --max-batches caps the calls for a dry run.
 //       The app's Pipeline end to end with the model's own prompts (E4B: its dictation prompt, D, and edit prompt) and
 //       guards; `rejectedBy` names the guard that made a dictation reply a raw fallback (E2B v6 teacher, #103).
 //       `cleanup` dictates at that level (#96): the tag, and for E4B Prompts.e4bLevelRules; clean or absent is as before.
