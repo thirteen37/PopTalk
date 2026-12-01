@@ -45,3 +45,30 @@ from the screen in edits).
 
 E4B over E2B on the same data: d +5, h +1, s +2, the same e and l, and one fewer replay fallback, at about 1.7× the
 latency.
+
+## claude3 on E2B: the contrastive name pairs
+
+Runs of 2026-12-01 (18:10–18:30), one build, back to back with v7 and E2B claude2. claude3 is claude2's data plus 193
+swap/keep pairs (386 rows) and 79 e-name-pick edit rows. Probe threshold fitted first (fpr5 −3.50; held-out P/R
+1.00/0.52).
+
+| | d | e | l | s | h | edit guard overrides | Replay raw fallbacks |
+|---|---|---|---|---|---|---|---|
+| v7 | 106 | 27 | 17 | 43 | 85 | 0 | 8 |
+| E2B claude2 | 103 | 28 | 19 | 44 | 81 | 0 | 2 |
+| E2B claude3 | 105 | 26 | 18 | 45 | 80 | 12 | 3 |
+
+It doesn't fix what it targeted:
+
+- d-meal-prep: still "meal prep project". d-num-group-at-three-thirty: still "three thirty".
+- h-d-names-8: claude2 kept "Reese"; claude3 swaps it to **Grzegorz**, a different name on the screen, where v7 writes
+  "Rhys". A wrong-name swap is a worse error than keeping the word as said.
+- h-d-names-9: still "Soren" where the screen has "Søren". h-d-names-11 drops "Mahina" in 2 of 3 runs (was 3/3).
+- Edits: e −2 (three regressions), and the edit guard overrides the model's action 12 times, against 0 for the other
+  two, so the e-name-pick rows pushed edits toward changes the guard must undo.
+
+Against claude2 it gains d-fmt-quote-mention, at-one-twenty, lookalike-keep-cinder and h-d-correction-3, which is within
+seed noise for d. Net: no better than claude2 and worse on edits, so the same data isn't worth an E4B run.
+
+The pairs taught "a screen name can replace a spoken word" more firmly than "only the one that sounds like it": the
+model now swaps to the wrong screen name. v7 gets names-8, names-9 and meal-prep right on its older data.
