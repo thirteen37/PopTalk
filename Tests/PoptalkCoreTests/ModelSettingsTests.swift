@@ -43,6 +43,7 @@ private func tempDir(_ files: [String: String]) -> URL {
 @Test func bundledFineTuneRunsOnBaseE2B() {
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..")
     #expect(ModelSettings.adapter(ModelSettings.fineTune, roots: [repo])?.base == ModelSettings.e2b)
+    #expect(ModelSettings.adapter(ModelSettings.e4bFineTune, roots: [repo])?.base == ModelSettings.e4b)
 }
 
 // Saved LM Studio ids move to the LM Studio fields; MLX keeps its defaults.
@@ -118,7 +119,8 @@ private func tempDir(_ files: [String: String]) -> URL {
 }
 
 @Test func modelNames() {
-    #expect(ModelSettings.knownMLXModels.map(\.id) == [ModelSettings.fineTune, ModelSettings.e4b])
+    #expect(ModelSettings.knownMLXModels.map(\.id) == [ModelSettings.fineTune, ModelSettings.e4bFineTune, ModelSettings.e4b])
+    #expect(ModelSettings.displayName(ModelSettings.e4bFineTune) == "Gemma 4 E4B · PopTalk fine-tune")
     #expect(ModelSettings.displayName(ModelSettings.fineTune) == "Gemma 4 E2B · PopTalk fine-tune")
     #expect(ModelSettings.displayName(ModelSettings.e4b) == "Gemma 4 E4B")
     // Others: the folder or Hugging Face repo name.

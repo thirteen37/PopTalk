@@ -8,6 +8,8 @@ public enum ModelSettings {
     /// on `e2b` at load, trained on `Prompts.dictationSystem` / `editSystem`. Relative: see `adapter(_:roots:)`.
     public static let fineTune = "adapters/gemma-4-e2b-poptalk-v7"
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
+    /// The E4B fine-tune on all-Claude data (#156): fewer raw fallbacks than v7 on real history, slower.
+    public static let e4bFineTune = "adapters/gemma-4-e4b-poptalk-clean-claude2"
 
     /// `e2b` or `e4b` for that model at any MLX quant (`-4bit`, `-8bit`, `-bf16`, and the QAT builds
     /// `gemma-4-E2B-it-qat-4bit` etc.; #161), else nil: the quants share the text-only copy, the registry's settings
@@ -24,6 +26,7 @@ public enum ModelSettings {
     /// The MLX models offered by name in Settings; any other id is "Custom".
     public static let knownMLXModels: [(id: String, name: String)] = [
         (fineTune, "Gemma 4 E2B · PopTalk fine-tune"),
+        (e4bFineTune, "Gemma 4 E4B · PopTalk fine-tune"),
         (e4b, "Gemma 4 E4B"),
     ]
 
