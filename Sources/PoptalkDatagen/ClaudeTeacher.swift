@@ -2,7 +2,7 @@ import Foundation
 import PoptalkCore
 
 // `pipeline --model claude-cli:MODEL` (#133): the training-data teacher through the Claude Code CLI (`claude -p`, the
-// owner's login; no API key), in batches (TeacherBatch). Rows run through the app's Pipeline with E4B's prompts and
+// owner's login; no API key), in batches (TeacherBatch). Rows run through the app's Pipeline with E4B's prompts (--prompts default: the adapters') and
 // guards, as the E4B teacher's do; only the completion is Claude's. Rounds: run every row with replies from the cache;
 // each model call a row still needs is a miss; answer the misses in batches into the cache; repeat until no misses (a
 // follow-up call or a rejected reply gets another round). Rows still unanswered come out as label "error".
@@ -94,6 +94,9 @@ func claudeRun(model: String) -> TeacherBatch.Run {
     let size = opt("--batch").flatMap(Int.init) ?? 25, jobs = opt("--jobs").flatMap(Int.init) ?? 4
     var budget = opt("--max-batches").flatMap(Int.init)  // a dry run: at most this many calls in all
     var outs: [String: PipelineOut] = [:]
+    // --prompts default (#156): the prompts the adapters train and run on (Prompts.dictationSystem / editSystem), as
+    // any non-E4B id gets them; E2B's id, so no adapter-only step (term recasing) runs that `render` doesn't. Else E4B's.
+    let pipelineModel = opt("--prompts") == "default" ? ModelSettings.e2b : ModelSettings.e4b
     for round in 1...5 {
         let misses = Misses()
         for it in items where outs[it.id] == nil {
@@ -105,7 +108,7 @@ func claudeRun(model: String) -> TeacherBatch.Run {
                 misses.add(c)
                 throw TeacherMiss()
             }
-            let out = try await runPipeline(it, model: ModelSettings.e4b, complete: complete)
+            let out = try await runPipeline(it, model: pipelineModel, complete: complete)
             if misses.count == before { outs[it.id] = out }
         }
         let todo = misses.all

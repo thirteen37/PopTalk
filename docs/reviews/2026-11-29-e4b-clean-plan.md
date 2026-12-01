@@ -271,10 +271,58 @@ The dry call is the category's first call, in its most common bucket. Output siz
 ### Rebuild or top up (no GPU)
 
 ```
-CC_JOBS=6 zsh training/make_data_e4b_clean_claude.zsh
+CC_JOBS=6 zsh training/make_data_e4b_clean_claude2.zsh
 ```
 
 A rerun with every reply cached makes no Claude calls: it rebuilds, renders, splits and syncs the config's iters. To top up a short category, raise its `CC_OVER_CAT` and rerun; only the missing calls are made. A usage or rate limit stops the writer cleanly, and the next rerun resumes from the saved files.
+
+The code now builds e4b-clean-claude2 (next section). e4b-clean-claude itself is commit df58c77's `make_data_e4b_clean_claude.zsh`.
+
+## e4b-clean-claude2 (2026-11-30): built, ready to train
+
+**Why:** e4b-clean-claude won the history replay (1 raw fallback, against 8 for v7 and 9 for e4b-clean), but on the bench it lost to e4b-clean on number grouping, names from the screen, a spoken list, a "never mind" cancel and an article kept as said. The rows below were written from those area names only. No bench or held-out case was read.
+
+**What changed** (gen.py "E4B Clean, all Claude-written"; `training/make_data_e4b_clean_claude2.zsh`):
+- **Teacher on the adapters' default prompts.** The new `PoptalkDatagen pipeline … --prompts default` runs it on E2B's id, which gets `Prompts.dictationSystem` / `editSystem`; the old setup used E4B's GEPA prompts. The d-numgroup / d-instead writer-target exceptions are gone. d-numgroup now needs the teacher's digit groups to equal the writer's.
+- **Two checked writer-target rules,** because the default prompt is silent on, or against, a convention the data has to teach:
+  - e-bullets / e-numbered: the teacher's list items, ignoring case and any lead-in, must equal the writer's. The target is the writer's v7-style list, and `list_keeps_casing` must pass.
+  - d-article-keep / d-homophone-keep: the writer's target may use only the transcript's words, and the teacher's may differ from it in at most 3 words.
+- **e-shorter's check:** at least 80% of the teacher's words must come from the selection; before, every word had to.
+- **Top-ups:** every category was topped up to e4b-clean's count, and d-list was raised to 200.
+  - New rows come from raised `CC_OVER_CAT` values.
+  - Short replies now dedupe per screen, as v7 did.
+  - build-cc keeps `CC_SLACK` (1.3×, and 3.5× for d-keep-marks) of each target.
+  - split caps each category at its target after its pre-pass check.
+- **New families,** each with `must_contain` / `must_not_contain` words checked on both the writer's and the teacher's output:
+
+  | Family | Rows | What it teaches |
+  |---|---|---|
+  | d-names-screen-fix | 110 | names misheard, fixed to the screen's spelling |
+  | d-lookalike-keep | 80 | a screen look-alike that must not replace the word as said |
+  | d-cancel-cue | 80 | "never mind", "scratch that" and similar cancels |
+  | d-article-keep | 80 | articles and small words kept as said |
+
+**Claude:**
+- Writer: 243 new calls, $35.36. The other 2,066 calls are e4b-clean-claude's, cloned.
+- Teacher: 870 batch calls, $110.55. It's a full rerun, because the prompt changed.
+- No rate limits were hit.
+
+**Result:**
+- 16,592 rows: 15,929 train and 663 valid, 6,368 iters.
+- Every category is at e4b-clean's count or above, except d-multi-screen at 143 of 146.
+- Personal-data matches in the built data: 0.
+- `training/lora-e4b-clean-claude2.yaml` uses the 4-bit base, lora-e4b-clean-claude's recipe, and adapter_path `training/out/adapters-e4b-clean-claude2`.
+
+Drop rates under the default-prompt teacher, from rows written to rows agreed:
+- d-numgroup: 30% (471 agreed, 463 kept).
+- d-homophone-keep: 1% under its rule; 48% before the rule.
+- d-article-keep: 5% under its rule.
+- d-instead: 37%. The teacher keeps "instead".
+- d-cancel 38%, d-cancel-cue 55%, e-change-absent 46%.
+- e-shorter 33%, e-insert-before 31%, e-replace-bare / e-replace-tense / e-translate / d-numgroup 30%.
+- Most other categories: 3–25%.
+
+**Train** (GPU, ~2.5 h): `uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude2.yaml`, then bench and replay back to back with e4b-clean-claude and v7.
 
 ## Ship bar
 
