@@ -324,6 +324,31 @@ Drop rates under the default-prompt teacher, from rows written to rows agreed:
 
 **Train** (GPU, ~2.5 h): `uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude2.yaml`, then bench and replay back to back with e4b-clean-claude and v7.
 
+## e4b-clean-claude3 (2026-12-01): built, ready to train
+
+**Why:** e4b-clean-claude2 fails screen-name cases that v7 passes. It keeps a heard common name when the screen shows the person. It takes only half of a multi-word project name's casing. On "fix the name" it picks a different screen term instead of the one that sounds like the selection. The data had swap rows and keep rows, but no pair that shows the rule between them.
+
+**What changed** (gen.py "e4b-clean-claude3" section; `training/make_data_e4b_clean_claude3.zsh`). The data is claude2's train and valid as built, plus two families from the same writer prompt and the same default-prompt teacher:
+- **d-name-contrast:** pairs that share one transcript over two screens.
+  - Swap: the screen shows the entity the sentence means, and the target writes its exact spelling with full casing (checked case-sensitively).
+  - Keep: the screen has an unrelated look-alike, and the target keeps the word as heard.
+  - A pair is dropped whole if either half fails the writer checks, the teacher or the pre-pass. It lands whole in train or in valid.
+- **e-name-pick:** "fix the name" on a misheard term. The screen has 2–4 terms and the target is `correct` with the one that sounds like the selection, exactly.
+
+**Result:**
+
+| Family | Written | Brief | Contaminated | To teacher | Kept |
+|---|---|---|---|---|---|
+| d-name-contrast (pairs) | 260 | 7 | 11 | 242 | 193 (386 rows) |
+| e-name-pick | 100 | 8 | 8 (+1 dup) | 83 | 79 |
+
+- Teacher agreement: d-name-contrast 426 of 484 rows (88%), 193 of 242 pairs whole (80%). e-name-pick 81 of 83 (2 more were dropped for a bench or held-out phrase).
+- Claude cost: writer 81 calls, $16.61; teacher 24 batch calls, $4.19.
+- Data: 16,375 train and 682 valid. 11 of 272 new pairs and rows went to valid. lora-e4b-clean-claude3.yaml has 6,548 iters.
+- Personal-data matches: 0.
+
+**Train** (GPU): `uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude3.yaml`, then bench and replay back to back with e4b-clean-claude2 and v7.
+
 ## Ship bar
 
 - **Model:** see the header of `training/lora-e4b-clean.yaml`. In short:

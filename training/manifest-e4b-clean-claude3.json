@@ -1,0 +1,19 @@
+{
+  "items": 465,
+  "byCategory": {
+    "d-name-contrast": 386,
+    "e-name-pick": 79
+  },
+  "contaminationRejected": {},
+  "base": "e4b-clean-claude2",
+  "split": {
+    "newRows": {
+      "d-name-contrast": 386,
+      "e-name-pick": 79
+    },
+    "prepassDropped": {},
+    "validGroups": 11,
+    "train": 16375,
+    "valid": 682
+  }
+}
