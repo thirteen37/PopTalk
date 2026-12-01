@@ -127,13 +127,13 @@ import Testing
 // detection) and "3.30pm" (sim ~0) for "PopTalk". Only the span that sounds like the term is replaced.
 @Test func applyBoostsKeepsOnlyPlausibleSpans() {
     let terms = Pipeline.boostTerms(saved: [VocabTerm(text: "PopTalk")], context: ScreenSnapshot(), fromScreen: false)
-    #expect(Pipeline.applyBoosts("Send the Pop Talk build to Uzai at 3.30pm",
+    #expect(Pipeline.applyBoosts("Send the Pop Talk build to Pria at 3.30pm",
                                  [(span: "Pop Talk build", term: "PopTalk"), (span: "3.30pm", term: "PopTalk")], terms: terms)
-        == "Send the PopTalk build to Uzai at 3.30pm")
+        == "Send the PopTalk build to Pria at 3.30pm")
     // Neighbours on both sides survive; a dissimilar span is left alone.
     #expect(Pipeline.applyBoosts("ask the pop talk team", [(span: "the pop talk team", term: "PopTalk")], terms: terms)
         == "ask the PopTalk team")
-    #expect(Pipeline.applyBoosts("send it to Uzai", [(span: "Uzai", term: "PopTalk")], terms: terms) == "send it to Uzai")
+    #expect(Pipeline.applyBoosts("send it to Pria", [(span: "Pria", term: "PopTalk")], terms: terms) == "send it to Pria")
     // Once per heard occurrence: two spans, two replacements; whole words only.
     #expect(Pipeline.applyBoosts("pop talk talking, then pop talk",
                                  [(span: "pop talk", term: "PopTalk"), (span: "pop talk", term: "PopTalk")], terms: terms)
@@ -172,10 +172,10 @@ import Testing
 // #70: "3.30pm" → "PopTalk" was invisible to boost broken: raw "3 30pm" never matched "three thirty pm", so a
 // wrong word turned into a different wrong word counted as neither fixed nor broken.
 @Test func boostChangesCountWrongWordsBoostingMadeDifferentlyWrong() {
-    let ref = "Send the PopTalk build to Yu-Xi at three thirty pm", raw = "Send the Pop Talk build to Uzai at 3.30pm"
-    let c = SpeechMetrics.boostChanges(reference: ref, raw: raw, boosted: "Send the PopTalk to Uzai at PopTalk")
+    let ref = "Send the PopTalk build to Priya at three thirty pm", raw = "Send the Pop Talk build to Pria at 3.30pm"
+    let c = SpeechMetrics.boostChanges(reference: ref, raw: raw, boosted: "Send the PopTalk to Pria at PopTalk")
     #expect(c.fixed == 1 && c.broken == 2)  // fixed poptalk; broke build and the time
-    let ok = SpeechMetrics.boostChanges(reference: ref, raw: raw, boosted: "Send the PopTalk build to Uzai at 3.30pm")
+    let ok = SpeechMetrics.boostChanges(reference: ref, raw: raw, boosted: "Send the PopTalk build to Pria at 3.30pm")
     #expect(ok.fixed == 1 && ok.broken == 0)
 }
 
