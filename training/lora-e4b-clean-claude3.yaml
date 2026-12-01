@@ -1,0 +1,35 @@
+# mlx_lm.lora config for e4b-clean-claude3 (#156): lora-e4b-clean-claude2.yaml's recipe, seed, base and memory, on
+# make_data_e4b_clean_claude3.zsh's data: claude2's rows plus contrastive screen-name rows (d-name-contrast pairs,
+# e-name-pick). A/B against e4b-clean-claude2 and v7.
+#   0. training/make_data_e4b_clean_claude3.zsh   no GPU (claude -p); syncs iters below
+#   1. uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude3.yaml   holds the GPU
+#   2. mkdir -p adapters/gemma-4-e4b-poptalk-clean-claude3
+#      cp training/out/adapters-e4b-clean-claude3/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e4b-poptalk-clean-claude3/
+#   3. Bench and replay back to back with e4b-clean-claude2 and v7 on one build; ship bar as lora-e4b-clean.yaml's.
+model: mlx-community/gemma-4-e4b-it-4bit
+train: true
+data: training/out/e4b-clean-claude3/data
+adapter_path: training/out/adapters-e4b-clean-claude3
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 16             # last 16 of 42 layers, as v7's 16 of 35: halves backward cost vs all layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4, as v7
+iters: 6548                # micro-batches, ~40% of an epoch (make_data_e4b_clean_claude3.zsh syncs this and the two below)
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 1637, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 3274
+val_batches: 60
+save_every: 300
+max_seq_length: 3072       # longest v6 row ~9,300 characters, about 2,300 tokens
+grad_checkpoint: true
+seed: 61
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0

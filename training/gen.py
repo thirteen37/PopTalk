@@ -20,6 +20,8 @@
                           Claude answering v7's teacher inputs, Clean rows only, in out/e4b-clean/ (make_data_e4b_clean.zsh)
   gen.py write-cc / teach-cc / build-cc / split-cc   E4B Clean, all Claude-written (#156): e4b-clean's template,
                           pool and audio rows rewritten by Claude, in out/e4b-clean-claude2/ (make_data_e4b_clean_claude2.zsh)
+  gen.py write-cc3 / teach-cc3 / build-cc3 / split-cc3   e4b-clean-claude2 plus contrastive screen-name rows (#156),
+                          in out/e4b-clean-claude3/ (make_data_e4b_clean_claude3.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -3044,14 +3046,20 @@ def cc_prompt(by, cat, b, k, n, nv):
 def write_cc():
     """Claude writes the rows, CC_JOBS calls at a time (default 6); each call's file is kept, so only missing ones are
     made. CC_DRY=1: only each category's first call."""
-    from concurrent.futures import ThreadPoolExecutor
-    import time
-    from contamination import BLOCK
     by = cc_v7()
     plan = cc_plan(by)
     if os.environ.get("CC_DRY"):
         plan = [p for p in plan if p[2] == 0 and p[1] == max(Counter(cc_bucket(it) for it in by[p[0]]).items(), key=lambda x: x[1])[0]]
-    path = lambda p: OUTCC / "write" / f"{p[0]}-{p[1]}-{p[2]:02}.json"
+    cc_write(OUTCC, plan, lambda p: cc_prompt(by, *p))
+
+
+def cc_write(out, plan, prompt):
+    """The writer calls of `plan` ([(cat, bucket, k, rows, …)]) not made yet, each one's rows in
+    out/write/<cat>-<bucket>-NN.json and its token counts in out/write/usage.jsonl."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from contamination import BLOCK
+    path = lambda p: out / "write" / f"{p[0]}-{p[1]}-{p[2]:02}.json"
     todo = [p for p in plan if not path(p).exists()]
     print(f"write-cc: {len(plan)} calls planned for {sum(p[3] for p in plan)} rows, {len(todo)} to make", file=sys.stderr)
     system = CC_SYSTEM.replace("{block}", ", ".join(BLOCK))
@@ -3062,9 +3070,9 @@ def write_cc():
                 return
             try:
                 u = {}
-                rows = claude_json(system, cc_prompt(by, *p), u)["rows"]
+                rows = claude_json(system, prompt(p), u)["rows"]
                 write(path(p), rows)
-                with open(OUTCC / "write" / "usage.jsonl", "a") as f:
+                with open(out / "write" / "usage.jsonl", "a") as f:
                     f.write(json.dumps({"call": path(p).stem, "rows": p[3]} | u) + "\n")
                 return
             except (RuntimeError, ValueError, KeyError, AttributeError, subprocess.TimeoutExpired) as e:
@@ -3387,6 +3395,261 @@ def check_cc():
     print("cc check ok")
 
 
+# ---------- e4b-clean-claude3: screen names by contrast (#156) ----------
+# e4b-clean-claude2 kept a heard common name with the person on screen, took only half a multi-word project name's
+# casing, and on "fix the name" picked a screen term other than the one that sounds like the selection. Swap rows and
+# keep rows were there; the rule between them wasn't. claude3 is claude2's data (as built) plus two Claude-written
+# families, through the same writer prompt and default-prompt teacher (make_data_e4b_clean_claude3.zsh):
+#   d-name-contrast  pairs: one transcript over two screens. Swap: the screen shows what the sentence means, and the
+#                    target takes its exact spelling and full casing. Keep: the screen's look-alike is something else,
+#                    and the word stays as said. A pair is kept or dropped whole (writer checks, teacher, pre-pass), and
+#                    lands whole in train or valid.
+#   e-name-pick      "fix the name" on a misheard term over a screen of 2 to 4 terms: correct to the one that sounds
+#                    like the selection.
+OUTCC3 = OUTCC.parent / "e4b-clean-claude3"
+CC3_SPEC = {"d-name-contrast": (260, {"short": 6, "long": 3}), "e-name-pick": (100, {"short": 12, "long": 5})}  # written, per call
+CC3_KINDS = ["a person's first name heard as a more common spelling (the screen spells it another way)",
+             "a multi-word project or initiative name heard in lowercase (the screen capitalises every word)",
+             "a product or app name heard as ordinary words or split in two",
+             "a name heard as a near-homophone common word",
+             "a chat channel, repository or team name heard as plain words",
+             "a surname or a full name with an unusual spelling"]
+CC3_NOTES = {
+    "d-name-contrast": """Write {n} PAIRS. Each pair is one dictation transcript of 8 to 30 words, as a recognizer \
+writes it (lowercase with no punctuation, or sentence case with commas), containing a name-like word or phrase heard \
+misspelled or lowercased ("said", exactly as in the transcript). The same transcript goes over two different screens:
+- "swap": the screen shows the entity the sentence refers to, in a role that fits it: a person in an "Assigned to", \
+"From", "cc", reviewer or chat-author line; a project, product, repository or channel name in a tracker, sidebar or \
+header. "screen_term" is its exact spelling there. The target writes screen_term exactly: its spelling and full \
+casing, every word of a multi-word name.
+- "keep": another screen, with a look-alike ("lookalike", exactly as on that screen) that has nothing to do with the \
+sentence's sense: the sentence uses the ordinary word ("the cedar fence" while the screen lists a vendor "Cedr"), \
+or the screen term is a different kind of thing (a product, shop or place where the sentence means a person, or \
+another person in an unrelated thread). The target keeps "said" as heard, capitalised only as normal writing would.
+The two targets are otherwise the same cleanup of the transcript: fillers out, punctuation and capitals added, \
+nothing else changed. Kinds for this call (vary across the pairs): {kinds}. Every pair uses its own invented names.""",
+    "e-name-pick": """Write {n} rows. The user selected a name or term in their text that the recognizer misheard \
+("selection": just that term, 1 to 3 words, misspelled, split or a sound-alike) and asks to fix it without saying \
+the right name ("the name is wrong, fix it", "fix that name", "that's misspelled", "wrong name", "correct the name \
+please"; vary it). The screen shows 2 to 4 names or terms of the same kind (people in a thread, projects in a \
+tracker, products in a list, channels in a sidebar). Exactly one, "right", sounds like the selection; the others \
+("distractors") are plausible there but sound different. In about half the rows a distractor is more prominent than \
+right (the latest message, the header, the first item). The answer is action "correct" with text = right, exactly \
+as on screen. Kinds for this call: {kinds}.""",
+}
+CC3_SCHEMA = {
+    "d-name-contrast": '{"transcript": "...", "said": "...", "swap": {"app": "...", "window": "...", "screen": "...", '
+                       '"screen_term": "...", "target": "..."}, "keep": {"app": "...", "window": "...", "screen": "...", '
+                       '"lookalike": "...", "target": "..."}}',
+    "e-name-pick": '{"selection": "...", "utterance": "...", "app": "...", "window": "...", "screen": "...", '
+                   '"right": "...", "distractors": ["...", "..."]}',
+}
+
+
+def cc3_plan():
+    """[(cat, bucket, k, rows)]: each family's written rows (pairs for d-name-contrast), half on short screens."""
+    plan = []
+    for cat, (n, size) in CC3_SPEC.items():
+        for b in size:
+            m = n // len(size)
+            plan += [(cat, b, k, min(size[b], m - k * size[b])) for k in range(-(-m // size[b]))]
+    return plan
+
+
+def cc3_prompt(p):
+    cat, b, k, n = p
+    r = R(f"cc3-{cat}-{b}-{k}")
+    lo, hi = CC_LEN[b]
+    screen = CC_SCREEN[b].format(lo=lo, hi=hi).replace("Each row has a screen", "Each screen is")
+    return (f"Category {cat}: {CC3_NOTES[cat].format(n=n, kinds='; '.join(r.sample(CC3_KINDS, 3)))}\n\nTopics for this "
+            f"call: {', '.join(r.sample(V10_TOPICS, 3))}, and anything else that fits.\n{screen}\n\n"
+            f"Each {'pair' if cat == 'd-name-contrast' else 'row'}: {CC3_SCHEMA[cat]}")
+
+
+def cc3_has(text, w, case):
+    return re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, 0 if case else re.I)
+
+
+def cc3_terms_ok(y, rule):
+    """`y` has every `must` term in exactly its casing, every `said` term in any casing (a sentence start), and no
+    `must_not` term: in any casing, or in exactly its own when it differs from a kept term only in case."""
+    kept = [w.lower() for w in rule.get("must", []) + rule.get("said", [])]
+    return (all(cc3_has(y, w, True) for w in rule.get("must", [])) and all(cc3_has(y, w, False) for w in rule.get("said", []))
+            and not any(cc3_has(y, w, w.lower() in kept) for w in rule.get("must_not", [])))
+
+
+def cc3_ctx(b, o):
+    """A half's or row's screen as an item context, or None when its length is off (at most 3,000 characters, all of
+    it inside Prompts.window's clip)."""
+    s = lambda k: o.get(k).strip() if isinstance(o.get(k), str) else ""
+    lo, hi = CC_LEN[b]
+    return ({"appName": s("app"), "windowTitle": s("window"), "text": s("screen")}
+            if lo * 0.6 <= len(s("screen")) <= min(hi * 1.5, 3000) else None)
+
+
+def cc3_items(cat, b, row, k):
+    """A written pair as its two teacher inputs, or a written e-name-pick row as one; None if it breaks the brief."""
+    row = row if isinstance(row, dict) else {}
+    s = lambda o, key: o.get(key).strip() if isinstance(o, dict) and isinstance(o.get(key), str) else ""
+    if cat == "e-name-pick":
+        sel, u, right, ctx = s(row, "selection"), s(row, "utterance"), s(row, "right"), cc3_ctx(b, row)
+        ds = [d.strip() for d in row.get("distractors") or [] if isinstance(d, str) and d.strip()]
+        ok = (ctx and sel and u and right and 1 <= len(ds) <= 3 and len(sel.split()) <= 3 and right != sel
+              and right.lower() not in {d.lower() for d in ds} and right in ctx["text"] and all(d in ctx["text"] for d in ds)
+              and not any(cc3_has(u, w, False) for w in [right] + ds))
+        return [{"id": f"{cat}-cc3-{k}", "cat": cat, "transcript": u, "selection": sel, "context": ctx,
+                 "rule": {"action": "correct", "text": right}}] if ok else None
+    t, said = s(row, "transcript"), s(row, "said")
+    sw, kp = row.get("swap"), row.get("keep")
+    term, look, ys, yk = s(sw, "screen_term"), s(kp, "lookalike"), s(sw, "target"), s(kp, "target")
+    cs, ck = cc3_ctx(b, sw or {}), cc3_ctx(b, kp or {})
+    swap = {"target": ys, "must": [term], "must_not": [said]}
+    keep = {"target": yk, "said": [said], "must_not": [look]}
+    # Over Pipeline.shortDictationWords (5) words, or the prompt has no screen. The heard form isn't on the swap screen
+    # (unless only its casing differs), and the right one isn't in the transcript.
+    ok = (cs and ck and t and said and term and look and ys and yk and len(t) <= 800 and len(t.split()) >= 7
+          and term != said and look != said and cc3_has(t, said, False) and not cc3_has(t, term, True)
+          and term in cs["text"] and look in ck["text"]
+          and (said.lower() == term.lower() or not cc3_has(cs["text"], said, False))
+          and cc3_terms_ok(ys, swap) and cc3_terms_ok(yk, keep))
+    base = {"cat": cat, "transcript": t, "pair": f"{cat}-cc3-{k}"}
+    return [base | {"id": f"{cat}-cc3-{k}-swap", "context": cs, "rule": swap},
+            base | {"id": f"{cat}-cc3-{k}-keep", "context": ck, "rule": keep}] if ok else None
+
+
+def teach_cc3():
+    """OUTCC3/teach.jsonl: written pairs and rows that keep the brief, not personal, deduped, not contaminated; a pair
+    goes whole or not at all. Counts per family in OUTCC3/teach_stats.json (pairs for d-name-contrast)."""
+    checker, out, seen, personal, stats = Checker(), [], set(), cc_personal(), {}
+    for f in sorted((OUTCC3 / "write").glob("*.json")):
+        cat, b, _ = f.stem.rsplit("-", 2)
+        st = stats.setdefault(cat, Counter())
+        for i, row in enumerate(jl(f)):
+            st["written"] += 1
+            its = cc3_items(cat, b, row, f"{f.stem}-{i}")
+            if not its:
+                st["brief"] += 1
+            elif personal and personal.search(cc_text(row)):
+                st["personal"] += 1
+            elif (key := (its[0]["transcript"].lower(), (its[0].get("selection") or "").lower())) in seen:
+                st["duplicate"] += 1
+            elif any(checker.reason(it | {"target": it["rule"].get("target") or it["rule"]["text"]}) for it in its):
+                st["contaminated"] += 1
+            else:
+                seen.add(key)
+                out += its
+    level_only(out, "clean")
+    write(OUTCC3 / "teach.jsonl", out)
+    (OUTCC3 / "teach_stats.json").write_text(json.dumps({c: dict(s) for c, s in sorted(stats.items())}, indent=1) + "\n")
+
+
+def cc3_target(it, res):
+    """The teacher's reply as a target when it agrees with the writer's: cc_target's checks, then the exact term
+    (e-name-pick) or the swap / keep words in their casing (cc3_terms_ok)."""
+    rule = it["rule"]
+    if it["cat"] == "e-name-pick":
+        t = cc_target(it, res)
+        return t if t and json.loads(t)["text"] == rule["text"] else None
+    y = cc_target(it | {"rule": {"target": rule["target"]}}, res)
+    return y if y and cc3_terms_ok(y, rule) else None
+
+
+def whole_pairs(items):
+    """`items` without any pair half whose other half is missing."""
+    n = Counter(it["pair"] for it in items if it.get("pair"))
+    return [it for it in items if not it.get("pair") or n[it["pair"]] == 2]
+
+
+def build_cc3():
+    """OUTCC3/items.jsonl: the agreed rows, whole pairs only, and manifest-e4b-clean-claude3.json."""
+    skipped = {}
+    rows = whole_pairs(taught(OUTCC3, skipped, cc3_target))
+    stats = json.loads((OUTCC3 / "teach_stats.json").read_text())
+    teach, kept = Counter(it["cat"] for it in jl(OUTCC3 / "teach.jsonl")), Counter(it["cat"] for it in rows)
+    print(f"{'family':16} {'written':>7} {'brief':>5} {'dup':>4} {'contam':>6} {'teacher':>7} {'kept':>5}  drop  (pairs for d-name-contrast)")
+    for cat, s in stats.items():
+        per = 2 if cat == "d-name-contrast" else 1
+        w = s.get("written", 0)
+        print(f"{cat:16} {w:7} {s.get('brief', 0):5} {s.get('duplicate', 0):4} {s.get('contaminated', 0) + s.get('personal', 0):6} "
+              f"{teach[cat] // per:7} {kept[cat] // per:5}  {1 - kept[cat] / per / w if w else 0:.0%}")
+    personal = cc_personal()
+    assert not personal or not any(personal.search(cc_text(it)) for it in rows), "personal data in items"
+    build(OUTCC3, level_only(rows, "clean"), skipped, Path("training/manifest-e4b-clean-claude3.json"))
+
+
+def split_cc3():
+    """OUTCC3/data: e4b-clean-claude2's train and valid as built, plus the new rows that pass split's pre-pass check,
+    whole pairs only, about 4% of the pairs and rows (a pair on one side) in valid."""
+    items = {i["id"]: i for i in jl(OUTCC3 / "items.jsonl")}
+    rows, dropped = [], Counter()
+    for row in jl(OUTCC3 / "rendered.jsonl"):
+        if (why := prepass_mismatch(row, items[row["id"]]["cat"])):
+            dropped[items[row["id"]]["cat"]] += 1
+            print(f"pre-pass mismatch {row['id']}: {why}", file=sys.stderr)
+        else:
+            rows.append(row)
+    leaks = [f"{r['id']}: {why}" for r in rows if (why := level_leak(r, "clean"))]
+    assert not leaks, f"{len(leaks)} rows aren't clean prompts, e.g. {leaks[:3]}"
+    ids = {r["id"] for r in whole_pairs([items[r["id"]] for r in rows])}
+    rows = [r for r in rows if r["id"] in ids]
+    group = lambda r: items[r["id"]].get("pair") or r["id"]
+    groups = sorted({group(r) for r in rows})
+    R("split-cc3").shuffle(groups)
+    held = set(groups[:round(len(groups) * 0.04)])
+    msgs = lambda rs: [{"messages": r["messages"]} for r in rs]
+    train = jl(OUTCC / "data" / "train.jsonl") + msgs(r for r in rows if group(r) not in held)
+    valid = jl(OUTCC / "data" / "valid.jsonl") + msgs(r for r in rows if group(r) in held)
+    R("split-cc3").shuffle(train)
+    write(OUTCC3 / "data" / "train.jsonl", train)
+    write(OUTCC3 / "data" / "valid.jsonl", valid)
+    new = Counter(items[r["id"]]["cat"] for r in rows)
+    print(f"split-cc3: new rows {dict(new)}, {len(held)} of {len(groups)} pairs and rows in valid; dropped for pre-pass "
+          f"mismatch: {dict(dropped)}", file=sys.stderr)
+    m = Path("training/manifest-e4b-clean-claude3.json")
+    m.write_text(json.dumps(json.loads(m.read_text()) | {
+        "base": "e4b-clean-claude2", "split": {"newRows": dict(sorted(new.items())), "prepassDropped": dict(dropped),
+                                               "validGroups": len(held), "train": len(train), "valid": len(valid)}},
+        indent=2) + "\n")
+    R("samples-cc3").shuffle(rows)
+    Path("training/samples-e4b-clean-claude3.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows[:40]))
+
+
+def check_cc3():
+    """`gen.py check`: the claude3 families' writer and teacher checks."""
+    scr = lambda s: s + " | Sprint board, due Friday, 3 open items" * 5
+    pair = {"transcript": "can you ask jaret to look at the fern street estimate", "said": "jaret",
+            "swap": {"app": "Linear", "window": "Fern St", "screen": scr("Assigned to Jarrett Osei"), "screen_term": "Jarrett",
+                     "target": "Can you ask Jarrett to look at the Fern Street estimate?"},
+            "keep": {"app": "Safari", "window": "Shop", "screen": scr("Jarret Wines, open late"), "lookalike": "Jarret",
+                     "target": "Can you ask Jaret to look at the Fern Street estimate?"}}
+    s, k = cc3_items("d-name-contrast", "short", pair, 1)
+    assert s["pair"] == k["pair"] and s["rule"]["must"] == ["Jarrett"] and k["rule"]["must_not"] == ["Jarret"]
+    bad = lambda half, **kv: cc3_items("d-name-contrast", "short", pair | {half: pair[half] | kv}, 1)
+    assert bad("swap", target=pair["keep"]["target"]) is None  # kept the heard name
+    assert bad("swap", screen_term="Jarrod") is None  # not on the swap screen
+    assert bad("keep", target=pair["swap"]["target"].replace("Jarrett", "Jarret")) is None  # took the look-alike
+    proj = pair | {"transcript": "the blue heron rollout slipped to next week", "said": "blue heron rollout",
+                   "swap": pair["swap"] | {"screen": scr("Project: Blue Heron Rollout"), "screen_term": "Blue Heron Rollout",
+                                           "target": "The Blue Heron Rollout slipped to next week."},
+                   "keep": pair["keep"] | {"screen": scr("Blue Heron Rollout Bakery"), "lookalike": "Blue Heron Rollout Bakery",
+                                           "target": "The blue heron rollout slipped to next week."}}
+    s, _ = cc3_items("d-name-contrast", "short", proj, 2)
+    ok = {"label": "Dictated", "output": "The Blue Heron Rollout slipped to next week."}
+    assert cc3_target(s, ok) == ok["output"]
+    assert cc3_target(s, ok | {"output": "The Blue Heron rollout slipped to next week."}) is None  # half the casing
+    assert cc3_items("d-name-contrast", "short", proj | {"swap": proj["swap"] | {"target": "The Blue heron Rollout slipped to next week."}}, 2) is None
+    pick = {"selection": "carrow", "utterance": "the name is wrong, fix it", "app": "Slack", "window": "#ops",
+            "screen": scr("Marisol: shipped. Karo: on it. Delphine: thanks"), "right": "Karo", "distractors": ["Marisol", "Delphine"]}
+    (p,) = cc3_items("e-name-pick", "short", pick, 3)
+    assert cc3_target(p, {"reply": ej("correct", "Karo")}) == ej("correct", "Karo")
+    assert cc3_target(p, {"reply": ej("correct", "Marisol")}) is None
+    assert cc3_items("e-name-pick", "short", pick | {"distractors": ["Karo", "Delphine"]}, 3) is None
+    assert cc3_items("e-name-pick", "short", pick | {"utterance": "it should be Karo"}, 3) is None  # names the answer
+    assert [it["id"] for it in whole_pairs([s, p])] == [p["id"]]
+    print("cc3 check ok")
+
+
 # ---------- held-out eval ----------
 # Templates, sentences and phrasings below are used only here, never in training, so the held-out
 # set measures generalization to new wording (names and tools still come from the shared lexicon).
@@ -3650,6 +3913,7 @@ def main(cmd):
         check_v10()
         check_levels156()
         check_cc()
+        check_cc3()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -3702,6 +3966,14 @@ def main(cmd):
         build_cc()
     elif cmd == "split-cc":
         split(OUTCC, Path("training/samples-e4b-clean-claude2.jsonl"), as_said=True, level="clean", caps=cc_caps(cc_v7()))
+    elif cmd == "write-cc3":  # #156: e4b-clean-claude3, see its section
+        cc_write(OUTCC3, cc3_plan(), cc3_prompt)
+    elif cmd == "teach-cc3":
+        teach_cc3()
+    elif cmd == "build-cc3":
+        build_cc3()
+    elif cmd == "split-cc3":
+        split_cc3()
     elif cmd == "split-e4b-clean":
         split(LEVEL_OUT["clean"], Path("training/samples-e4b-clean.jsonl"), as_said=True, level="clean")
     elif cmd == "heldout":
