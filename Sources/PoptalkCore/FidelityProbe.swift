@@ -14,12 +14,13 @@ extension Pipeline {
     /// Per-adapter thresholds by adapter folder name, each fpr5 from fidelity_probe.py --adapter; others get v7's.
     /// Held-out P/R at each: E4B Clean (#156) 0.96/0.62; on 8-bit E4B (#161) 0.98/0.81; all-Claude data 0.99/0.71;
     /// all-Claude data, default-prompt teacher (claude2) 0.98/0.71; that data on E2B 1.00/0.53; E2B with the contrastive
-    /// name pairs (claude3) 1.00/0.52.
+    /// name pairs (claude3) 1.00/0.52; E2B claude2 with balanced swaps 1.00/0.55.
     static let fidelityProbeThresholds = ["gemma-4-e4b-poptalk-clean": -5.02, "gemma-4-e4b-poptalk-clean-8bit": -6.49,
                                           "gemma-4-e4b-poptalk-clean-claude": -3.52,
                                           "gemma-4-e4b-poptalk-clean-claude2": -4.95,
                                           "gemma-4-e2b-poptalk-claude2": -2.25,
-                                          "gemma-4-e2b-poptalk-claude3": -3.50]
+                                          "gemma-4-e2b-poptalk-claude3": -3.50,
+                                          "gemma-4-e2b-poptalk-claude2-bal": -5.50]
     public static func fidelityProbeThreshold(_ model: String) -> Double {
         fidelityProbeThresholds[URL(fileURLWithPath: model).lastPathComponent] ?? fidelityProbeThreshold
     }
