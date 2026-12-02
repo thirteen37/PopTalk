@@ -349,6 +349,49 @@ Drop rates under the default-prompt teacher, from rows written to rows agreed:
 
 **Train** (GPU): `uv run --project training mlx_lm.lora --config training/lora-e4b-clean-claude3.yaml`, then bench and replay back to back with e4b-clean-claude2 and v7.
 
+## claude4 (2026-12-02): built, ready to train
+
+**Why:** real use (docs/reviews/2026-12-02-real-usage-profile.md) is short dictations into coding-agent terminals with busy screens, where words almost never change to a screen spelling. claude2's dictation rows went to chat and email, ran long, swapped to a screen name in 24.5% of rows, and overused a few Irish names (docs/reviews/2026-12-02-screen-name-skew.md).
+
+**What changed** (gen.py "claude4" section; `training/make_data_claude4.zsh`). The data is claude2's edit rows as built, plus new dictation rows in place of claude2's:
+- **Writer:** each `claude -p` call writes 3 screens with 5 dictations over each, in claude2's family mix (CC4_MIX). Screens are 85% terminals running coding agents (Ghostty, Terminal, iTerm2, tmux panes), 8% team chat and 7% notes, browser or AI chat app. Each screen has 15–25 capitalized terms. Transcript lengths are set per row (CC4_WORDS, CC4_BANDS).
+- **Two screen families:** d-screen-swap (a screen term heard as words that sound like it) and d-screen-case (a screen term's casing). Every other row must take no word from the screen.
+- **Checks:**
+  - A swapped term must sound like a span of the transcript (`cc4_sim` ≥ 0.6), and no other screen token may sound as close.
+  - Writer and teacher targets take no other screen word.
+  - Each term is swapped in at most 3 rows, and the swap family is capped at 7.5% of rows.
+  - Each first name appears in at most 0.5% of rows, screen included.
+  - Irish and Gaelic names are dropped (CC4_BANNED_NAMES).
+- **Teacher:** the same as before (`PoptalkDatagen pipeline --prompts default`). The writer runs with `--effort low` (`CC_EFFORT`), which cost $0.07 a call against $0.17 at the default effort.
+
+**Result:**
+
+| | Written | Brief | Duplicate | Contaminated / banned name | To teacher | Agreed | Name cap | Pre-pass | Kept |
+|---|---|---|---|---|---|---|---|---|---|
+| Dictation rows | 5,550 | 230 | 289 | 19 / 11 | 5,001 | 4,112 (82%) | 637 | 111 | 3,362 |
+
+- **Data:**
+  - 7,822 train and 328 valid: claude2's 4,593 edit train rows plus 3,229 new dictation rows.
+  - 37 of 936 screens (133 rows) went to valid.
+  - lora-e2b-claude4.yaml has 3,128 iters.
+- **Shape of the train dictation rows,** against real use:
+  - Terminals 88%, chat 5%, other 7%.
+  - Transcript words p10 / p50 / p90: 3 / 8 / 21 (real use 3 / 8 / 20).
+  - Takes a screen word: 7.1%. Casing from the screen: 6.3%. Swaps to a screen name: 3.4% (real use 3.5%).
+  - Screen words taken, by shape: identifiers 101, lowercase words 66, other proper nouns 59, first names 0.
+  - Names on screen p50 / p90: 17 / 24 (real use 15 / 26).
+  - Spoken numbers: 14.9%, above the ~10% target. Lists: 1.1%.
+  - Top first name: 0.53% of rows ("Claude", the agent's name on screen, is exempt).
+- **Claude cost:**
+  - Writer: 370 calls, $26.76.
+  - Teacher: 201 batch calls, $28.63.
+  - Dry run: $1.21.
+  - Total: $56.60.
+- **Personal-data matches:** 0.
+- **Short of claude2's ~11k dictation rows** because of the $60 budget. The name cap also cost 637 agreed rows: the writer reuses a few first names across screens. A top-up is a rerun with a higher `CC4_CALLS`.
+
+**Train** (GPU): `uv run --project training mlx_lm.lora --config training/lora-e2b-claude4.yaml`, then bench and replay back to back with v7 and E2B claude2.
+
 ## Ship bar
 
 - **Model:** see the header of `training/lora-e4b-clean.yaml`. In short:

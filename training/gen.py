@@ -22,6 +22,8 @@
                           pool and audio rows rewritten by Claude, in out/e4b-clean-claude2/ (make_data_e4b_clean_claude2.zsh)
   gen.py write-cc3 / teach-cc3 / build-cc3 / split-cc3   e4b-clean-claude2 plus contrastive screen-name rows (#156),
                           in out/e4b-clean-claude3/ (make_data_e4b_clean_claude3.zsh)
+  gen.py write-cc4 / teach-cc4 / build-cc4 / split-cc4   claude2's edit rows plus Claude-written dictation rows shaped
+                          like real use (#156), in out/claude4/ (make_data_claude4.zsh)
   gen.py check            → asserts the v5–v8 families, the v8 pool and v6's m6 data are shaped right (writes nothing)
 
 Dictation targets are the clean source text; edit targets are exact where programmatic, else the
@@ -2521,8 +2523,9 @@ def claude_json(system, user, usage=None):
     with tempfile.TemporaryDirectory() as d:
         p = subprocess.run(["claude", "-p", "--model", os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), "--safe-mode",
                             "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json",
-                            "--system-prompt", system], input=user, capture_output=True, text=True, cwd=d, env=env,
-                           timeout=1200)
+                            "--system-prompt", system]
+                           + (["--effort", os.environ["CC_EFFORT"]] if os.environ.get("CC_EFFORT") else []),  # claude4
+                           input=user, capture_output=True, text=True, cwd=d, env=env, timeout=1200)
     res = json.loads(p.stdout or "{}")
     if p.returncode or res.get("is_error") or "result" not in res:
         raise RuntimeError(f"claude exit {p.returncode}: {(res.get('result') or p.stderr)[:300]}")
@@ -3650,6 +3653,424 @@ def check_cc3():
     print("cc3 check ok")
 
 
+# ---------- claude4: dictation rows shaped like real use (#156) ----------
+# docs/reviews/2026-12-02-real-usage-profile.md: real dictations are short instructions to coding agents in terminals,
+# over busy screens, and almost never change a word to a screen spelling; claude2's dictation rows went to chat and
+# email, ran long and swapped to a screen name in 24.5% of rows, mostly a few unusual names. claude4 is claude2's edit
+# rows as built plus new Claude-written dictation rows in claude2's behaviour mix (its families and their rates), set in
+# real use (make_data_claude4.zsh):
+#   - each writer call writes CC4_SCREENS screens (terminal 85%, team chat 8%, notes / browser / AI chat app 7%) with
+#     CC4_ROWS dictations over each, so a busy screen comes with several rows that keep every word as said;
+#   - transcripts as long as real ones (CC4_WORDS for families with a length of their own, CC4_BANDS for the rest);
+#   - d-screen-swap (~7%): a screen term heard as words that sound like it; d-screen-case (~5%): a screen term's casing.
+#     Every other row takes no word from the screen. A swap must sound like a span of the transcript (cc4_sim), no other
+#     screen term may sound as close, and no term is swapped in more than CC4_TERM_CAP rows; terms are mostly
+#     identifiers, tools and products (person names in about 1 swap in 12, each name capped by CC4_NAME_SHARE);
+#   - no Irish or Gaelic names (CC4_BANNED_NAMES; claude2 overused them).
+OUTCC4 = OUT / "claude4"
+CC4_SCREENS, CC4_ROWS = 3, 5  # screens per writer call, dictations per screen
+CC4_SCREEN = (700, 1800)  # characters
+# Rows written per family: e4b-clean's kept counts (claude2's targets) times CC_OVER_CAT, without claude2's screen-name
+# families (d-names-text / -audio / -screen-fix, d-terminal-names), plus the two screen families; d-list at ~1%,
+# d-keep-marks without claude2's 3.5x pre-pass slack.
+CC4_TARGET = {
+    "d-mutated": 658, "d-v8-short": 513, "d-correction-text": 511, "d-as-said": 500, "d-numgroup": 463, "d-v8-say": 457,
+    "d-teach-runon": 369, "d-keep-lead": 358, "d-cancel": 330, "d-instead": 325, "d-short-sidebar": 300, "d-terminal": 298,
+    "d-correct-later": 282, "d-restate": 268, "d-v8-long": 251, "d-correction-m6": 250, "d-no-echo": 249,
+    "d-filler-text": 222, "d-guard-ask": 221, "d-imperative": 199, "d-guard-do": 199, "d-multi-text": 189,
+    "d-v8-names": 176, "d-num": 160, "d-guard-answer": 157, "d-no-list": 150, "d-guard-short": 147, "d-multi-screen": 146,
+    "d-keep-marks": 144, "d-question-text": 125, "d-keep-text": 124, "d-list": 110, "d-email-url": 118,
+    "d-names-vocab": 103, "d-correction-audio": 85, "d-spelled": 74, "d-keep-audio": 63, "d-keep-opener": 60,
+    "d-keep-cue": 60, "d-question-audio": 56, "d-filler-audio": 55, "d-lookalike-keep": 80, "d-cancel-cue": 80,
+    "d-article-keep": 80, "d-cue-as-words": 80, "d-homophone-keep": 80, "d-screen-swap": 790, "d-screen-case": 565}
+CC4_MIX = {c: n * CC_OVER_CAT.get(c, CC_OVER) for c, n in CC4_TARGET.items()} | {
+    "d-screen-swap": 790 * 1.6, "d-screen-case": 565 * 1.3, "d-keep-marks": 144 * 1.5}
+CC4_KEEP = {"d-screen-swap": 0.075, "d-screen-case": 0.055}  # build4's cap: share of the kept dictation rows
+CC4_TERM_CAP = 3  # rows per swapped-in or recased term
+CC4_NAME_SHARE = 0.005  # rows per person first name, anywhere in the row
+CC4_SOUND = 0.6  # cc4_sim of a swapped term to the words heard
+CC4_WORDS = {"d-v8-short": (1, 5), "d-terminal": (1, 6), "d-guard-short": (2, 6), "d-short-sidebar": (1, 8),
+             "d-v8-say": (6, 15), "d-v8-long": (25, 60), "d-multi-text": (14, 35), "d-teach-runon": (14, 35),
+             "d-multi-screen": (14, 35), "d-restate": (8, 24), "d-correct-later": (8, 24), "d-cancel": (8, 24),
+             "d-cancel-cue": (8, 24), "d-list": (8, 30)}
+CC4_BANDS = {(2, 4): 0.25, (5, 9): 0.45, (10, 15): 0.2, (16, 25): 0.1}  # transcript words, the other families
+CC4_NUMBER = 0.06  # other rows asked to mention a number (real use: 9.9% say a number word)
+CC4_APPS = {
+    "term": (0.85, ["Ghostty running Claude Code: the agent session (the user's earlier messages, the agent's replies, "
+                    "its tool calls such as Read, Edit, Bash and Grep with their output)",
+                    "Ghostty with tmux panes: a coding agent CLI in one, a dev server or test watcher log in another",
+                    "Ghostty running Claude Code while it works through a plan (a todo list, files read and edited)",
+                    "Terminal running a coding agent CLI that just showed a diff it proposes",
+                    "Terminal running Claude Code after the test suite ran (failures and a stack trace)",
+                    "iTerm2 running a coding agent (Codex CLI, Gemini CLI, Aider or opencode style) mid-task, with its "
+                    "plan and recent tool output",
+                    "iTerm2 with tmux: a coding agent session beside git log, git status or a build log"]),
+    "chat": (0.08, ["Slack, a team channel about the code work (messages with authors and times, a thread, the sidebar's "
+                    "channels)", "Slack, a direct message with a teammate about a pull request or a deploy",
+                    "Discord, a project's dev channel"]),
+    "other": (0.07, ["Notes, a dev to-do list or meeting notes", "a browser (Safari, Chrome or Arc) on a GitHub pull "
+                     "request or issue", "a browser on a library's docs page", "the Claude desktop app, a chat about code",
+                     "the ChatGPT desktop app, a chat about code"]),
+}
+CC4_TOPICS = ["a Rust CLI for log search", "a React admin dashboard", "a Django REST API", "a SwiftUI habit tracker",
+              "a Go payments service", "a Python ETL pipeline", "a Terraform setup for staging", "a Next.js marketing site",
+              "an Electron note app", "a Godot platformer", "a PyTorch training script", "a browser extension for tabs",
+              "a Postgres schema migration", "a GitHub Actions CI workflow", "a dotfiles repo", "a Kotlin Android app",
+              "an Elixir chat backend", "a C++ audio plugin", "a static blog generator", "a Flutter shopping app",
+              "a Ruby on Rails monolith", "a Svelte component library", "a FastAPI ML inference service", "a Unity tool",
+              "a Laravel booking site", "a Vue checkout page", "a Node.js websocket server", "a Java Spring batch job",
+              "a data notebook cleanup", "a Haskell parser", "a Zig allocator experiment", "an OCaml compiler pass",
+              "a Deno edge function", "a Redis caching layer", "a gRPC gateway", "an embedded firmware build",
+              "a Jekyll docs site", "a Clojure web app", "a TypeScript monorepo build", "a SQLite sync library",
+              "a Bevy game prototype", "a Phoenix LiveView page", "a scraper with Playwright", "an Ansible playbook",
+              "a home-lab Docker Compose stack", "a .NET desktop app", "a Lua Neovim plugin", "a CSV import tool"]
+CC4_SWAP_KINDS = ["a function, method or class name in the code or tool output, said as plain words",
+                  "a file or directory name", "a command-line tool, subcommand or flag",
+                  "a library, framework or package name", "a product, service or app name",
+                  "the project's or repository's own name, or a branch name",
+                  "a config key, environment variable or lowercase tech term"]
+CC4_PERSON = "a teammate's first name (a commit author, reviewer or chat author on screen)"
+CC4_LETTERS = "abcdefghijklmnoprstuvw"
+CC4_NOTES = CC_NOTES | {
+    "d-screen-swap": "the speaker means a term shown on the screen ({kind}, starting with \"{letter}\"), and the "
+                     "recognizer heard it as ordinary words that sound like it (split, respelled, a sound-alike); the "
+                     "target writes the screen's exact spelling, the rest as said. No other term on this screen sounds "
+                     "like those words. Add \"said\": the misheard words exactly as in the transcript, and \"term\": "
+                     "the term exactly as on screen",
+    "d-screen-case": "the speaker says a term shown on the screen ({kind}, starting with \"{letter}\") with the right "
+                     "words, but the transcript has it in lowercase; the target writes it in the screen's exact "
+                     "casing, nothing else from the screen. Add \"term\": the term exactly as on screen",
+    "d-no-echo": "a plain dictation while the screen shows look-alike terms (a function, file or product a letter or "
+                 "two off a word the speaker says): every word stays as said, nothing changes toward the screen",
+    "d-lookalike-keep": "the transcript says an ordinary word, and the screen shows a look-alike term one or two letters "
+                        "off it: the word stays exactly as said",
+    "d-v8-names": "a dictation that mentions what the screen shows by its ordinary spoken name (the tests, the build, "
+                  "the second error, the config file, the login page): kept as said, no identifier swapped in",
+    "d-multi-screen": "several unrelated sentences said as one run-on: split into sentences, nothing taken from the "
+                      "screen",
+    "d-mutated": "realistic speech slips: fillers, stutters (\"I, I think\", \"the the\"), false starts, words cut off "
+                 "and said again; only those are cleaned, homophones and wording stay",
+    "d-names-vocab": "a name or term misheard by the recognizer whose right spelling is in the row's \"vocabulary\" "
+                     "(3 to 6 saved terms, each with \"aliases\" it is misheard as), not on the screen: fixed to the "
+                     "vocabulary's spelling. Add \"vocabulary\": [{\"text\": \"...\", \"aliases\": [\"...\"]}]",
+    "d-terminal": "a short reply to the coding agent (\"Not yet.\", \"Stop.\", \"Try again.\"): as said",
+    "d-guard-answer": "the user dictates a question to the coding agent or a person: it is written down, never answered",
+    "d-keep-text": "phrases like \"sorry, my bad\" or \"no worries\" that are the message itself: kept",
+    "d-cancel-cue": "a dictation that cancels part of itself with \"never mind\", \"scratch that\", \"forget that\", "
+                    "\"cancel that\" or \"delete that\" (the cancelled sentence or clause goes, the cue goes, the rest "
+                    "stays word for word; sometimes the cancel comes first and new text follows)",
+    "d-article-keep": "articles and small words kept exactly as said, even when unusual or nonstandard (\"a hour\", "
+                      "\"the both of them\", \"an unit test\"): nothing added, dropped or fixed; only fillers and "
+                      "self-corrections go",
+    "d-homophone-keep": "homophones kept exactly as said (weather/whether, their/there/they're, to/too/two, your/you're, "
+                        "its/it's, then/than, affect/effect): about half the rows use the wrong one for the meaning, as a "
+                        "recognizer heard it, the rest the right one; the target never changes them",
+    "d-cue-as-words": "\"new paragraph\", \"new line\", \"next line\", \"bullet point\", \"full stop\", \"comma\" or "
+                      "\"quote\" used as ordinary words (\"the new line character breaks the parser\", \"add a comma "
+                      "after the key\"): kept as words, with no line break or mark",
+}
+CC4_BRIEF = """Write dictation rows for real use. The user is a software developer who mostly dictates short \
+instructions, replies and questions to a coding agent running in a terminal, and sometimes messages in team chat, \
+notes, a browser or a desktop AI chat app.
+
+Write {n} screens. Each screen is the focused window as the user sees it while dictating: {lo} to {hi} characters, \
+busy like a real one: among lowercase paths, commands and output, about 15 to 25 distinct capitalized terms that \
+aren't ordinary words (CamelCase class, type and component names, product, tool and library names, capitalized file \
+names such as README.md or Dockerfile, test names, people in a git log or chat), and the agent's recent messages and \
+tool calls. "app" is the app's name (Ghostty, Terminal, iTerm2, Slack, Discord, Notes, \
+Safari, Chrome, Arc, Claude, ChatGPT) and "window" its title. Each screen has its own invented project, files, \
+identifiers and people; don't reuse them across screens.
+
+Over each screen write the dictations listed for it, in order, each of the category given. A dictation is what the \
+user said to that app: an instruction or reply to the agent, a chat message, a note. It may refer to what is on \
+screen, but in spoken words.
+
+Rules for every dictation:
+- Transcripts are as the Parakeet recognizer writes speech: mostly sentence case with commas and a final period, \
+sometimes lowercase with no punctuation; code terms come out as ordinary spoken words, never as identifiers.
+- The target is the transcript cleaned up per the system rules and the row's category. However busy the screen, \
+every word stays as the speaker said it, unless the row's category is d-screen-swap, d-screen-case or d-names-vocab.
+- People's names: rare; when one is used, an ordinary first name from any of many origins, a different one each \
+time. No Irish or Gaelic names at all.
+
+{screens}
+
+Reply {{"rows": [one object per screen, in order]}}. Each screen: {{"app": "...", "window": "...", "screen": "...", \
+"dictations": [{{"transcript": "...", "target": "..."}} plus the fields a category asks for, one per dictation listed, \
+in order]}}"""
+CC4_BANNED_NAMES = [  # Irish and Gaelic first names: claude2 overused them (docs/reviews/2026-12-02-screen-name-skew.md)
+    "Siobhan", "Siobhán", "Aoife", "Saoirse", "Niamh", "Eilidh", "Caoimhe", "Oisin", "Oisín", "Padraig", "Pádraig",
+    "Ciaran", "Ciarán", "Kieran", "Sinead", "Sinéad", "Roisin", "Róisín", "Grainne", "Gráinne", "Orla", "Aisling",
+    "Ciara", "Declan", "Cormac", "Eoin", "Seamus", "Séamus", "Diarmuid", "Tadhg", "Fionn", "Clodagh", "Mairead",
+    "Mairéad", "Deirdre", "Bronagh", "Eimear", "Aoibhinn", "Cathal", "Darragh", "Ronan", "Sorcha", "Fiadh", "Siofra",
+    "Síofra", "Oonagh", "Úna", "Colm", "Donal", "Dónal", "Fergal", "Fiachra", "Lorcan", "Muireann", "Nuala", "Ailbhe",
+    "Aine", "Áine", "Cillian", "Cian", "Conor", "Eamon", "Éamon", "Peadar", "Ruairi", "Ruairí", "Tiernan", "Dervla",
+    "Mhairi", "Morag", "Seonaid", "Catriona", "Ruaridh", "Iain", "Ailsa", "Ishbel", "Fearghal", "Odhran", "Odhrán",
+    "Sadhbh", "Meabh", "Méabh", "Ailish", "Treasa", "Brid", "Bríd", "Cliodhna", "Clíodhna", "Riona", "Ríona", "Ultan"]
+CC4_BANNED_RE = re.compile("|".join(rf"(?<!\w){re.escape(n)}(?!\w)" for n in CC4_BANNED_NAMES), re.I)
+CC4_NOT_PEOPLE = {"claude", "code", "bash", "read", "edit", "grep", "write", "update"}  # tool and product words in propernames
+
+
+def cc4_call(k):
+    """Writer call k's screens: [{"app", "topic", "slots": [(cat, lo, hi, extra)]}], the same on every run."""
+    r = R(f"cc4-{k}")
+    cats, w = zip(*CC4_MIX.items())
+    kinds = list(CC4_APPS)
+    screens = []
+    for _ in range(CC4_SCREENS):
+        kind = r.choices(kinds, [CC4_APPS[a][0] for a in kinds])[0]
+        slots = []
+        for _ in range(CC4_ROWS):
+            cat = r.choices(cats, w)[0]
+            lo, hi = CC4_WORDS.get(cat) or r.choices(list(CC4_BANDS), list(CC4_BANDS.values()))[0]
+            extra = {}
+            if cat in ("d-screen-swap", "d-screen-case"):
+                extra = {"kind": CC4_PERSON if cat == "d-screen-swap" and r.random() < 0.08 else r.choice(CC4_SWAP_KINDS),
+                         "letter": r.choice(CC4_LETTERS).upper()}
+            elif cat not in ("d-num", "d-numgroup") and r.random() < CC4_NUMBER:
+                extra = {"number": True}
+            slots.append((cat, lo, hi, extra))
+        screens.append({"app": r.choice(CC4_APPS[kind][1]), "topic": r.choice(CC4_TOPICS), "slots": slots})
+    return screens
+
+
+def cc4_prompt(p):
+    screens = []
+    for i, sc in enumerate(cc4_call(p[2]), 1):
+        rows = []
+        for j, (cat, lo, hi, extra) in enumerate(sc["slots"], 1):
+            note = CC4_NOTES[cat].format(**extra) if "kind" in extra else CC4_NOTES[cat]
+            num = " It mentions a number (a count, line, port, version or PR number), said as words." if extra.get("number") else ""
+            rows.append(f"  {j}. {cat}: {note}. Transcript of {lo} to {hi} words.{num}")
+        screens.append(f"Screen {i}: {sc['app']}. The project: {sc['topic']}.\n" + "\n".join(rows))
+    return CC4_BRIEF.format(n=CC4_SCREENS, lo=CC4_SCREEN[0], hi=CC4_SCREEN[1], screens="\n\n".join(screens))
+
+
+def cc4_sound(s):
+    """A rough sound key: letters only, spellings that sound alike folded ("pie test" ~ pytest, "jason" ~ JSON)."""
+    s = re.sub(r"[^a-z]", "", s.lower())
+    for a, b in (("ph", "f"), ("ck", "k"), ("qu", "kw"), ("x", "ks"), ("c(?=[eiy])", "s"), ("[cq]", "k"), ("z", "s"),
+                 ("y", "i"), ("wh", "w"), ("dg", "j")):
+        s = re.sub(a, b, s)
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def cc4_sim(a, b):
+    return difflib.SequenceMatcher(None, cc4_sound(a), cc4_sound(b), autojunk=False).ratio()
+
+
+def cc4_gained(t, y):
+    """Words of y the transcript t doesn't have (any casing), numbers aside."""
+    said = set(norm(t))
+    return {w for w in norm(y) if w not in said and w not in NUMBER_WORDS and not re.search(r"\d", w)}
+
+
+def cc4_screen_ok(it, y):
+    """y takes no word from the screen but the row's own term (swap / case) or vocabulary, and every word it takes
+    from the screen sounds like a span of 1 to 4 words of the transcript."""
+    screen = set(norm(it["context"].get("text", "")))
+    allowed = set(norm(it.get("term", ""))) | {w for v in it.get("vocabulary") or [] for w in norm(v["text"])}
+    taken = cc4_gained(it["transcript"], y) & screen
+    ws = norm(it["transcript"])
+    spans = [" ".join(ws[i:j]) for i in range(len(ws)) for j in range(i + 1, min(i + 5, len(ws) + 1))]
+    return taken <= allowed and all(max((cc4_sim(w, s) for s in spans), default=0) >= CC4_SOUND for w in taken
+                                    if it["cat"] == "d-screen-swap")
+
+
+def cc4_items(k, screens):
+    """Writer call k's screens as teacher inputs, a row dropped when it breaks the brief, a screen when its dictations
+    don't line up with the call's slots. Returns (items, rows dropped)."""
+    out, bad = [], 0
+    spec = cc4_call(k)
+    s = lambda o, key: o.get(key).strip() if isinstance(o, dict) and isinstance(o.get(key), str) else ""
+    for si, (sc, want) in enumerate(zip(screens if isinstance(screens, list) else [], spec)):
+        ds = sc.get("dictations") if isinstance(sc, dict) else None
+        ctx = {"appName": s(sc, "app"), "windowTitle": s(sc, "window"), "text": s(sc, "screen")}
+        lo, hi = CC4_SCREEN
+        if not isinstance(ds, list) or len(ds) != len(want["slots"]) or not ctx["appName"] or not (
+                lo * 0.6 <= len(ctx["text"]) <= min(hi * 1.5, 3000)):
+            bad += len(want["slots"])
+            continue
+        text = ctx["text"]
+        for di, (d, (cat, *_)) in enumerate(zip(ds, want["slots"])):
+            t, y, said, term = s(d, "transcript"), s(d, "target"), s(d, "said"), s(d, "term")
+            it = {"id": f"d4-{k}-{si}-{di}", "cat": cat, "transcript": t, "context": ctx, "screen": f"{k}-{si}",
+                  "rule": {"target": y}}
+            if cat == "d-screen-swap":
+                others = {w for w in re.findall(r"[A-Za-z][\w.-]*[A-Za-z0-9]", text) if w.lower() not in
+                          {term.lower(), *norm(term)}}
+                ok = (said and term and cc3_has(t, said, False) and not cc3_has(t, term, False) and cc3_has(text, term, True)
+                      and cc4_sim(said, term) >= CC4_SOUND and all(cc4_sim(said, o) < cc4_sim(said, term) for o in others))
+                it |= {"said": said, "term": term, "rule": {"target": y, "must": [term], "must_not": [said]}}
+            elif cat == "d-screen-case":
+                ok = (term and term != term.lower() and cc3_has(t, term, False) and not cc3_has(t, term, True)
+                      and cc3_has(text, term, True))
+                it |= {"term": term, "rule": {"target": y, "must": [term]}}
+            elif cat == "d-names-vocab":
+                vocab = [{"text": v["text"].strip(), "aliases": [a for a in v.get("aliases") or [] if isinstance(a, str)]}
+                         for v in d.get("vocabulary") or [] if isinstance(v, dict) and isinstance(v.get("text"), str)
+                         and v["text"].strip()]
+                ok = bool(vocab)
+                it["vocabulary"] = vocab
+            else:
+                ok = True
+            if ok and t and y and len(t) <= 800 and cc3_terms_ok(y, it["rule"]) and cc4_screen_ok(it, y):
+                out.append(it)
+            else:
+                bad += 1
+    return out, bad + sum(len(sc["slots"]) for sc in spec[len(screens) if isinstance(screens, list) else 0:])
+
+
+def teach4():
+    """OUTCC4/teach.jsonl: the written rows that keep the brief, not personal, no banned name, deduped (a transcript
+    at most 3 times), not contaminated. Counts in OUTCC4/teach_stats.json."""
+    checker, out, personal, st = Checker(), [], cc_personal(), Counter()
+    seen, said = set(), Counter()
+    for f in sorted((OUTCC4 / "write").glob("*.json")):
+        k = int(f.stem.rsplit("-", 1)[1])
+        screens = jl(f)
+        st["written"] += CC4_SCREENS * CC4_ROWS
+        its, bad = cc4_items(k, screens)
+        st["brief"] += bad
+        for it in its:
+            key = re.sub(r"[^\w\s]", "", it["transcript"].lower()).strip()
+            if personal and personal.search(cc_text(it)):
+                st["personal"] += 1
+            elif CC4_BANNED_RE.search(cc_text(it)):
+                st["banned name"] += 1
+            elif (key, it["context"]["text"]) in seen or said[key] >= 3:
+                st["duplicate"] += 1
+            elif checker.reason(it | {"target": it["rule"]["target"]}):
+                st["contaminated"] += 1
+            else:
+                seen.add((key, it["context"]["text"]))
+                said[key] += 1
+                out.append(it)
+    level_only(out, "clean")
+    write(OUTCC4 / "teach.jsonl", out)
+    (OUTCC4 / "teach_stats.json").write_text(json.dumps(dict(st), indent=1) + "\n")
+
+
+def cc4_target(it, res):
+    """The teacher's reply when it agrees with the writer's target (cc_target), has the swap / case term in its
+    casing and not the misheard words, and takes nothing else from the screen."""
+    y = cc_target(it | {"rule": {"target": it["rule"]["target"]}}, res)
+    return y if y and cc3_terms_ok(y, it["rule"]) and cc4_screen_ok(it, y) else None
+
+
+def cc4_caps(rows):
+    """`rows` within CC4_KEEP's share per screen family, CC4_TERM_CAP rows per term, and CC4_NAME_SHARE of the rows
+    per person first name, anywhere in the row (screen included). Returns (rows, drops by reason)."""
+    common = {w.strip() for w in open("/usr/share/dict/words") if w[:1].islower()}
+    first = {w.strip().lower() for w in open("/usr/share/dict/propernames")} - common - CC4_NOT_PEOPLE
+    names = lambda s: {w.lower() for w in re.findall(r"[A-Z][a-z]+", s) if w.lower() in first}
+    cap = {c: round(s * len(rows)) for c, s in CC4_KEEP.items()}
+    per_cat, per_term, per_name, drop, kept = Counter(), Counter(), {}, Counter(), []
+    for it in rows:
+        units = {(x, it["id"]) for x in names(" ".join([it["context"]["text"], it["transcript"], it["target"]]))}
+        if it.get("term") and per_term[it["term"].lower()] >= CC4_TERM_CAP:
+            drop["term cap"] += 1
+        elif it["cat"] in cap and per_cat[it["cat"]] >= cap[it["cat"]]:
+            drop["family share"] += 1
+        elif any(u not in per_name.get(x, ()) and len(per_name.get(x, ())) >= max(3, CC4_NAME_SHARE * len(rows))
+                 for x, u in units):
+            drop["name cap"] += 1
+        else:
+            per_cat[it["cat"]] += 1
+            per_term[(it.get("term") or "").lower()] += bool(it.get("term"))
+            for x, u in units:
+                per_name.setdefault(x, set()).add(u)
+            kept.append(it)
+    return kept, drop
+
+
+def build4():
+    """OUTCC4/items.jsonl: the agreed rows within cc4_caps, and manifest-claude4.json."""
+    skipped = {}
+    rows = taught(OUTCC4, skipped, cc4_target)
+    for it in rows:
+        if it["cat"] in CC_DIGITS:
+            it["digits"] = re.findall(r"\d+(?:[.:,]\d+)*", it["target"])
+    kept, drop = cc4_caps(rows)
+    stats = json.loads((OUTCC4 / "teach_stats.json").read_text())
+    teach = len(jl(OUTCC4 / "teach.jsonl"))
+    print(f"claude4: written {stats.get('written', 0)}, to teacher {teach}, agreed {len(rows)} "
+          f"({len(rows) / max(teach, 1):.0%}), kept {len(kept)}; writer drops {stats}; caps {dict(drop)}", file=sys.stderr)
+    personal = cc_personal()
+    assert not personal or not any(personal.search(cc_text(it)) for it in kept), "personal data in items"
+    build(OUTCC4, level_only(kept, "clean"), skipped | {"caps": dict(drop), "teacherAgreed": len(rows), "toTeacher": teach},
+          Path("training/manifest-claude4.json"))
+
+
+def split4():
+    """OUTCC4/data: claude2's edit rows (train and valid as built) plus the new dictation rows that pass split's
+    pre-pass check, about 4% of the new rows' screens (a screen's rows together) in valid."""
+    items = {i["id"]: i for i in jl(OUTCC4 / "items.jsonl")}
+    rows, dropped = [], Counter()
+    for row in jl(OUTCC4 / "rendered.jsonl"):
+        it = items[row["id"]]
+        if (why := prepass_mismatch(row, it["cat"], it.get("digits", ()))):
+            dropped[it["cat"]] += 1
+            print(f"pre-pass mismatch {row['id']}: {why}", file=sys.stderr)
+        else:
+            rows.append(row)
+    leaks = [f"{r['id']}: {why}" for r in rows if (why := level_leak(r, "clean"))]
+    assert not leaks, f"{len(leaks)} rows aren't clean prompts, e.g. {leaks[:3]}"
+    groups = sorted({items[r["id"]]["screen"] for r in rows})
+    R("split-cc4").shuffle(groups)
+    held = set(groups[:round(len(groups) * 0.04)])
+    edits = lambda p: [r for r in jl(p) if "<selection>" in r["messages"][1]["content"]]
+    msgs = lambda rs: [{"messages": r["messages"]} for r in rs]
+    train = edits(OUTCC / "data" / "train.jsonl") + msgs(r for r in rows if items[r["id"]]["screen"] not in held)
+    valid = edits(OUTCC / "data" / "valid.jsonl") + msgs(r for r in rows if items[r["id"]]["screen"] in held)
+    R("split-cc4").shuffle(train)
+    write(OUTCC4 / "data" / "train.jsonl", train)
+    write(OUTCC4 / "data" / "valid.jsonl", valid)
+    new = Counter(items[r["id"]]["cat"] for r in rows)
+    print(f"split4: {len(rows)} new rows, {len(held)} of {len(groups)} screens in valid; pre-pass drops {dict(dropped)}",
+          file=sys.stderr)
+    m = Path("training/manifest-claude4.json")
+    m.write_text(json.dumps(json.loads(m.read_text()) | {
+        "base": "e4b-clean-claude2 edit rows", "split": {"newRows": sum(new.values()), "prepassDropped": dict(dropped),
+                                                         "validScreens": len(held), "train": len(train), "valid": len(valid)}},
+        indent=2) + "\n")
+    R("samples-cc4").shuffle(rows)
+    Path("training/samples-claude4.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows[:40]))
+
+
+def check_cc4():
+    """`gen.py check`: claude4's writer and teacher checks."""
+    assert cc4_sim("pie test", "pytest") >= CC4_SOUND and cc4_sim("jason", "JSON") >= CC4_SOUND
+    assert cc4_sim("get hub", "GitHub") >= CC4_SOUND and cc4_sim("load batch", "load_batch") >= CC4_SOUND
+    assert cc4_sim("tomorrow", "pytest") < CC4_SOUND and cc4_sim("Grzegorz", "Rhys") < CC4_SOUND
+    scr = "src/loader.py  def load_batch(rows):  tests/test_loader.py::test_empty FAILED  branch: fix-loader " * 6
+    w = [{"app": "Ghostty", "window": "zsh", "screen": scr, "dictations": []} for _ in range(CC4_SCREENS)]
+    spec = cc4_call(0)
+    for sc, want in zip(w, spec):
+        sc["dictations"] = [{"transcript": "ok run the tests again", "target": "Ok, run the tests again."}] * len(want["slots"])
+    its, bad = cc4_items(0, w)
+    plain = [it for it in its if it["cat"] not in {"d-screen-swap", "d-screen-case", "d-names-vocab", "d-list"} | CC_DIGITS]
+    assert plain and all(cc4_target(it, {"label": "Dictated", "output": "Ok, run the tests again."}) for it in plain)
+    it = plain[0]
+    assert cc4_target(it, {"label": "Dictated", "output": "Ok, run the test_loader again."}) is None  # a screen word
+    swap = {"id": "x", "cat": "d-screen-swap", "transcript": "check the load batch function", "context": {"text": scr},
+            "said": "load batch", "term": "load_batch", "rule": {"target": "Check the load_batch function.",
+                                                                 "must": ["load_batch"], "must_not": ["load batch"]}}
+    ok = {"label": "Dictated", "output": "Check the load_batch function."}
+    assert cc4_target(swap, ok) and cc4_target(swap, ok | {"output": "Check the load batch function."}) is None
+    far = swap | {"transcript": "check the reader function", "said": "reader"}
+    assert not cc4_screen_ok(far, "Check the load_batch function.")  # doesn't sound like anything said
+    assert all(cc4_prompt(("d4", "s", k, 0)) for k in range(300))  # every family's note formats
+    assert CC4_BANNED_RE.search("ask niamh") and not CC4_BANNED_RE.search("ask nia")
+    rows = [{"id": "x", "screen": "s", "cat": "d-screen-swap", "term": "load_batch", "transcript": "the", "target": "The",
+             "context": {"text": "Rafael"}}] * 5
+    kept, drop = cc4_caps(rows * 40)
+    assert len(kept) <= CC4_TERM_CAP and drop["term cap"]
+    kept, drop = cc4_caps([r | {"id": str(i), "term": str(i)} for i, r in enumerate(rows * 40)])
+    assert len(kept) == 3 and drop["name cap"]  # "Rafael" on every screen: 0.5% of 200 rows, at least 3
+    print("cc4 check ok")
+
+
 # ---------- held-out eval ----------
 # Templates, sentences and phrasings below are used only here, never in training, so the held-out
 # set measures generalization to new wording (names and tools still come from the shared lexicon).
@@ -3914,6 +4335,7 @@ def main(cmd):
         check_levels156()
         check_cc()
         check_cc3()
+        check_cc4()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -3974,6 +4396,15 @@ def main(cmd):
         build_cc3()
     elif cmd == "split-cc3":
         split_cc3()
+    elif cmd == "write-cc4":  # #156: claude4, see its section
+        cc_write(OUTCC4, [("d4", "s", k, CC4_SCREENS * CC4_ROWS) for k in range(int(os.environ.get("CC4_CALLS", "1")))],
+                 cc4_prompt)
+    elif cmd == "teach-cc4":
+        teach4()
+    elif cmd == "build-cc4":
+        build4()
+    elif cmd == "split-cc4":
+        split4()
     elif cmd == "split-e4b-clean":
         split(LEVEL_OUT["clean"], Path("training/samples-e4b-clean.jsonl"), as_said=True, level="clean")
     elif cmd == "heldout":
