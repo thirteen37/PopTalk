@@ -1,0 +1,33 @@
+# mlx_lm.lora config for E2B on claude4 (#156): claude2's edit rows plus Claude-written dictation rows shaped like real
+# use (coding-agent terminals, short transcripts, busy screens, few screen swaps; docs/reviews/2026-12-02-real-usage-
+# profile.md). v7's recipe and seed on the E2B base, as lora-e2b-claude2.yaml. make_data_claude4.zsh syncs iters.
+#   1. uv run --project training mlx_lm.lora --config training/lora-e2b-claude4.yaml   holds the GPU
+#   2. cp training/out/adapters-e2b-claude4/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e2b-poptalk-claude4/
+#   3. Fit its probe threshold, then bench and replay back to back with v7 and E2B claude2.
+model: mlx-community/gemma-4-e2b-it-4bit
+train: true
+data: training/out/claude4/data
+adapter_path: training/out/adapters-e2b-claude4
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 16             # last 16 of 35 layers: halves backward cost vs all layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4; batch 4 pushed a shared 24 GB Mac into swap (262k-vocab logits)
+iters: 3128                # micro-batches, ~40% of an epoch, as v7
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 782, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 1564
+val_batches: 60
+save_every: 300
+max_seq_length: 3072       # longest v6 row ~9,300 characters, about 2,300 tokens
+grad_checkpoint: true
+seed: 61
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0
