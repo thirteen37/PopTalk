@@ -31,3 +31,20 @@ Claude-written dictation rows shaped like real use, replacing claude2's dictatio
 terminal coding-agent screens for most rows, short transcripts, busy screens where nearly everything is kept as said,
 screen-term swaps in under a tenth of rows and those mostly identifiers and product or project names, few person
 names and none overused.
+
+## Results on E2B (2026-12-02, back to back, one build each)
+
+Cases passing all three runs; replay over 803 history dictations.
+
+| | d | e | l | s | h | edit guard overrides | Replay raw fallbacks |
+|---|---|---|---|---|---|---|---|
+| v7 | 106 | 27 | 17 | 43 | 85 | 0 | 8 |
+| E2B claude2 | 103 | 28 | 19 | 44 | 81 | 0 | 2 |
+| E2B claude2, swaps balanced (`balance_swaps.py`) | 101 | 27 | 19 | 44 | 81 | 0 | 5 |
+| E2B claude4 | 100 | 25 | 18 | 41 | 76 | 18 | 10 |
+
+- Balancing claude2's swaps by filtering changes nothing that matters: the same name and number cases fail.
+- claude4 is worse on every set and on the replay. It isn't a clean test of the real-use shape: it has 3,229 dictation
+  rows against claude2's ~11,300, so it trained for 3,128 steps against 6,368, and 59% of its rows are edits. Its edit
+  rows are claude2's, yet edits drop 3 cases with 18 guard overrides, which points at the short run and the mix rather
+  than at the new rows.
