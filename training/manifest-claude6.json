@@ -1,9 +1,10 @@
 {
-  "items": 696,
+  "items": 992,
   "byCategory": {
-    "e-real-change": 233,
-    "e-real-command": 222,
-    "e-real-delete": 88,
+    "e-real-absent": 139,
+    "e-real-change": 295,
+    "e-real-command": 281,
+    "e-real-delete": 124,
     "e-real-grammar": 54,
     "e-real-reword": 83,
     "e-real-shorter": 16
@@ -11,17 +12,42 @@
   "contaminationRejected": {},
   "skipped": {
     "caps": {
-      "name cap": 5
+      "name cap": 7
     },
-    "teacherAgreed": 701,
-    "toTeacher": 797
+    "teacherAgreed": 999,
+    "toTeacher": 1122,
+    "agreedOfSentByFamily": {
+      "e6 e-real-change": "234/248",
+      "e6 e-real-command": "226/244",
+      "e6 e-real-delete": "88/95",
+      "e6 e-real-grammar": "54/60",
+      "e6 e-real-reword": "83/85",
+      "e6 e-real-shorter": "16/65",
+      "e6a e-real-absent": "141/149",
+      "e6b e-real-change": "62/69",
+      "e6b e-real-command": "59/70",
+      "e6b e-real-delete": "36/37"
+    },
+    "keptByFamily": {
+      "e6 e-real-change": 233,
+      "e6 e-real-command": 222,
+      "e6 e-real-delete": 88,
+      "e6 e-real-grammar": 54,
+      "e6 e-real-reword": 83,
+      "e6 e-real-shorter": 16,
+      "e6a e-real-absent": 139,
+      "e6b e-real-change": 62,
+      "e6b e-real-command": 59,
+      "e6b e-real-delete": 36
+    },
+    "absentWithXOnScreen": 57
   },
   "base": "claude5",
   "split": {
-    "newRows": 696,
-    "validScreens": 8,
-    "train": 17322,
-    "valid": 721,
-    "trainEdits": 5006
+    "newRows": 992,
+    "validScreens": 11,
+    "train": 17605,
+    "valid": 734,
+    "trainEdits": 5289
   }
 }

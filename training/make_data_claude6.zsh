@@ -7,6 +7,10 @@
 # training/out/claude-cache, per-call cost in $out/teach.log) as make_data_claude4.zsh. Every step reruns, paying only
 # for calls not made yet. No GPU.
 #   CC6_CALLS=N  writer calls 0..N-1 (12 rows each; default 1); raise it to write more, the made ones are kept
+#   CC6A_CALLS=N the same for the second round's e-real-absent calls (X not in the selection, busy screen; default 0)
+#   CC6B_CALLS=N the same for its screenless one-span calls (default 0)
+#   CC_PERSONAL  comma-separated strings of the person running this (name, handle, emails), on top of git config's:
+#                `claude -p` sees their profile; a written row with one is dropped and build-cc6 fails on any left
 #   CC_EFFORT    the writer's `claude -p --effort` (unset: the CLI's default)
 #   DRY=N        at most N teacher batch calls (DRY=0: count them only), then build-cc6's counts and stop
 # Run from the repo root, outside the sandbox, after training/out/claude5/data exists (combine_claude5.py) and
