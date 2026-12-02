@@ -24,40 +24,45 @@ def swaps(row):
     return names, {w for w in set(WORD.findall(target)) & names if w.lower() not in said}
 
 
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-rows = [json.loads(l) for l in open(src / "train.jsonl")]
-info = [swaps(r) for r in rows]
-shown, swapped = Counter(), Counter()
-for x in info:
-    if x:
-        shown.update(x[0]); swapped.update(x[1])
-total = sum(swapped.values())
-cap = {n: max(1, min((shown[n] - k) // 3, total // 100)) for n, k in swapped.items()}
+def main():
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+    rows = [json.loads(l) for l in open(src / "train.jsonl")]
+    info = [swaps(r) for r in rows]
+    shown, swapped = Counter(), Counter()
+    for x in info:
+        if x:
+            shown.update(x[0]); swapped.update(x[1])
+    total = sum(swapped.values())
+    cap = {n: max(1, min((shown[n] - k) // 3, total // 100)) for n, k in swapped.items()}
 
-order = list(range(len(rows)))
-random.Random(156).shuffle(order)
-kept, drop = Counter(), set()
-for i in order:
-    if info[i] and info[i][1]:
-        if all(kept[n] < cap[n] for n in info[i][1]):
-            kept.update(info[i][1])
-        else:
-            drop.add(i)
+    order = list(range(len(rows)))
+    random.Random(156).shuffle(order)
+    kept, drop = Counter(), set()
+    for i in order:
+        if info[i] and info[i][1]:
+            if all(kept[n] < cap[n] for n in info[i][1]):
+                kept.update(info[i][1])
+            else:
+                drop.add(i)
 
-dst.mkdir(parents=True, exist_ok=True)
-with open(dst / "train.jsonl", "w") as f:
-    for i, r in enumerate(rows):
-        if i not in drop:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-shutil.copy(src / "valid.jsonl", dst / "valid.jsonl")
+    dst.mkdir(parents=True, exist_ok=True)
+    with open(dst / "train.jsonl", "w") as f:
+        for i, r in enumerate(rows):
+            if i not in drop:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    shutil.copy(src / "valid.jsonl", dst / "valid.jsonl")
 
-after = Counter()
-for i, x in enumerate(info):
-    if x and i not in drop:
-        after.update(x[0])
-worst = max((kept[n] / after[n], n) for n in kept if after[n] >= 8)
-assert worst[0] <= 0.34, worst  # swap rate per showing row, names shown in 8+ kept rows
-top10 = sum(v for _, v in kept.most_common(10))
-print(f"rows {len(rows)} -> {len(rows) - len(drop)} (dropped {len(drop)} swap rows); swaps {total} -> {sum(kept.values())}, "
-      f"top-10 share {100 * sum(v for _, v in swapped.most_common(10)) / total:.0f}% -> {100 * top10 / sum(kept.values()):.0f}%, "
-      f"worst rate {worst[0]:.2f}")
+    after = Counter()
+    for i, x in enumerate(info):
+        if x and i not in drop:
+            after.update(x[0])
+    worst = max((kept[n] / after[n], n) for n in kept if after[n] >= 8)
+    assert worst[0] <= 0.34, worst  # swap rate per showing row, names shown in 8+ kept rows
+    top10 = sum(v for _, v in kept.most_common(10))
+    print(f"rows {len(rows)} -> {len(rows) - len(drop)} (dropped {len(drop)} swap rows); swaps {total} -> {sum(kept.values())}, "
+          f"top-10 share {100 * sum(v for _, v in swapped.most_common(10)) / total:.0f}% -> {100 * top10 / sum(kept.values()):.0f}%, "
+          f"worst rate {worst[0]:.2f}")
+
+
+if __name__ == "__main__":
+    main()
