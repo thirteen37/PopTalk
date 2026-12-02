@@ -68,3 +68,25 @@ dictation rows, 6,664 steps, validation loss 0.081, probe cutoff -6.37 (fit 0.97
 - Held-out name cases drop (h-d-names-5, -10, -11) as expected from removing most name swaps: the bench tests
   person-name swaps far more often than real use has them.
 - Replay raw fallbacks 5: between claude2 (2) and v7 (8).
+
+## claude6: claude5 plus 696 real-use edit rows (2026-12-03, back to back)
+
+gen.py "claude6" section: Claude-written edit rows in the claude4 settings (85% terminals, busy screens, short spoken
+instructions on a selected passage). 17,322 train rows, 6,928 steps, validation loss 0.071, probe cutoff -5.50
+(fit 0.97/0.48).
+
+| | d | e | l | s | h | edit guard overrides | Replay raw fallbacks |
+|---|---|---|---|---|---|---|---|
+| v7 | 106 | 27 | 17 | 43 | 85 | 0 | 8 |
+| E2B claude2 | 103 | 28 | 19 | 44 | 81 | 0 | 2 |
+| E2B claude6 | 100 | 23 | 18 | 44 | 80 | 21 | 5 |
+
+Edits got worse, and the cause is now measured. On the failing cases (change a word, phrase or day inside a passage)
+the model picks `correct` and emits `"text":""`, which the pipeline turns into "nothing". Run directly on claude2's
+validation rows, the claude6 adapter gives the right text with a screen and an empty text without one. In the train
+set, an empty-text target (the instruction names a word that isn't in the selection) occurs in 79 rows, all with a
+blank screen; every real-use change row has a busy screen; no row has a busy screen and an empty target. The model
+keys the empty reply on the blank screen. claude4 and claude5 show the same failure, with all-busy-screen dictation rows.
+
+Next: writer rows for the two missing cells (instruction names a word not in the selection, on a busy screen, half
+with the word on screen; real-use change rows with no screen text), then retrain.
