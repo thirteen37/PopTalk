@@ -3971,7 +3971,7 @@ def cc4_caps(rows, name_cap=None):
     cap = {c: round(s * len(rows)) for c, s in CC4_KEEP.items()}
     per_cat, per_term, per_name, drop, kept = Counter(), Counter(), {}, Counter(), []
     for it in rows:
-        units = {(x, it["id"]) for x in names(" ".join([it["context"]["text"], it["transcript"], it["target"]]))}
+        units = {(x, it["id"]) for x in names(" ".join([it["context"].get("text", ""), it["transcript"], it["target"]]))}
         if it.get("term") and per_term[it["term"].lower()] >= CC4_TERM_CAP:
             drop["term cap"] += 1
         elif it["cat"] in cap and per_cat[it["cat"]] >= cap[it["cat"]]:
@@ -4090,7 +4090,26 @@ def check_cc4():
 #     one span changed or removed and the rest byte for byte, kept when the teacher's pasted text is the same.
 #     e-real-grammar, -shorter and -reword take the teacher's text after claude2's checks for those families;
 #   - few person names, none Irish or Gaelic (CC4_BANNED_RE), CC6_NAME_CAP rows per first name.
+# Second round: E2B on the rows above picked `correct` with an empty text for a change inside a passage whenever the
+# screen was blank. The only empty-text rows it had seen (claude2's e-change-absent, X not in the selection) all have a
+# blank screen, and every real-use row a busy one, so the screen stood in for "is X in the selection". Two more writer
+# families (CC6_FAMS), each in its own calls so the first round's files and ids stay as they are:
+#   - e6a: e-real-absent over the same busy screens. "change X to Y" where X is not in the selection: an empty
+#     `correct`, as claude2's e-change-absent (kept when the teacher pastes nothing or the selection unchanged). In
+#     about half, X is on the screen (said as spoken words, `x_screen` its spelling there): the screen never makes
+#     the edit happen;
+#   - e6b: the one-span kinds (CC6_BLANK_MIX) with no screen at all, written as such: CC6_BLANK_BRIEF, a selection of
+#     several sentences, an empty context (rendered `<screen app="" window="">` with an empty body).
 OUTCC6 = OUT / "claude6"
+CC6_FAMS = {"e6": "CC6_CALLS", "e6a": "CC6A_CALLS", "e6b": "CC6B_CALLS"}  # writer file prefix: its calls' env variable
+CC6_BLANK_MIX = {"e-real-change": 0.4, "e-real-command": 0.4, "e-real-delete": 0.2}
+CC6_BLANK_LEN = {"3 or 4 sentences": 0.5, "5 to 7 sentences": 0.5}
+CC6_WHERE = {"a draft prompt to a coding agent in a terminal": 0.85, "a team chat message": 0.08,
+             "a note, an issue comment or a review comment": 0.07}  # CC4_APPS' shares
+CC6_ON = {True: " X is on the screen, in a part of it that is not the selection (an identifier, file, tool or product "
+                "name, value or word shown there, said as ordinary spoken words): the screen must not make the edit "
+                "happen. Add \"x_screen\": X exactly as the screen spells it",
+          False: " X is nowhere on the screen either, in any form"}
 CC6_SCREENS, CC6_ROWS = 3, 4  # screens per writer call, edits per screen
 CC6_MIX = {"e-real-change": 0.3, "e-real-command": 0.3, "e-real-delete": 0.1, "e-real-grammar": 0.1, "e-real-shorter": 0.1,
            "e-real-reword": 0.1}
@@ -4119,6 +4138,12 @@ CC6_NOTES = {
                       "grammar\"): \"text\" has only those fixed, the wording kept",
     "e-real-shorter": "\"make it shorter\", \"tighten this up\", \"cut it down\", \"trim this\": \"text\" keeps the core "
                       "instruction or fact in the selection's own words, at most two thirds of its length",
+    "e-real-absent": "the utterance asks to change a word, phrase, name, number or identifier X that is NOT in the "
+                     "selection, in any form, spelling or inflection, and isn't a word for the selection itself: "
+                     "\"change X to Y\", \"replace X with Y\", \"swap X for Y\", \"X should be Y\". X is something this "
+                     "user could well have meant in this work (they misremember what the draft says), so the "
+                     "instruction sounds like any other. There is nothing to change: \"action\" is \"correct\" and "
+                     "\"text\" is \"\" (empty). Add \"x\": X as the utterance says it",
     "e-real-reword": "a rewording or tone change (\"reword this\", \"say it more clearly\", \"make it more polite\", "
                      "\"make this more direct\", \"make it friendlier\"): \"text\" says the same with every fact, name "
                      "and identifier kept",
@@ -4168,29 +4193,76 @@ Reply {{"rows": [one object per screen, in order]}}. Each screen: {{"app": "..."
 one per edit listed, in order]}}"""
 
 
-def cc6_call(k):
-    """Writer call k's screens: [{"app", "topic", "slots": [(cat, selection length, person)]}], the same on every run."""
-    r = R(f"cc6-{k}")
+CC6_BLANK_BRIEF = """Write voice-edit rows for real use. The user is a software developer who mostly works with a \
+coding agent in a terminal, and sometimes in team chat, notes, a browser or a desktop AI chat app. They select text \
+they wrote there and speak a short instruction that edits it.
+
+These rows have no screen: the app gave no screen text, so the selection and the utterance are all there is. Write \
+the {n} edits listed, in order, each of the kind given:
+- "selection": the text the user selected, which they wrote in their own plain words: what its line says, about \
+its line's project, with that project's invented files, identifiers and values. Prose of the length its line asks \
+for, as someone types or dictates it.
+- "utterance": what the user said, as the Parakeet recognizer writes speech: mostly sentence case with a final \
+period, sometimes lowercase with no punctuation; numbers as words ("thirty", "eight thousand eighty"), code terms as \
+ordinary spoken words. 2 to 12 words. Many sound exactly like the commands this user dictates to the agent: only the \
+selection makes them an edit of the draft.
+- "action": "correct".
+- "text": the whole selection after the edit.
+
+Rules for every edit:
+- The instruction is applied to the selection's wording. It is never carried out, answered or pasted in.
+- Whatever the instruction doesn't touch comes back exactly as in the selection: every other word, number, name, \
+capital, comma and space.
+- New words are written in the selection's style: digits where it writes such numbers in digits, a name \
+capitalized, an identifier in the casing the selection's own identifiers have.
+- Vary the selections (what is asked of the agent or told to a teammate), the instructions' wording, what changes \
+and where in the selection it is (start, middle, end); no two alike.
+- People's names: none, in selections and instructions too, unless an edit's line asks for one; then an ordinary \
+first name from any of many origins that starts with {letters}. No Irish or Gaelic names at all.
+
+{edits}
+
+Reply {{"rows": [{{"selection": "...", "utterance": "...", "action": "correct", "text": "..."}} plus the fields a kind \
+asks for, one per edit listed, in order]}}"""
+
+
+def cc6_call(k, fam="e6"):
+    """Writer call k of family `fam` (CC6_FAMS): its screens, [{"app", "topic", "slots": [(cat, selection length,
+    person, …)]}], the same on every run. e6a: every slot e-real-absent, with whether X is on the screen. e6b: one
+    screenless group of slots, each with where the selection was typed and its project."""
+    r = R(f"cc{fam[1:]}-{k}")
     kinds = list(CC4_APPS)
+    if fam == "e6b":
+        pick = lambda d: r.choices(list(d), list(d.values()))[0]
+        return [{"slots": [(pick(CC6_BLANK_MIX), pick(CC6_BLANK_LEN), r.random() < CC6_PERSON,
+                            f"{pick(CC6_WHERE)}, in {r.choice(CC4_TOPICS)}") for _ in range(CC6_SCREENS * CC6_ROWS)]}]
     screens = []
     for _ in range(CC6_SCREENS):
         kind = r.choices(kinds, [CC4_APPS[a][0] for a in kinds])[0]
         slots = []
         for _ in range(CC6_ROWS):
-            cat = r.choices(list(CC6_MIX), list(CC6_MIX.values()))[0]
+            cat = "e-real-absent" if fam == "e6a" else r.choices(list(CC6_MIX), list(CC6_MIX.values()))[0]
             lens = dict(list(CC6_LEN.items())[1:]) if cat == "e-real-delete" else CC6_LEN if cat in CC6_SPAN else CC6_LEN_FREE
-            slots.append((cat, r.choices(list(lens), list(lens.values()))[0], r.random() < CC6_PERSON))
+            slots.append((cat, r.choices(list(lens), list(lens.values()))[0], r.random() < CC6_PERSON)
+                         + ((r.random() < 0.5,) if fam == "e6a" else ()))
         screens.append({"app": r.choice(CC4_APPS[kind][1]), "topic": r.choice(CC4_TOPICS), "slots": slots})
     return screens
 
 
 def cc6_prompt(p):
+    fam, k = p[0], p[2]
+    letters = ", ".join(sorted(R(f"cc{fam[1:]}-letters-{k}").sample("ABCDEFGHIJKLMNOPRSTVWYZ", 3)))
+    person = lambda yes: " It involves a person's first name." if yes else ""
+    if fam == "e6b":
+        slots = cc6_call(k, fam)[0]["slots"]
+        rows = [f"{j}. {cat}: {CC6_NOTES[cat]}. Selection of {n}: {where}.{person(who)}"
+                for j, (cat, n, who, where) in enumerate(slots, 1)]
+        return CC6_BLANK_BRIEF.format(n=len(slots), letters=letters, edits="\n".join(rows))
     screens = []
-    for i, sc in enumerate(cc6_call(p[2]), 1):
-        rows = [f"  {j}. {cat}: {CC6_NOTES[cat]}. Selection of {n}."
-                + (" It involves a person's first name." if person else "") for j, (cat, n, person) in enumerate(sc["slots"], 1)]
+    for i, sc in enumerate(cc6_call(k, fam), 1):
+        rows = [f"  {j}. {cat}: {CC6_NOTES[cat]}{CC6_ON[on[0]] if on else ''}. Selection of {n}.{person(who)}"
+                for j, (cat, n, who, *on) in enumerate(sc["slots"], 1)]
         screens.append(f"Screen {i}: {sc['app']}. The project: {sc['topic']}.\n" + "\n".join(rows))
-    letters = ", ".join(sorted(R(f"cc6-letters-{p[2]}").sample("ABCDEFGHIJKLMNOPRSTVWYZ", 3)))
     return CC6_BRIEF.format(n=CC6_SCREENS, lo=CC4_SCREEN[0], hi=CC4_SCREEN[1], letters=letters, screens="\n\n".join(screens))
 
 
@@ -4204,25 +4276,38 @@ def cc6_removed(sel, text):
     return len(b) < len(a) and a.endswith(b[len(os.path.commonprefix([a, b])):])
 
 
-def cc6_items(k, screens):
+def cc6_items(k, screens, fam="e6"):
     """Writer call k's screens as teacher inputs (the writer's text as `rule`), a row dropped when it breaks the brief,
-    a screen when its edits don't line up with the call's slots. Returns (items, rows dropped)."""
+    a screen when its edits don't line up with the call's slots. e6b: `screens` is the call's edits, with no screen (an
+    empty context), each selection of three sentences or more. Returns (items, rows dropped)."""
     out, bad = [], 0
-    spec = cc6_call(k)
+    spec = cc6_call(k, fam)
+    blank = fam == "e6b"
+    if blank:
+        screens = [{"edits": screens}]
     s = lambda o, key: o.get(key).strip() if isinstance(o, dict) and isinstance(o.get(key), str) else ""
     for si, (sc, want) in enumerate(zip(screens if isinstance(screens, list) else [], spec)):
         es = sc.get("edits") if isinstance(sc, dict) else None
-        ctx = {"appName": s(sc, "app"), "windowTitle": s(sc, "window"), "text": s(sc, "screen")}
+        ctx = {} if blank else {"appName": s(sc, "app"), "windowTitle": s(sc, "window"), "text": s(sc, "screen")}
         lo, hi = CC4_SCREEN
-        if not isinstance(es, list) or len(es) != len(want["slots"]) or not ctx["appName"] or not (
-                lo * 0.6 <= len(ctx["text"]) <= min(hi * 1.5, 3000)):
+        if not isinstance(es, list) or len(es) != len(want["slots"]) or not blank and not (
+                ctx["appName"] and lo * 0.6 <= len(ctx["text"]) <= min(hi * 1.5, 3000)):
             bad += len(want["slots"])
             continue
-        for ei, (e, (cat, *_)) in enumerate(zip(es, want["slots"])):
+        for ei, (e, (cat, *more)) in enumerate(zip(es, want["slots"])):
             sel, t, text, old, new = (s(e, key) for key in ("selection", "utterance", "text", "old", "new"))
-            ok = (4 <= len(sel.split()) <= 170 and 2 <= len(t.split()) <= 16 and text and cc6_flat(text) != cc6_flat(sel)
-                  and norm(text) != norm(t))
-            if ok and cat in ("e-real-change", "e-real-command"):  # the rule: the selection with the one span changed
+            absent = cat == "e-real-absent"
+            ok = (4 <= len(sel.split()) <= 170 and 2 <= len(t.split()) <= 16
+                  and (not blank or len(re.findall(r"[.!?](?:\s|$)", sel)) >= 3)
+                  and (absent or text and cc6_flat(text) != cc6_flat(sel) and norm(text) != norm(t)))
+            if ok and absent:  # X as said, in no form in the selection; on the screen or not as its slot says
+                x, xs, m, scr = s(e, "x"), s(e, "x_screen"), CHANGE_RE.match(t), ctx["text"]
+                ok = bool(m and x and not text and x.lower() in (m.group(1) or m.group(2) or "").lower()
+                          and not cc3_has(sel, x, False)
+                          and (xs and cc3_has(scr, xs, False) and not cc3_has(sel, xs, False)
+                               and (xs.lower() == x.lower() or cc4_sim(x, xs) >= CC4_SOUND)
+                               if more[2] else not cc3_has(scr, x, False)))
+            elif ok and cat in ("e-real-change", "e-real-command"):  # the rule: the selection with the one span changed
                 ok = (old and new and sel.count(old) == 1 and cc3_has(sel, old, True) and old.lower() != new.lower()
                       and len(old.split()) <= 6 and len(new.split()) <= 8
                       and cc6_flat(sel.replace(old, new)) == cc6_flat(text)
@@ -4234,8 +4319,8 @@ def cc6_items(k, screens):
             elif ok and cat == "e-real-grammar":
                 ok = difflib.SequenceMatcher(None, norm(sel), norm(text), autojunk=False).ratio() >= 0.6
             if ok:
-                out.append({"id": f"e6-{k}-{si}-{ei}", "cat": cat, "transcript": t, "selection": sel, "context": ctx,
-                            "screen": f"{k}-{si}", "rule": {"text": text}})
+                out.append({"id": f"{fam}-{k}-{si}-{ei}", "cat": cat, "transcript": t, "selection": sel, "context": ctx,
+                            "screen": f"{fam[2:]}{k}-{si}", "rule": {"text": text}} | ({"onScreen": more[2]} if absent else {}))
             else:
                 bad += 1
     return out, bad + sum(len(sc["slots"]) for sc in spec[len(screens) if isinstance(screens, list) else 0:])
@@ -4246,9 +4331,9 @@ def teach_cc6():
     contaminated. Counts in OUTCC6/teach_stats.json."""
     checker, out, personal, st, seen = Checker(), [], cc_personal(), Counter(), set()
     for f in sorted((OUTCC6 / "write").glob("*.json")):
-        k = int(f.stem.rsplit("-", 1)[1])
+        fam, _, k = f.stem.split("-")
         st["written"] += CC6_SCREENS * CC6_ROWS
-        its, bad = cc6_items(k, jl(f))
+        its, bad = cc6_items(int(k), jl(f), fam)
         st["brief"] += bad
         for it in its:
             key = cc6_flat(it["selection"].lower())
@@ -4258,7 +4343,7 @@ def teach_cc6():
                 st["banned name"] += 1
             elif key in seen:  # one edit per selection: no passage on both sides of the split
                 st["duplicate"] += 1
-            elif checker.reason(it | {"target": it["rule"]["text"]}):
+            elif checker.reason(it | {"target": it["rule"]["text"] or None}):
                 st["contaminated"] += 1
             else:
                 seen.add(key)
@@ -4272,9 +4357,12 @@ def cc6_target(it, res):
     """What the teacher's reply pasted, as a target, or None. A span kind: the writer's text (its selection with the
     one span changed or removed) as a `correct`, when the teacher pasted the same. Grammar: the teacher's text when it
     has the writer's words. Shorter and reword: the teacher's text after claude2's checks (cc_target's e-shorter,
-    teacher_target). Never the selection unchanged, the instruction itself or an insert."""
+    teacher_target). Never the selection unchanged, the instruction itself or an insert. e-real-absent: an empty
+    `correct` when the teacher pasted nothing or the selection as it was (cc_target's e-change-absent)."""
     act = {"Replaced": "replace", "Corrected": "correct", "Edited": "edit"}.get(res.get("label"))
     out, sel, rule = (res.get("output") or "").strip(), it["selection"], it["rule"]["text"]
+    if it["cat"] == "e-real-absent":
+        return ej("correct", "") if res.get("label") == "Nothing" or res.get("label") and out == sel.strip() else None
     if not act or not out or cc6_flat(out) == cc6_flat(sel) or norm(out) == norm(it["transcript"]):
         return None
     if it["cat"] in CC6_SPAN:
@@ -4295,15 +4383,18 @@ def build_cc6():
     rows = taught(OUTCC6, skipped, cc6_target)
     kept, drop = cc4_caps(rows, CC6_NAME_CAP)
     stats = json.loads((OUTCC6 / "teach_stats.json").read_text())
-    teach = Counter(it["cat"] for it in jl(OUTCC6 / "teach.jsonl"))
-    agreed, n = Counter(it["cat"] for it in rows), sum(teach.values())
+    kind = lambda it: f"{it['id'].split('-')[0]} {it['cat']}"  # by writer family too
+    teach = Counter(kind(it) for it in jl(OUTCC6 / "teach.jsonl"))
+    agreed, n = Counter(kind(it) for it in rows), sum(teach.values())
     by_kind = {c: f"{agreed[c]}/{teach[c]}" for c in sorted(teach)}
     print(f"claude6: written {stats.get('written', 0)}, to teacher {n}, agreed {len(rows)} ({len(rows) / max(n, 1):.0%}), "
           f"kept {len(kept)}; writer drops {stats}; caps {dict(drop)}; agreed of sent by kind {by_kind}", file=sys.stderr)
     personal = cc_personal()
     assert not personal or not any(personal.search(cc_text(it)) for it in kept), "personal data in items"
-    build(OUTCC6, level_only(kept, "clean"), skipped | {"caps": dict(drop), "teacherAgreed": len(rows), "toTeacher": n},
-          Path("training/manifest-claude6.json"))
+    build(OUTCC6, level_only(kept, "clean"), skipped | {
+        "caps": dict(drop), "teacherAgreed": len(rows), "toTeacher": n, "agreedOfSentByFamily": by_kind,
+        "keptByFamily": dict(sorted(Counter(kind(it) for it in kept).items())),
+        "absentWithXOnScreen": sum(it.get("onScreen", False) for it in kept)}, Path("training/manifest-claude6.json"))
 
 
 def split_cc6():
@@ -4315,9 +4406,12 @@ def split_cc6():
     assert not leaks, f"{len(leaks)} rows aren't clean prompts, e.g. {leaks[:3]}"
     assert all("<selection>" in r["messages"][1]["content"] and r["messages"][-1]["content"] == items[r["id"]]["target"]
                for r in rows), "an edit row didn't render as one"
-    groups = sorted({items[r["id"]]["screen"] for r in rows})
-    R("split-cc6").shuffle(groups)
-    held = set(groups[:round(len(groups) * 0.04)])
+    held, every = set(), {items[r["id"]]["screen"] for r in rows}
+    for fam in ("", "a", "b"):  # each writer family's own 4%, so a later family doesn't move an earlier one's rows
+        groups = sorted(g for g in every if (g[0] if g[0] in "ab" else "") == fam)
+        R(f"split-cc6{fam}").shuffle(groups)
+        held |= set(groups[:round(len(groups) * 0.04)])
+    groups = every
     msgs = lambda rs: [{"messages": r["messages"]} for r in rs]
     base = OUT / "claude5" / "data"
     train = jl(base / "train.jsonl") + msgs(r for r in rows if items[r["id"]]["screen"] not in held)
@@ -4338,7 +4432,7 @@ def split_cc6():
 
 def check_cc6():
     """`gen.py check`: claude6's writer and teacher checks."""
-    assert all(cc6_prompt(("e6", "s", k, 0)) for k in range(200))
+    assert all(cc6_prompt((fam, "s", k, 0)) for k in range(200) for fam in CC6_FAMS)
     sel = "Add a retry to the upload job with a timeout of 10 seconds. Keep the old logging. Run the tests after."
     assert cc6_removed(sel, sel.replace(" Keep the old logging.", "")) and cc6_removed(sel, sel[:59]) and cc6_removed(sel, sel[60:])
     assert not cc6_removed(sel, sel.replace("10", "30")) and not cc6_removed(sel, sel.replace("old ", "").replace("after", ""))
@@ -4371,6 +4465,39 @@ def check_cc6():
     rows = [{"id": str(i), "cat": "e-real-change", "transcript": "the", "target": "The", "context": {"text": "Rafael"}} for i in range(40)]
     kept, drop = cc4_caps(rows, CC6_NAME_CAP)
     assert len(kept) == CC6_NAME_CAP and drop["name cap"]
+    # e6a: X in no form in the selection; on the screen, or not, as the slot says
+    spec = cc6_call(0, "e6a")
+    on = {True: {"utterance": "Change upload job to import job.", "x": "upload job", "x_screen": "UploadJob"},
+          False: {"utterance": "replace the cache with the queue", "x": "cache"}}
+    sel = "Add a retry to the sync task with a timeout of 10 seconds. Run the tests after."
+    w = [{"app": "Ghostty", "window": "zsh", "screen": scr,
+          "edits": [{"selection": sel, "action": "correct", "text": ""} | on[slot[3]] for slot in sc["slots"]]} for sc in spec]
+    its, bad = cc6_items(0, w, "e6a")
+    assert len(its) == CC6_SCREENS * CC6_ROWS and not bad and {it["onScreen"] for it in its} == {True, False}
+    assert all(it["id"].startswith("e6a-0-") and it["screen"].startswith("a0-") and it["rule"]["text"] == "" for it in its)
+    for res, want in (({"label": "Nothing", "output": ""}, True), ({"label": "Corrected", "output": sel}, True), ({}, False),
+                      ({"label": "Corrected", "output": sel.replace("sync", "import")}, False)):
+        assert (cc6_target(its[0], res) == ej("correct", "")) == want, res
+    for e in ({"selection": sel + " Keep the cache warm and the upload job idle."},  # X is in the selection
+              {"text": sel}, {"utterance": "make the timeout thirty seconds"}, {"x": ""}):
+        assert cc6_items(0, [w[0] | {"edits": [w[0]["edits"][0] | e] + w[0]["edits"][1:]}] + w[1:], "e6a")[1] == 1, e
+    si, ei = next((i, j) for i, sc in enumerate(spec) for j, slot in enumerate(sc["slots"]) if slot[3])
+    es = [e | ({"x_screen": "ParquetShard"} if j == ei else {}) for j, e in enumerate(w[si]["edits"])]  # not on the screen
+    assert cc6_items(0, w[:si] + [w[si] | {"edits": es}] + w[si + 1:], "e6a")[1] == 1
+    si, ei = next((i, j) for i, sc in enumerate(spec) for j, slot in enumerate(sc["slots"]) if not slot[3])
+    es = [e | ({"utterance": "replace the branch with the queue", "x": "branch"} if j == ei else {}) for j, e in enumerate(w[si]["edits"])]
+    assert cc6_items(0, w[:si] + [w[si] | {"edits": es}] + w[si + 1:], "e6a")[1] == 1  # "branch" is on the screen
+    # e6b: no screen, an empty context, three sentences or more
+    slots = cc6_call(0, "e6b")[0]["slots"]
+    assert len(slots) == CC6_SCREENS * CC6_ROWS and {s[0] for s in slots} <= set(CC6_BLANK_MIX)
+    sel = "Add a retry to the upload job with a timeout of 10 seconds. Keep the old logging. Run the tests after."
+    w = [{"selection": sel, "action": "correct"} | edit[cat] for cat, *_ in slots]
+    its, bad = cc6_items(0, w, "e6b")
+    assert len(its) == len(slots) and not bad and all(it["context"] == {} and it["screen"] == "b0-0" for it in its)
+    assert all(cc6_target(it, {"label": "Corrected", "output": edit[it["cat"]]["text"]}) for it in its)
+    short = "Add a retry with a timeout of 10 seconds. Keep the old logging."
+    two = {"selection": short, "text": short.replace("10", "30").replace(" Keep the old logging.", "")}
+    assert cc6_items(0, [w[0] | two] + w[1:], "e6b")[1] == 1 and cc6_items(0, w[1:], "e6b")[1] == len(slots)
     print("cc6 check ok")
 
 
@@ -4710,8 +4837,8 @@ def main(cmd):
     elif cmd == "split-cc4":
         split4()
     elif cmd == "write-cc6":  # #156: claude6, see its section
-        cc_write(OUTCC6, [("e6", "s", k, CC6_SCREENS * CC6_ROWS) for k in range(int(os.environ.get("CC6_CALLS", "1")))],
-                 cc6_prompt)
+        cc_write(OUTCC6, [(fam, "s", k, CC6_SCREENS * CC6_ROWS) for fam, env in CC6_FAMS.items()
+                          for k in range(int(os.environ.get(env, "1" if fam == "e6" else "0")))], cc6_prompt)
     elif cmd == "teach-cc6":
         teach_cc6()
     elif cmd == "build-cc6":
