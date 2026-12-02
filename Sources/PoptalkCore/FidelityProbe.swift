@@ -24,7 +24,7 @@ extension Pipeline {
                                           "gemma-4-e2b-poptalk-claude2-bal": -5.50,
                                           "gemma-4-e2b-poptalk-claude4": -4.89,
                                           "gemma-4-e2b-poptalk-claude5": -6.37,
-                                          "gemma-4-e2b-poptalk-claude6": -5.50]
+                                          "gemma-4-e2b-poptalk-claude6": -7.86]
     public static func fidelityProbeThreshold(_ model: String) -> Double {
         fidelityProbeThresholds[URL(fileURLWithPath: model).lastPathComponent] ?? fidelityProbeThreshold
     }

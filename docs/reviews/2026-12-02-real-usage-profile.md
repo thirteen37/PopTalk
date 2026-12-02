@@ -90,3 +90,21 @@ keys the empty reply on the blank screen. claude4 and claude5 show the same fail
 
 Next: writer rows for the two missing cells (instruction names a word not in the selection, on a busy screen, half
 with the word on screen; real-use change rows with no screen text), then retrain.
+
+## claude6 with the two missing cells filled (2026-12-03, back to back)
+
+296 more writer rows: 139 where the instruction names a word that isn't in the selection, on a busy screen (41% with
+the word on screen), and 157 real-use changes with no screen text. Train edit rows by screen × target: blank/empty 79,
+blank/text 2,994, full/text 2,083, full/empty 133. 17,605 train rows, 7,040 steps, validation loss 0.047, probe cutoff
+-7.86 (fit 0.97/0.51).
+
+| | d | e | l | s | h | edit guard overrides | Replay raw fallbacks |
+|---|---|---|---|---|---|---|---|
+| v7 | 106 | 27 | 17 | 43 | 85 | 0 | 8 |
+| E2B claude2 | 103 | 28 | 19 | 44 | 81 | 0 | 2 |
+| E2B claude6, rebuilt | 103 | 28 | 18 | 43 | 80 | 3 | 6 |
+
+- The blank-screen empty edits are gone: edits are back to 28/30 (the passage cases pass; e-replace-commas-edit fails,
+  the 3 overrides).
+- The real-use rows bring no gain over claude2: level with it on the bench within seed noise, and 6 raw fallbacks on
+  the replay against its 2 (v7 8). v7 still leads on d and h.
