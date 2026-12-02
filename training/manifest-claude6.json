@@ -1,0 +1,27 @@
+{
+  "items": 696,
+  "byCategory": {
+    "e-real-change": 233,
+    "e-real-command": 222,
+    "e-real-delete": 88,
+    "e-real-grammar": 54,
+    "e-real-reword": 83,
+    "e-real-shorter": 16
+  },
+  "contaminationRejected": {},
+  "skipped": {
+    "caps": {
+      "name cap": 5
+    },
+    "teacherAgreed": 701,
+    "toTeacher": 797
+  },
+  "base": "claude5",
+  "split": {
+    "newRows": 696,
+    "validScreens": 8,
+    "train": 17322,
+    "valid": 721,
+    "trainEdits": 5006
+  }
+}
