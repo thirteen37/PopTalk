@@ -48,3 +48,23 @@ Cases passing all three runs; replay over 803 history dictations.
   rows against claude2's ~11,300, so it trained for 3,128 steps against 6,368, and 59% of its rows are edits. Its edit
   rows are claude2's, yet edits drop 3 cases with 18 guard overrides, which points at the short run and the mix rather
   than at the new rows.
+
+## claude5: claude4's rows on filtered claude2, full length (2026-12-02, back to back)
+
+`training/combine_claude5.py`: claude4's 3,229 real-use dictation rows plus claude2's rows without Irish names and without
+screen-name swaps of a name swapped in more than 2 rows (identifiers and acronyms stay). 16,657 rows, swaps in 3.8% of
+dictation rows, 6,664 steps, validation loss 0.081, probe cutoff -6.37 (fit 0.97/0.52).
+
+| | d | e | l | s | h | edit guard overrides | Replay raw fallbacks |
+|---|---|---|---|---|---|---|---|
+| v7 | 106 | 27 | 17 | 43 | 85 | 0 | 8 |
+| E2B claude2 | 103 | 28 | 19 | 44 | 81 | 0 | 2 |
+| E2B claude5 | 102 | 26 | 19 | 42 | 79 | 18 | 5 |
+
+- Size and run length were not what hurt claude4's edits: claude5 trains at full length on claude2's edit rows (less
+  252 with Irish names) and again gets 18 guard overrides, on the same kind of case (replace or change a word inside a
+  longer selected passage: 4 cases go 3/3 to 0/3). claude2 without the claude4 dictation rows has 0. The short
+  imperative coding-agent dictations are the likely cause; not verified.
+- Held-out name cases drop (h-d-names-5, -10, -11) as expected from removing most name swaps: the bench tests
+  person-name swaps far more often than real use has them.
+- Replay raw fallbacks 5: between claude2 (2) and v7 (8).
