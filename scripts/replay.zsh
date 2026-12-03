@@ -17,6 +17,7 @@
 # Input: opt-in history dictations (no selection) that called a model, deduped by id; app, window, screen text and
 #   vocabulary are read back from the recorded prompt, the transcript is the one Pipeline got. Older prompt formats
 #   that don't parse are skipped and counted.
+#   `audio` (the saved recording's file name) and `boost` ride along for scripts/replay-audio.zsh (#164).
 # Columns:
 #   raw      raw transcript inserted ("(raw)" label) though the model replied: a guard rejected the reply
 #   len content protect echo notext   raw split by the guard that rejected the reply: maxCleanupLength,
@@ -52,7 +53,8 @@ build() {
          // null) as $m
     | if $m == null then {skipped: true} else
         {id: $id, transcript: $t, app: ($m.app | unesc), window: ($m.window | unesc),
-         bundleID: .bundleID, vocabulary: [($m.vocab // "") | split(", ")[] | select(. != "") | unesc]}
+         bundleID: .bundleID, vocabulary: [($m.vocab // "") | split(", ")[] | select(. != "") | unesc],
+         audio: .audio, boost: (.boost // [])}
         + ($m.screen | unesc | split_screen)
       end'
 }

@@ -14,6 +14,7 @@ Run outside the sandbox with the training venv (it has an mlx-lm that loads Gemm
   hyp_picker.py lm-smoke [v7]          synthetic text: cached-prefix scores equal uncached ones
   hyp_picker.py lm base|v7 [--budget 480]   resumable Gemma 4 E2B scoring; rerun until it says done
   hyp_picker.py report [--lm base|v7]  the tables
+  hyp_picker.py replay-report          counts over scripts/replay-audio.zsh's outputs: the pick end to end, off vs on
 """
 import argparse, difflib, hashlib, json, random, re, statistics, sys, time, traceback
 from collections import Counter
@@ -517,6 +518,70 @@ def report(sets, lms, lm_name, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9), asr_times=T
         t = [v["sec"] for v in A.load(A.cache_dir("hist") / f"parakeet-{m}.json").values() if v.get("hyp") is not None]
         if t: print(f"parakeet {m} recognition on history audio: median {statistics.median(t):.2f}s, p90 {pct(t, 0.9):.2f}s")
 
+# ---- end to end: history replayed from audio, pick off vs on (scripts/replay-audio.zsh) ----
+
+def span_errors(ref, hyp):
+    """(word errors of `hyp` against `ref`, those outside filler-only and number-format spans); both are word lists."""
+    _, spans = segment([[(w, (w,)) for w in ref], [(w, (w,)) for w in hyp]])
+    e = [(ed(*(flat(c) for c in s["cands"])), s["cls"]) for s in spans]
+    return sum(x for x, _ in e), sum(x for x, c in e if c == "other")
+
+def replay_rows(outs, refs, trouble):
+    """outs: {config: {id: out row}}, the first the baseline; refs: {id: (whisper words, qwen words)}. Returns table
+    rows of counts: per config and subset, final-text word errors against the silver reference (both recognizers
+    agree) or summed disagreement with the two (they differ), with and without filler-only and number-format spans."""
+    ids = [i for i in next(iter(outs.values())) if all(i in o for o in outs.values()) and i in refs and None not in refs[i]]
+    final = {cfg: {i: tuple(A.words(o[i].get("output") or "")) for i in ids} for cfg, o in outs.items()}
+    def errs(cfg, i):
+        w, q = refs[i]
+        return span_errors(w, final[cfg][i]) if w and w == q else tuple(map(sum, zip(span_errors(w, final[cfg][i]), span_errors(q, final[cfg][i]))))
+    base, rows = next(iter(outs)), []
+    for cfg in outs:
+        for silver in (True, False):
+            for flagged in (True, False):
+                sub = [i for i in ids if (bool(refs[i][0]) and refs[i][0] == refs[i][1]) == silver and (i in trouble) == flagged]
+                e, b = [errs(cfg, i) for i in sub], [errs(base, i) for i in sub]
+                ch = [n for n, i in enumerate(sub) if final[cfg][i] != final[base][i]]
+                rows.append((cfg, "silver" if silver else "no silver", "trouble" if flagged else "rest", len(sub),
+                             sum(len(refs[i][0]) for i in sub), sum(x for x, _ in e), sum(x for _, x in e), len(ch),
+                             sum(e[n][0] < b[n][0] for n in ch), sum(e[n][0] > b[n][0] for n in ch),
+                             sum(e[n][1] < b[n][1] for n in ch), sum(e[n][1] > b[n][1] for n in ch)))
+    return rows
+
+def replay_report():
+    d = A.CACHE / "replay-audio"
+    outs = {}
+    for cfg in ("off", "on"):
+        outs[cfg] = {r["id"]: r for r in (json.loads(l) for l in (d / f"out-{cfg}.jsonl").read_text().splitlines() if l.strip())}
+    W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
+    hyp = lambda X, i: tuple(A.words(X[i]["hyp"])) if (X.get(i) or {}).get("hyp") is not None else None
+    refs = {i.lower(): (hyp(W, i), hyp(Q, i)) for i in set(W) | set(Q)}
+    trouble = set()
+    for line in (A.HIST / "history.jsonl").read_text().splitlines():
+        try: r = json.loads(line)
+        except ValueError: continue
+        if isinstance(r, dict) and r.get("type") in TROUBLE: trouble.add(str(r.get("id")).lower())
+    outs = {cfg: {i.lower(): r for i, r in o.items()} for cfg, o in outs.items()}
+    print("history replayed from audio, pick off vs on. errs: final-text word errors against the silver reference (Whisper large-v3 and Qwen3-ASR agree), "
+          "or on the no-silver clips the summed word disagreement with the two; -fn: the same outside filler-only and number-format spans; "
+          "chg: clips whose final words differ from pick off; b/w: of those, fewer / more errs than pick off")
+    print(f"{'config':6} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs':>6} {'errs-fn':>7} {'chg':>4} {'b/w':>7} {'b/w -fn':>7}")
+    for cfg, s, f, n, words, e, efn, ch, b, w, bfn, wfn in replay_rows(outs, refs, trouble):
+        print(f"{cfg:6} {s:9} {f:7} {n:5} {words:9} {e:6} {efn:7} {ch:4} {b:3}/{w:<3} {bfn:3}/{wfn:<3}")
+    print(f"\n{'config':6} {'n':>5} {'raw':>4} {'timeout':>7} {'empty':>5} {'p50 s':>6} {'p90 s':>6} {'asr p50':>7} {'asr p90':>7} {'pick p50 ms':>11} {'pick p90 ms':>11} {'differ':>6} {'changed':>7}")
+    for cfg, o in outs.items():
+        r = list(o.values())
+        raw = [x for x in r if "(raw)" in x.get("label", "")]
+        sec, asr = [x["seconds"] for x in r], [x["asrSeconds"] for x in r if x.get("asrSeconds") is not None]
+        pk = [1000 * x["pickSeconds"] for x in r if (x.get("distinct") or 0) > 1]
+        f = lambda xs, q, fmt: format(pct(xs, q), fmt) if xs else "-"
+        print(f"{cfg:6} {len(r):5} {sum(x.get('reply') is not None for x in raw):4} {sum(x.get('reply') is None for x in raw):7} "
+              f"{sum(not (x.get('output') or '').strip() for x in r):5} {f(sec, .5, '.2f'):>6} {f(sec, .9, '.2f'):>6} {f(asr, .5, '.2f'):>7} {f(asr, .9, '.2f'):>7} "
+              f"{f(pk, .5, '.0f'):>11} {f(pk, .9, '.0f'):>11} {sum((x.get('distinct') or 0) > 1 for x in r):6} {sum(bool(x.get('pickChanged')) for x in r):7}")
+    on = outs["on"]
+    by = Counter(x["picked"] for x in on.values() if x.get("pickChanged"))
+    print("pick on, changed picks by recognizer:", dict(by), "| raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
+
 # ---- selftest ----
 
 def selftest():
@@ -538,6 +603,15 @@ def selftest():
     assert silver_label(c, "we met up at 3 today".split()) == [1] and silver_label(c, "we met 3 today".split()) == [None]
     assert sub_text(c, 0, 2) == "we met at tree today" and oracle_span(c, ("we", "met", "at", "tree", "today")) == [c["spans"][0]["dist"][2][1]]
     assert system_prompt().startswith("You clean up dictated speech.") and "\\" not in system_prompt()
+    assert span_errors("we met at three today".split(), "we met at 3 today".split()) == (1, 0)
+    assert span_errors("the cat um sat on a mat".split(), "the cat sat on the mat".split()) == (2, 1)
+    W = lambda s: tuple(s.split())
+    refs = {"a": (W("ask mara now"), W("ask mara now")), "b": (W("call the bank"), W("call a bank")), "c": (W("x"), None)}
+    outs = {"off": {i: {"output": o} for i, o in (("a", "Ask Marah now."), ("b", "Call the bank."), ("c", "x"))},
+            "on": {i: {"output": o} for i, o in (("a", "Ask Mara now."), ("b", "Call bank."), ("c", "x"))}}
+    rr = {(r[0], r[1], r[2]): r[3:] for r in replay_rows(outs, refs, {"b"})}
+    assert rr["off", "silver", "rest"] == (1, 3, 1, 1, 0, 0, 0, 0, 0) and rr["on", "silver", "rest"] == (1, 3, 0, 0, 1, 1, 0, 1, 0)
+    assert rr["off", "no silver", "trouble"][:4] == (1, 3, 1, 1) and rr["on", "no silver", "trouble"] == (1, 3, 2, 2, 1, 0, 1, 0, 1)
 
     # end to end on synthetic clips: each hypothesis garbles some words; a fake LM prefers the true word, noisily
     rng = random.Random(1)
@@ -586,6 +660,7 @@ def main():
     try:
         if a.cmd == "prep": prep()
         elif a.cmd == "lm": lm_run(a.name, a.budget)
+        elif a.cmd == "replay-report": replay_report()
         elif a.cmd == "report":
             lms = {n: A.load(A.cache_dir("picker") / f"lm-{n}.json") for n in ("base", "v7")}
             report(load_sets(), {n: L for n, L in lms.items() if L}, a.lm)

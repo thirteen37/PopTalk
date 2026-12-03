@@ -28,7 +28,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 MAIN = _ROOT.parents[2] if _ROOT.parent.name == "worktrees" else _ROOT
 BENCH_BIN = MAIN / ".build/release/PoptalkBench"
 AUDIO_REAL = MAIN / "bench/audio-real"
-HIST = Path.home() / "Library/Application Support/Poptalk/history"
+HIST = Path(os.environ.get("POPTALK_HISTORY") or Path.home() / "Library/Application Support/Poptalk/history")  # the override: invented data
 CACHE = HIST / "asr-cache"
 
 # ---- metrics: mirror of Sources/PoptalkCore/SpeechMetrics.swift ----
