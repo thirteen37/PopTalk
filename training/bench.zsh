@@ -10,6 +10,8 @@
 # Then a summary line per set and pass: cases passing every run, and runs passed; for d, l and h also the "other" word
 # changes (training/word_changes.py, #126, #141): grammar and content rewrites per 100 runs, and the % of runs with one,
 # which mustContain alone misses. They align the case transcript, before the prepass, with each run's output.
+# Hypothesis pick (#164): `--pick v3,ultra [--pick-margin X] [--pick-scorer adapter|base]` passes through; only the
+# speech set uses it, and its result file ends in -pick.
 # The speech set hears the app's default speech model (Parakeet TDT v2); `--speech-model v3` overrides it.
 # Real voice (#99, docs/real-voice-bench.md): add `--audio-dir bench/audio-real`. Only the speech set uses it, and its
 # results go to the gitignored bench/results-real/: they hold what you said, so commit or post only counts
