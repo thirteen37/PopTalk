@@ -1,0 +1,71 @@
+import Foundation
+
+/// The hypothesis pick (#164, experimental): several recognizers hear one dictation, and the cleanup model's total
+/// log-probability of each hypothesis as the prompt's transcript picks the one cleanup gets.
+public enum HypPick {
+    /// The UserDefaults keys, hidden (no Settings UI). `models`: the extra `ModelSettings.speechModels` ids, comma
+    /// separated ("v3,ultra"); unset or empty turns the pick off. Read when the speech model loads. `margin`: nats.
+    public enum Key { public static let models = "hypothesisPick", margin = "hypothesisPickMargin" }
+
+    /// The extra speech models of a `Key.models` value, without `primary` or repeats.
+    public static func models(_ value: String?, primary: String) -> [String] {
+        var seen: Set = [primary]
+        return (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The default hypothesis, then each alternate with other words (`SpeechMetrics.words`: case and punctuation
+    /// don't count) than every candidate before it. An alternate with no words is none.
+    public static func candidates(_ heard: String, alternates: [String]) -> [String] {
+        var seen: Set = [SpeechMetrics.words(heard)]
+        return [heard] + alternates.filter { let w = SpeechMetrics.words($0); return !w.isEmpty && seen.insert(w).inserted }
+    }
+
+    /// The best-scored candidate's index; the default's (0) unless that one beats it by more than `margin`.
+    public static func choose(_ scores: [Double], margin: Double = 0) -> Int {
+        guard let first = scores.first, !first.isNaN else { return scores.firstIndex { !$0.isNaN } ?? 0 }
+        var best = 0
+        for (i, s) in scores.enumerated() where s > scores[best] { best = i }
+        return scores[best] > first + margin ? best : 0
+    }
+}
+
+/// What `Pipeline.pickHypothesis` chose. `index`: into the default followed by the alternates, as given.
+public struct HypPicked: Sendable, Equatable {
+    public var text: String
+    public var index = 0
+    public var candidates: Int
+    public var distinct: Int
+    /// The scoring call's seconds; 0 without one.
+    public var seconds = 0.0
+    public var changed: Bool { index != 0 }
+}
+
+extension Pipeline {
+    /// The total log-probability of each chat's transcript; the chats differ only there (MLX: `MLXProvider.hypScore`).
+    public typealias HypScore = @Sendable (_ model: String, _ chats: [[ChatMessage]]) async throws -> [Double]
+
+    /// Picks among `heard` and `alternates` (other recognizers' hypotheses, boosted alike) the one `score` rates the
+    /// likeliest transcript of the cleanup prompt for `context`: the system prompt, screen and vocabulary of the
+    /// cleanup call that follows, so their KV is shared with it. Each is scored as heard, without the prepass.
+    /// Every candidate gets the screen the longest would (`cleanupContext`). One distinct candidate: no call. A failed
+    /// call keeps `heard`.
+    public func pickHypothesis(_ heard: String, alternates: [String], context: ScreenSnapshot, cleanup: CleanupLevel = .clean,
+                               margin: Double = 0, score: HypScore) async -> HypPicked {
+        let texts = HypPick.candidates(heard, alternates: alternates)
+        var picked = HypPicked(text: heard, candidates: 1 + alternates.count, distinct: texts.count)
+        guard texts.count > 1 else { return picked }
+        let words = texts.map { $0.split(whereSeparator: \.isWhitespace).count }.max()!
+        let seen = Self.cleanupContext(context, words: words)
+        let chats = texts.map {
+            Prompts.dictation(model: cleanupModel, transcript: $0, context: seen, vocabulary: vocabulary.terms, cleanup: levels ? cleanup : .clean)
+        }
+        let start = Date()
+        let scores = try? await score(cleanupModel, chats)
+        picked.seconds = Date().timeIntervalSince(start)
+        guard let scores, scores.count == texts.count else { return picked }
+        picked.text = texts[HypPick.choose(scores, margin: margin)]
+        picked.index = ([heard] + alternates).firstIndex(of: picked.text) ?? 0
+        return picked
+    }
+}
