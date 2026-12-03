@@ -15,6 +15,8 @@ public struct Transcription: Sendable {
 /// Parakeet TDT speech recognition with per-request CTC vocabulary boosting.
 public actor Transcriber {
     private let asr: AsrManager
+    /// The hypothesis pick's extra recognizers (#164), in the order given; none by default.
+    private let extras: [AsrManager]
     private let ctcModels: CtcModels
     public private(set) var lastRescoreSeconds: Double = 0
 
@@ -32,9 +34,10 @@ public actor Transcriber {
 
     /// - Parameters:
     ///   - version: The Parakeet TDT model; see `version(_:)`. CTC boosting uses its own model whatever this is.
+    ///   - extra: More Parakeet TDT models, for `transcribeAll` (#164). Loaded after the rest, without progress.
     ///   - progress: Download fraction 0…1, called on any queue, only while files are fetched (not when cached).
     ///     The TDT and CTC models download one after the other, each from 0 to 1.
-    public init(version: AsrModelVersion = .v2, progress: (@Sendable (Double) -> Void)? = nil) async throws {
+    public init(version: AsrModelVersion = .v2, extra: [AsrModelVersion] = [], progress: (@Sendable (Double) -> Void)? = nil) async throws {
         Self.quietLogs()
         let models = try await AsrModels.downloadAndLoad(
             version: version, progressHandler: Self.downloadOnly(progress, endingAt: 0.5))
@@ -42,6 +45,13 @@ public actor Transcriber {
         try await asr.loadModels(models)
         ctcModels = try await CtcModels.downloadAndLoad(
             variant: .ctc110m, progressHandler: Self.downloadOnly(progress, endingAt: 0.25))
+        var extras: [AsrManager] = []
+        for v in extra {
+            let m = AsrManager()
+            try await m.loadModels(try await AsrModels.downloadAndLoad(version: v))
+            extras.append(m)
+        }
+        self.extras = extras
     }
 
     /// Reports only the download phase, rescaled to 0…1. FluidAudio 0.18.3 weights a repo load's download as its
@@ -76,6 +86,39 @@ public actor Transcriber {
     /// Defaults: `Pipeline.boostCbw` and `boostMinSimilarity` (#99).
     public func transcribeDetailed(_ samples: [Float], boost: [VocabTerm],
                                    cbw: Float = Pipeline.boostCbw, minSimilarity: Float = Pipeline.boostMinSimilarity) async throws -> Transcription {
+        let t = try await Self.hear(asr, ctcModels, samples, boost: boost, cbw: cbw, minSimilarity: minSimilarity)
+        if !boost.isEmpty { lastRescoreSeconds = t.rescoreSeconds }
+        return t
+    }
+
+    /// `transcribeDetailed`, and the same samples through each extra recognizer and the same boost (#164): the
+    /// alternates, in the order the extras were given. `seconds`: the wall time of it all. `concurrent` false runs
+    /// them one after another (PoptalkBench `--pick-asr sequential`, to compare).
+    public func transcribeAll(_ samples: [Float], boost: [VocabTerm], cbw: Float = Pipeline.boostCbw,
+                              minSimilarity: Float = Pipeline.boostMinSimilarity, concurrent: Bool = true) async throws
+        -> (heard: Transcription, alternates: [Transcription], seconds: Double) {
+        let start = Date(), ctc = ctcModels
+        let hear = { @Sendable (m: AsrManager) in try await Self.hear(m, ctc, samples, boost: boost, cbw: cbw, minSimilarity: minSimilarity) }
+        var all: [Transcription] = []
+        if concurrent {
+            all = try await withThrowingTaskGroup(of: (Int, Transcription).self) { group in
+                for (i, m) in ([asr] + extras).enumerated() { group.addTask { (i, try await hear(m)) } }
+                var out: [(Int, Transcription)] = []
+                for try await r in group { out.append(r) }
+                return out.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+        } else { for m in [asr] + extras { all.append(try await hear(m)) } }
+        if !boost.isEmpty { lastRescoreSeconds = all[0].rescoreSeconds }
+        let seconds = Date().timeIntervalSince(start)
+        // Timing only (no text).
+        Logger(subsystem: "io.lyx.poptalk", category: "timing").info(
+            "asr \(Double(samples.count) / 16_000, format: .fixed(precision: 1))s audio: \(all[0].asrSeconds, format: .fixed(precision: 2))s, rescore \(boost.count) terms \(all[0].rescoreSeconds, format: .fixed(precision: 2))s, with \(all.count - 1) more recognizers \(seconds, format: .fixed(precision: 2))s")
+        return (all[0], Array(all.dropFirst()), seconds)
+    }
+
+    /// One recognizer's pass: TDT, then the CTC boost. Off the actor, so recognizers can run side by side.
+    private static func hear(_ asr: AsrManager, _ ctcModels: CtcModels, _ samples: [Float], boost: [VocabTerm],
+                             cbw: Float, minSimilarity: Float) async throws -> Transcription {
         let asrStart = Date()
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
         let result = try await asr.transcribe(samples, decoderState: &state)
@@ -91,13 +134,13 @@ public actor Transcriber {
             thresholds: .init(cbw: cbw, minSimilarity: minSimilarity))
         let output = await session.rescore(
             text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples)
-        lastRescoreSeconds = Date().timeIntervalSince(start)
+        let rescoreSeconds = Date().timeIntervalSince(start)
         // Redone on our text rather than taking the rescorer's: its spotter rescue over-applies (#70).
         let replaced = (output?.replacements ?? []).compactMap { r in
             r.shouldReplace ? r.replacementWord.map { (span: r.originalWord, term: $0) } : nil
         }
         let text = Pipeline.applyBoosts(result.text, replaced, terms: boost, rescored: output?.text, minSimilarity: Double(minSimilarity))
-        return Transcription(raw: result.text, text: Pipeline.splitFused(text, terms: boost), asrSeconds: asrSeconds, rescoreSeconds: lastRescoreSeconds)
+        return Transcription(raw: result.text, text: Pipeline.splitFused(text, terms: boost), asrSeconds: asrSeconds, rescoreSeconds: rescoreSeconds)
     }
 }
 
