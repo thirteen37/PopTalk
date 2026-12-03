@@ -74,3 +74,29 @@ private func speechRun(raw: Double, boosted: Double, final: Double, recall: Doub
     #expect(lines.contains("changed   s1 boosted: \"on to-do list\" → \"on Todoist\""))
     #expect(lines.contains("speech werBoosted 0.250 → 0.000"))
 }
+
+// #164: the pick's summary lines hold counts and milliseconds, and only show for runs with a pick.
+@Test func pickTableCountsChangesAndTimings() throws {
+    func run(_ picked: HypPicked, boosted: String) -> BenchRun {
+        var r = BenchRun(output: "o", action: "insert", vocabOffer: nil, seconds: 0.5, failures: [])
+        r.speech = SpeechRun(reference: "ask mara now", terms: ["Mara"], raw: boosted, boosted: boosted, final: "Ask Mara now.",
+                             boostTerms: 0, asrSeconds: 0.1, rescoreSeconds: 0)
+        r.speech!.pick = PickRun(picked, models: ["v2", "v3", "ultra"], reference: "ask mara now", terms: ["Mara"], asrWallSeconds: 0.25, defaultSeconds: 0.1)
+        return r
+    }
+    let report = BenchReport(date: "d", provider: [:], cases: [
+        BenchCaseResult(id: "s1", kind: .dictation, runs: [run(HypPicked(text: "ask Mara now", index: 2, candidates: 3, distinct: 2, seconds: 0.04), boosted: "ask Marah now")]),
+        BenchCaseResult(id: "s2", kind: .dictation, runs: [run(HypPicked(text: "ask Mara now", candidates: 3, distinct: 1), boosted: "ask Mara now")]),
+    ])
+    let p = try #require(report.cases[0].runs[0].speech?.pick)
+    #expect((p.picked, p.changed, p.werPicked, p.recallPicked) == ("ultra", true, 0, 1))
+    #expect(abs(p.extraAsrSeconds - 0.15) < 1e-9)
+    let table = try #require(report.speechTable(audio: nil))
+    #expect(table.contains("pick      2 runs: candidates differ in 1, pick changed the transcript in 1 (ultra 1), WER better 1 worse 0"))
+    #expect(table.contains("WER boosted 16.7% -> picked 0.0%   recall 50.0% -> 100.0%"))
+    #expect(table.contains("ms: score p50 40 p90 40 (runs scored), extra asr p50 150 p90 150, all asr p50 250 p90 250"))
+    var plain = report
+    plain.cases[0].runs[0].speech!.pick = nil
+    plain.cases[1].runs[0].speech!.pick = nil
+    #expect(!plain.table().contains("pick"))
+}

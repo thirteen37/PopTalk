@@ -20,6 +20,13 @@ import PoptalkSpeech
 //       a -guards suffix, -model with every repair and reject off: training/bench.zsh's model-only pass)
 //     [--levels]   (#96: send cases' `cleanup` level tag to the cleanup model, as if in ModelSettings.levelModels; -levels suffix.
 //       Verbatim cases skip the model with or without it, as in the app)
+//     [--pick v3,ultra [--pick-margin NATS] [--pick-scorer adapter|base] [--pick-asr sequential]]   (#164, mlx, audio
+//       dictations: those speech models hear each one too, and the cleanup model picks the hypothesis it rates the likeliest
+//       transcript (Pipeline.pickHypothesis), beating the default's by more than the margin (default 0). base: scored with
+//       the LoRA layers off, without the stored prefix. sequential: the recognizers one after another, to compare
+//       timings. Runs the hold's prefill first, as the app does. Result files get a -pick suffix and each run's speech.pick.)
+//   PoptalkBench --pick-selfcheck [--cleanup-model ID]   (#164: on invented text, pick scores from the stored prefix equal
+//     those with the prompt cache off, and the well-formed sentence scores highest; prints the scores and milliseconds)
 // --provider raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
 // Cases with `speak` or `audio` (`--filter 's-*'`) run end to end: Parakeet → CTC boosting from the
 // case's context → Pipeline. `speak` audio is cached in bench/audio-cache/.
@@ -407,6 +414,56 @@ for (flag, key) in [("--dictation-prompt-file", "dictationPrompt"), ("--edit-pro
     promptFiles[key] = path
 }
 
+/// `--pick` (#164): the extra speech models, the margin in nats and the scorer, for the bench and `--replay --from-audio`.
+let pickSpeechModel = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
+let pickModels = HypPick.models(opt("--pick"), primary: pickSpeechModel)
+let pickMargin = opt("--pick-margin").flatMap(Double.init) ?? 0
+guard ["adapter", "base"].contains(opt("--pick-scorer") ?? "adapter") else { fail("--pick-scorer takes adapter or base") }
+let pickBase = opt("--pick-scorer") == "base"
+let pickConcurrent = opt("--pick-asr") != "sequential"
+let pickScore: Pipeline.HypScore = { try await MLXProvider.hypScores($0, $1, base: pickBase).scores }
+let pickVersions = pickModels.map { id -> AsrModelVersion in
+    guard let v = Transcriber.version(id) else { fail("--pick: unknown speech model \(id)") }
+    return v
+}
+
+if args.contains("--pick-selfcheck") {
+    let model = opt("--cleanup-model") ?? ModelSettings.fineTune
+    do {
+        _ = try await MLXProvider.make(preload: [model])
+        let p = Pipeline(complete: { _, _, _, _ in "" },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-pick-\(UUID()).json")),
+                         cleanupModel: model, editModel: model)
+        let screen = ScreenSnapshot(appName: "Notes", windowTitle: "Trip",
+                                    text: String(repeating: "Packing list for Lisbon with Priya: adapters, sunscreen and the train tickets. ", count: 30))
+        let texts = ["Please ask Priya about the Lisbon trip.", "Please ask Prea about the Lisbon trip.", "Please ask Priya about the Lisbon trip trip."]
+        let chats = texts.map { Pipeline.dictationMessages(model: model, transcript: $0, context: screen, vocabulary: []) }
+        func timed(base: Bool = false) async throws -> (scores: [Double], reused: Int, ms: Double) {
+            let t = Date()
+            let r = try await MLXProvider.hypScores(model, chats, base: base)
+            return (r.scores, r.reused, Date().timeIntervalSince(t) * 1000)
+        }
+        setenv("POPTALK_PROMPT_CACHE", "0", 1)
+        _ = try await timed()  // warm-up at this length
+        let cold = try await timed()
+        setenv("POPTALK_PROMPT_CACHE", "1", 1)
+        let (a, b) = p.dictationPrefix(context: screen, cleanup: .clean)
+        try await MLXProvider.prefill(model, a, b)
+        let warm = try await timed(), base = try await timed(base: true)
+        func show(_ xs: [Double]) -> String { xs.map { String(format: "%.3f", $0) }.joined(separator: " ") }
+        let diff = zip(cold.scores, warm.scores).map { abs($0 - $1) }.max()!
+        print(String(format: "prompt cache off: %@ (%.0f ms, %d tok reused)", show(cold.scores), cold.ms, cold.reused))
+        print(String(format: "stored prefix:    %@ (%.0f ms, %d tok reused)", show(warm.scores), warm.ms, warm.reused))
+        print(String(format: "base (LoRA off):  %@ (%.0f ms)", show(base.scores), base.ms))
+        print(String(format: "largest difference, stored prefix vs cache off: %.4f nats", diff))
+        // A chunked prefill differs from another chunking in the last bits of a 4-bit model's activations.
+        guard cold.reused == 0, warm.reused > 256, diff < 0.05 else { fail("pick-selfcheck FAILED: the stored prefix changes the scores, or wasn't used") }
+        for s in [cold.scores, warm.scores, base.scores] where HypPick.choose(s) != 0 { fail("pick-selfcheck FAILED: the well-formed sentence doesn't score highest") }
+        print("pick-selfcheck ok")
+    } catch { fail(error) }
+    exit(0)
+}
+
 // History replay: runs dictation requests through Pipeline with an MLX cleanup model, as the app would.
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
@@ -414,15 +471,21 @@ for (flag, key) in [("--dictation-prompt-file", "dictationPrompt"), ("--edit-pro
 //     [--fidelity on|shadow|off]   (#75 step 2: the fidelity probe, `on` by default like the app: rejects below
 //       Pipeline.fidelityProbeThreshold; `shadow` scores without acting; `off` skips it. Out also gets fidelity?,
 //       fidelityRejects? and fidelitySeconds?)
+//     [--from-audio DIR [--pick v3,ultra …]]   (#164: each dictation heard again from its saved audio, DIR/<in's audio>, boosted
+//       with in's `boost` terms, then picked (--pick, as in the bench) and cleaned up; rows without the file are skipped. Out
+//       also gets transcript, asrSeconds, pipelineSeconds and with --pick candidates, distinct, picked, pickChanged,
+//       pickSeconds; `seconds` is then all of it. scripts/replay-audio.zsh runs it; out belongs in the history folder.)
 // in: {id, transcript, app, window, ax, ocr, vocabulary: [String]} per line; out: {id, label, output, reply?, user?, rejectedBy?, repaired, seconds}
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
 if let i = args.firstIndex(of: "--replay") {
-    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String] }
+    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]? }
     struct Out: Encodable {
         var id, label, output: String; var reply, user, rejectedBy: String?; var repaired: [String]; var seconds: Double
         var skippedLLM: Bool?, gateStop: String?, gateSeconds: Double?
         var fidelity: Double?, fidelityRejects: Bool?, fidelitySeconds: Double?
+        var transcript: String?, asrSeconds: Double?, pipelineSeconds: Double?
+        var candidates: Int?, distinct: Int?, picked: String?, pickChanged: Bool?, pickSeconds: Double?
     }
     let fidelity = opt("--fidelity") ?? "on"
     guard ["on", "shadow", "off"].contains(fidelity) else { fail("--fidelity takes on, shadow or off") }
@@ -431,6 +494,13 @@ if let i = args.firstIndex(of: "--replay") {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
         let complete = try await MLXProvider.make(preload: [model]).0
         for w in Prompts.warmup { _ = try? await complete(model, w, false, 60) }
+        let audioDir = opt("--from-audio").map { URL(fileURLWithPath: $0) }
+        var transcriber: Transcriber?, noAudio = 0
+        if audioDir != nil {
+            guard let version = Transcriber.version(pickSpeechModel) else { fail("unknown --speech-model") }
+            transcriber = try await Transcriber(version: version, extra: pickVersions)
+            _ = try await transcriber!.transcribeAll([Float](repeating: 0, count: 16_000), boost: [VocabTerm(text: "Poptalk")])
+        }
         FileManager.default.createFile(atPath: args[i + 2], contents: nil, attributes: [.posixPermissions: 0o600])
         let out = try FileHandle(forWritingTo: URL(fileURLWithPath: args[i + 2]))
         let start = Date(), saved = VocabularyStore()
@@ -453,8 +523,26 @@ if let i = args.firstIndex(of: "--replay") {
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
             let (a, b) = p.dictationPrefix(context: context, cleanup: .clean)
             try? await MLXProvider.prefill(model, a, b)
-            let t = Date()
-            let res = await p.run(Request(transcript: r.transcript, selection: nil, context: context))
+            var t = Date()
+            var transcript = r.transcript, asrSeconds: Double?, picked: HypPicked?
+            if let transcriber, let audioDir {
+                guard let name = r.audio, let samples = try? Speech.load(audioDir.appendingPathComponent(name)) else { noAudio += 1; try? FileManager.default.removeItem(at: dir); continue }
+                // History keeps the boost terms' texts; aliases as `boostTerms` adds them, and today's saved ones.
+                let boost = (r.boost ?? []).map { b in
+                    let known = saved.terms.first { $0.text == b }?.aliases ?? []
+                    return VocabTerm(text: b, aliases: known + Pipeline.boostAliases(b).filter { a in !known.contains { $0.lowercased() == a } })
+                }
+                t = Date()
+                let all = try await transcriber.transcribeAll(samples, boost: boost, concurrent: pickConcurrent)
+                (transcript, asrSeconds) = (all.heard.text, all.seconds)
+                if !pickModels.isEmpty {
+                    picked = await p.pickHypothesis(all.heard.text, alternates: all.alternates.map(\.text), context: context, margin: pickMargin, score: pickScore)
+                    transcript = picked!.text
+                }
+            }
+            let pipelineStart = Date()
+            let res = await p.run(Request(transcript: transcript, selection: nil, context: context))
+            let pipelineSeconds = Date().timeIntervalSince(pipelineStart)
             try? FileManager.default.removeItem(at: dir)
             let (label, output): (String, String) = switch res.outcome {
             case let .insert(s, l): (l, s)
@@ -465,12 +553,16 @@ if let i = args.firstIndex(of: "--replay") {
                         user: calls.call?.messages.last?.content, rejectedBy: res.rejectedBy, repaired: res.repaired, seconds: Date().timeIntervalSince(t),
                         skippedLLM: features.skipGate ? res.skippedLLM : nil, gateStop: res.skipGateStop, gateSeconds: res.skipGateSeconds,
                         fidelity: res.fidelityScore, fidelityRejects: res.fidelityScore.map { $0 < Pipeline.fidelityProbeThreshold(model) },
-                        fidelitySeconds: res.fidelitySeconds)
+                        fidelitySeconds: res.fidelitySeconds,
+                        transcript: asrSeconds == nil ? nil : transcript, asrSeconds: asrSeconds, pipelineSeconds: asrSeconds == nil ? nil : pipelineSeconds,
+                        candidates: picked?.candidates, distinct: picked?.distinct, picked: picked.map { ([pickSpeechModel] + pickModels)[$0.index] },
+                        pickChanged: picked?.changed, pickSeconds: picked?.seconds)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }
         try out.close()
-        print(String(format: "done %d in %.0fs; footprint %d MB", lines.count, Date().timeIntervalSince(start), MLXProvider.footprintMB()))
+        print(String(format: "done %d in %.0fs; footprint %d MB", lines.count, Date().timeIntervalSince(start), MLXProvider.footprintMB())
+              + (audioDir == nil ? "" : "; \(noAudio) skipped without audio"))
     } catch { fail(error) }
     exit(0)
 }
@@ -551,7 +643,7 @@ if let audioDir {
     meta["realAudio"] = "\(sources.values.filter { $0.label == "real" }.count)/\(audioCases.count)"
 }
 if !audioCases.isEmpty {
-    let speechModel = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
+    let speechModel = pickSpeechModel
     guard let version = Transcriber.version(speechModel) else {
         fail("--speech-model must be one of " + ModelSettings.speechModels.map(\.id).joined(separator: "|"))
     }
@@ -567,10 +659,18 @@ if !audioCases.isEmpty {
             case .speak: try Speech.synthesize(c.speak!, voice: c.voice, rate: c.rate, cache: cache)
             }
         }
-        transcriber = try await Transcriber(version: version)
+        let before = MLXProvider.footprintMB()
+        transcriber = try await Transcriber(version: version, extra: pickVersions)
         // Warm up: the first pass compiles and loads the CoreML models.
-        _ = try await transcriber!.transcribeDetailed(samples[audioCases[0].id]!, boost: [VocabTerm(text: "Poptalk")])
+        _ = try await transcriber!.transcribeAll(samples[audioCases[0].id]!, boost: [VocabTerm(text: "Poptalk")])
+        // Resident memory the recognizers add (#164): compare a --pick run's with a run's without.
+        meta["speechFootprintMB"] = "\(MLXProvider.footprintMB() - before)"
     } catch { fail(error) }
+    if !pickModels.isEmpty {
+        guard provider == "mlx", !args.contains("--hold") else { fail("--pick needs --provider mlx and no --hold") }
+        meta.merge(["pick": pickModels.joined(separator: ","), "pickMargin": "\(pickMargin)", "pickScorer": pickBase ? "base" : "adapter",
+                    "pickAsr": pickConcurrent ? "concurrent" : "sequential"]) { $1 }
+    }
 }
 
 /// A pipeline whose saved vocabulary is `vocabulary` (a case's, #99), in a throwaway store.
@@ -606,13 +706,29 @@ for c in cases {
         if contextOff.contains("ocr") { request.context.ocrText = "" }
         if contextOff.contains("title") { request.context.windowTitle = "" }
         var heard: Transcription?
+        var pick: PickRun?
         var boost: [VocabTerm] = []
         if let transcriber, let audio = samples[c.id] {
             boost = boostOn ? Pipeline.boostTerms(saved: c.vocabulary.map { VocabTerm(text: $0) }, context: request.context,
                                                   fromScreen: !contextOff.contains("vocab")) : []
-            do { heard = try await transcriber.transcribeDetailed(audio, boost: boost, cbw: cbw, minSimilarity: minSimilarity) }
-            catch { fail("\(c.id): \(error)") }
-            request.transcript = heard!.text
+            do {
+                if pickModels.isEmpty { heard = try await transcriber.transcribeDetailed(audio, boost: boost, cbw: cbw, minSimilarity: minSimilarity) }
+                else {
+                    let all = try await transcriber.transcribeAll(audio, boost: boost, cbw: cbw, minSimilarity: minSimilarity, concurrent: pickConcurrent)
+                    heard = all.heard
+                    if request.selection == nil {
+                        let p = pipeline(nil, c.vocabulary)
+                        // #139: the hold's prefill, as the app runs it before release; untimed, like the hold itself.
+                        let (a, b) = p.dictationPrefix(context: request.context, cleanup: request.cleanup)
+                        try? await MLXProvider.prefill(cleanupModel, a, b)
+                        let picked = await p.pickHypothesis(all.heard.text, alternates: all.alternates.map(\.text), context: request.context,
+                                                            cleanup: request.cleanup, margin: pickMargin, score: pickScore)
+                        pick = PickRun(picked, models: [pickSpeechModel] + pickModels, reference: c.transcript, terms: c.mustContain,
+                                       asrWallSeconds: all.seconds, defaultSeconds: all.heard.asrSeconds + all.heard.rescoreSeconds)
+                    }
+                }
+            } catch { fail("\(c.id): \(error)") }
+            request.transcript = pick?.text ?? heard!.text
         }
         if oracleTerms, c.kind == .dictation { request.transcript = c.oracleRecase(request.transcript) }
         // --hold (#43): first the hold, as the app runs it: growing prefixes at 500 ms ticks, then 0.6 s of
@@ -657,6 +773,7 @@ for c in cases {
         if let heard {
             run.speech = SpeechRun(reference: c.transcript, finalReference: c.written, terms: c.mustContain, raw: heard.raw, boosted: heard.text, final: run.output,
                                    boostTerms: boost.count, asrSeconds: heard.asrSeconds, rescoreSeconds: heard.rescoreSeconds)
+            run.speech?.pick = pick
         }
         caseRuns.append(run)
     }
@@ -690,7 +807,7 @@ if skipGate {
 
 let model = (provider == "lmstudio" || provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : appleVariant ?? "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
     + (guardsOff.isEmpty ? "" : guardsOff.isSuperset(of: guardGroups["repairs"]! + guardGroups["rejects"]!) ? "-model" : "-guards")
-    + (levels ? "-levels" : "")
+    + (levels ? "-levels" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
 // Real-voice results hold what the user said, ad-libs included: gitignored, commit counts only (#99).
 let dir = URL(fileURLWithPath: opt("--out") ?? (audioDir == nil ? "bench/results" : "bench/results-real"))
 let file = dir.appendingPathComponent(BenchReport.fileName(date: date, provider: provider, model: model, filter: opt("--filter")))
