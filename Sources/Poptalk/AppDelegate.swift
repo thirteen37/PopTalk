@@ -375,8 +375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                         margin: UserDefaults.standard.double(forKey: HypPick.Key.margin), score: MLXProvider.hypScore)
                     // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
                     heard.text = picked.text
+                    // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
-                    Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms")
+                    Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
                 } else { heard = try await transcriber.transcribe(samples, boost: boost) }
             } catch {
                 overlay.showError("Transcription failed"); return

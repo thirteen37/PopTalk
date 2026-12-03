@@ -438,27 +438,27 @@ if args.contains("--pick-selfcheck") {
                                     text: String(repeating: "Packing list for Lisbon with Priya: adapters, sunscreen and the train tickets. ", count: 30))
         let texts = ["Please ask Priya about the Lisbon trip.", "Please ask Prea about the Lisbon trip.", "Please ask Priya about the Lisbon trip trip."]
         let chats = texts.map { Pipeline.dictationMessages(model: model, transcript: $0, context: screen, vocabulary: []) }
-        func timed(base: Bool = false) async throws -> (scores: [Double], reused: Int, ms: Double) {
+        func timed(base: Bool = false, splitAt: Int? = nil) async throws -> (scores: [Double], reused: Int, ms: Double) {
             let t = Date()
-            let r = try await MLXProvider.hypScores(model, chats, base: base)
+            let r = try await MLXProvider.hypScores(model, chats, base: base, splitAt: splitAt)
             return (r.scores, r.reused, Date().timeIntervalSince(t) * 1000)
         }
-        setenv("POPTALK_PROMPT_CACHE", "0", 1)
-        _ = try await timed()  // warm-up at this length
-        let cold = try await timed()
-        setenv("POPTALK_PROMPT_CACHE", "1", 1)
         let (a, b) = p.dictationPrefix(context: screen, cleanup: .clean)
         try await MLXProvider.prefill(model, a, b)
+        _ = try await timed()  // warm-up at this length
         let warm = try await timed(), base = try await timed(base: true)
+        setenv("POPTALK_PROMPT_CACHE", "0", 1)
+        // Without the stored prefix: prefilled with a break where the stored one ends, then in the default chunks.
+        let cold = try await timed(splitAt: warm.reused), plain = try await timed()
         func show(_ xs: [Double]) -> String { xs.map { String(format: "%.3f", $0) }.joined(separator: " ") }
-        let diff = zip(cold.scores, warm.scores).map { abs($0 - $1) }.max()!
-        print(String(format: "prompt cache off: %@ (%.0f ms, %d tok reused)", show(cold.scores), cold.ms, cold.reused))
-        print(String(format: "stored prefix:    %@ (%.0f ms, %d tok reused)", show(warm.scores), warm.ms, warm.reused))
-        print(String(format: "base (LoRA off):  %@ (%.0f ms)", show(base.scores), base.ms))
-        print(String(format: "largest difference, stored prefix vs cache off: %.4f nats", diff))
-        // A chunked prefill differs from another chunking in the last bits of a 4-bit model's activations.
-        guard cold.reused == 0, warm.reused > 256, diff < 0.05 else { fail("pick-selfcheck FAILED: the stored prefix changes the scores, or wasn't used") }
-        for s in [cold.scores, warm.scores, base.scores] where HypPick.choose(s) != 0 { fail("pick-selfcheck FAILED: the well-formed sentence doesn't score highest") }
+        func diff(_ x: [Double]) -> Double { zip(x, warm.scores).map { abs($0 - $1) }.max()! }
+        print(String(format: "stored prefix:               %@ (%.0f ms, %d tok reused)", show(warm.scores), warm.ms, warm.reused))
+        print(String(format: "cache off, same breaks:      %@ (%.0f ms, %d tok reused)", show(cold.scores), cold.ms, cold.reused))
+        print(String(format: "cache off, default chunks:   %@ (%.0f ms)", show(plain.scores), plain.ms))
+        print(String(format: "base (LoRA off), no prefix:  %@ (%.0f ms)", show(base.scores), base.ms))
+        print(String(format: "largest difference from stored prefix: same breaks %.5f nats, default chunks %.3f nats (chunking noise)", diff(cold.scores), diff(plain.scores)))
+        guard cold.reused == 0, warm.reused > 256, diff(cold.scores) < 1e-3 else { fail("pick-selfcheck FAILED: the stored prefix changes the scores, or wasn't used") }
+        for s in [cold.scores, plain.scores, warm.scores, base.scores] where HypPick.choose(s) != 0 { fail("pick-selfcheck FAILED: the well-formed sentence doesn't score highest") }
         print("pick-selfcheck ok")
     } catch { fail(error) }
     exit(0)

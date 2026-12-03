@@ -121,7 +121,8 @@ public struct PickRun: Codable, Sendable {
     /// The speech model whose hypothesis went to cleanup, that text, and whether it isn't the default's.
     public var picked: String, text: String, changed: Bool
     public var scoreSeconds: Double
-    /// Every recognizer and its boost, wall time; and that less the default recognizer's own pass.
+    /// Every recognizer and its boost, wall time; and that less the default recognizer's own pass. Side by side that
+    /// pass is itself slower, so the cost is `asrWallSeconds` against a run without `--pick`.
     public var asrWallSeconds: Double, extraAsrSeconds: Double
     public var werPicked: Double, recallPicked: Double?
 

@@ -288,8 +288,12 @@ public enum MLXProvider {
     /// then each chat's own tokens on a copy. Reads the prefix cache only: nothing is stored and the chats don't
     /// count as recent prompts. `base`: scored with the LoRA layers off and no stored prefix (its KV is the
     /// adapter's), so the whole prefix is prefilled; PoptalkBench `--pick-scorer base` only. `reused`: the stored
-    /// prefix tokens it started from.
-    public static func hypScores(_ model: String, _ chats: [[ChatMessage]], base: Bool = false) async throws -> (scores: [Double], reused: Int) {
+    /// prefix tokens it started from. `splitAt` (`--pick-selfcheck` only): a prefill without a stored prefix breaks
+    /// there, as one from a prefix stored at that length does. The same breaks give the same scores to the last bit;
+    /// other breaks move a score by a few tenths of a nat on the 4-bit model.
+    public static func hypScores(_ model: String, _ chats: [[ChatMessage]], base: Bool = false, splitAt: Int? = nil) async throws
+        -> (scores: [Double], reused: Int) {
+        let called = Date()
         let (container, prefixes, _, gate, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         func tokens(_ chat: [ChatMessage]) async throws -> [Int] { try await container.prepare(input: input(chat)).text.tokens.asArray(Int.self) }
@@ -313,9 +317,13 @@ public enum MLXProvider {
                 defer { for l in lora { l.loraEnabled = true } }
                 let texts = all.map { LMInput(tokens: MLXArray($0.map(Int32.init))).text }
                 let (cache, from) = try prefilled(LMInput(text: texts[0]), all[0], plan, entry, prefixes, nil, context, name)
-                for s in stride(from: from, to: k - 1, by: PrefillParameters.defaultStepSize) {
-                    _ = context.model(texts[0][.newAxis, s ..< min(s + PrefillParameters.defaultStepSize, k - 1)], cache: cache, state: nil)
-                    eval(cache)
+                let step = PrefillParameters.defaultStepSize
+                let cuts = [from] + (splitAt.map { [$0] } ?? []).filter { $0 > from && $0 < k - 1 } + [k - 1]
+                for (lo, hi) in zip(cuts, cuts.dropFirst()) {
+                    for s in stride(from: lo, to: hi, by: step) {
+                        _ = context.model(texts[0][.newAxis, s ..< min(s + step, hi)], cache: cache, state: nil)
+                        eval(cache)
+                    }
                 }
                 // ponytail: one forward per chat with full-vocabulary logits for every scored token (~1 MB each);
                 // chunk it if dictations of several hundred words show up in the footprint.
@@ -330,7 +338,7 @@ public enum MLXProvider {
         }
         // LoRA off must not overlap a generation on the model (#75), as for a decision.
         let (scores, reused) = base ? try await gate.exclusive(run) : try await run()
-        timing.info("pick score \(all.count) candidates \(Int(Date().timeIntervalSince(start) * 1000)) ms, \(ends.reduce(0, +) - all.count * k) own tok, \(k - 1) shared, \(reused) reused")
+        timing.info("pick score \(all.count) candidates \(Int(Date().timeIntervalSince(start) * 1000)) ms after \(Int(start.timeIntervalSince(called) * 1000)) ms tokenizing, \(ends.reduce(0, +) - all.count * k) own tok, \(k - 1) shared, \(reused) reused")
         return (scores, reused)
     }
 
