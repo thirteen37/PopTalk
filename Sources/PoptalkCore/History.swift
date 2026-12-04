@@ -41,6 +41,9 @@ public struct HistoryRequest: Codable, Equatable, Sendable {
     /// The press's resolved `CleanupLevel` raw value (#96), as set, whether or not the model takes levels; absent in
     /// older lines. A string, so a level added later can't make the line undecodable on an older Mac.
     public var cleanup: String?
+    /// The hypothesis pick's recognizers (#164), the default first, when their transcripts differed in words; absent
+    /// otherwise and in older lines. `transcript` is the picked one's.
+    public var candidates: [HypCandidate]?
 
     public init(id: UUID, at: Date, app: String, bundleID: String? = nil, rawTranscript: String, transcript: String,
                 boost: [String] = [], selection: String? = nil, provider: String, model: String? = nil,

@@ -30,6 +30,48 @@ public enum HypPick {
         for (i, s) in scores.enumerated() where s > scores[best] { best = i }
         return scores[best] > first + margin ? best : 0
     }
+
+    /// A speech model's name without what the Parakeet models share: "v2", "v3", "Ultra". An unknown id as is.
+    public static func shortName(_ id: String) -> String {
+        (ModelSettings.speechModels.first { $0.id == id }?.name ?? id)
+            .replacingOccurrences(of: "Parakeet ", with: "").replacingOccurrences(of: "TDT ", with: "")
+    }
+
+    /// The outcome overlay's line per transcript: recognizers with the same words (`SpeechMetrics.words`) share one,
+    /// in the picked recognizer's text if it is among them, else the first's. None when all have the same words.
+    public static func groups(_ candidates: [HypCandidate]) -> [PickGroup] {
+        var keys: [[String]] = [], groups: [PickGroup] = []
+        for c in candidates {
+            let (w, name) = (SpeechMetrics.words(c.transcript), shortName(c.model))
+            if let i = keys.firstIndex(of: w) {
+                groups[i].label += ", " + name
+                if c.picked { (groups[i].text, groups[i].picked) = (c.transcript, true) }
+            } else {
+                keys.append(w)
+                groups.append(PickGroup(label: name, text: c.transcript, picked: c.picked))
+            }
+        }
+        return groups.count > 1 ? groups : []
+    }
+}
+
+/// One recognizer's hypothesis in a pick: its `ModelSettings.speechModels` id and boosted transcript. Stored in the
+/// opt-in history (`HistoryRequest.candidates`) only.
+public struct HypCandidate: Codable, Equatable, Sendable {
+    public var model: String
+    public var transcript: String
+    public var picked: Bool
+
+    public init(model: String, transcript: String, picked: Bool) {
+        (self.model, self.transcript, self.picked) = (model, transcript, picked)
+    }
+}
+
+/// A line of the outcome overlay's candidates (`HypPick.groups`): "v2, v3" and what they heard.
+public struct PickGroup: Equatable, Sendable {
+    public var label: String
+    public var text: String
+    public var picked: Bool
 }
 
 /// What `Pipeline.pickHypothesis` chose. `index`: into the default followed by the alternates, as given.

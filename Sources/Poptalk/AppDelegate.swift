@@ -365,6 +365,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let models = Settings.selection
             let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
                 && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
+            let recognizers = [transcriberModel ?? ""] + transcriberExtras
+            // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
+            var candidates: [HypCandidate] = []
             do {
                 if picking {
                     let all = try await transcriber.transcribeAll(samples, boost: boost)
@@ -377,6 +380,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                         // Base scorer (LoRA off): fewer picks made worse on both bench sets (#164).
                                         score: { try await MLXProvider.hypScores($0, $1, base: true).scores })
                     // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
+                    if picked.distinct > 1 {
+                        candidates = zip(recognizers, [heard.text] + all.alternates.map(\.text)).enumerated().map {
+                            HypCandidate(model: $1.0, transcript: $1.1, picked: $0 == picked.index)
+                        }
+                    }
                     heard.text = picked.text
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
@@ -400,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await prefill?.value  // its entry must be stored before the final pass plans its prompt
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
-                          app: app, editing: editing, reused: reused, asHeard: asHeard, since: t0, system: system)
+                          app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates, since: t0, system: system)
         }
     }
 
@@ -411,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func process(_ request: Request, raw: String, boost: [String], sources: ContextSources, samples: [Float]?, started: Date,
                          app: NSRunningApplication?, cleanup: RawInsert? = nil, editing: LastInsert<AXUIElement>? = nil,
                          reused: (result: PipelineResult, calls: ModelCallRecorder)? = nil, asHeard: Bool = false,
-                         since t0: ContinuousClock.Instant,
+                         candidates: [HypCandidate] = [], since t0: ContinuousClock.Instant,
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
@@ -445,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shown = if let cleanup { await replaceRaw(cleanup, with: result, id: id) }
             else if let editing { await editInsert(editing, with: result, transcript: request.transcript, id: id) } else {
             await apply(result, cursorKnown: request.context.cursorOffset != nil, id: id,
-                        raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources))
+                        raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources), candidates: candidates)
         }
         Timing.mark("release: applied", since: t0)
         let system = Timing.summary(system, since: t0)
@@ -463,6 +471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         entry.system = system
         entry.speechModel = transcriberModel
         entry.cleanup = request.cleanup.rawValue
+        entry.candidates = candidates.isEmpty ? nil : candidates
         (entry.kind, entry.promptTokens, entry.sharedPrefix) = (call?.kind, call?.promptTokens, call?.sharedPrefix)
         history.append(entry)
         if let corrects { history.append(HistoryEvent(.correction, id: corrects, by: id)) }
@@ -848,7 +857,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Applies the outcome and returns the label shown, for history.
     /// `raw`: kept on `lastInsert` for a later cleanup when the result was a raw insert while the model loaded.
-    private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert) async -> String {
+    private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert,
+                       candidates: [HypCandidate] = []) async -> String {
         let text: String
         switch result.outcome {
         case .nothing: overlay.hide(); return "Nothing"
@@ -906,23 +916,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await self?.undo(inserted, previous: replaced, id: id, unlearn: wrote) ?? false
         } : nil
         return showOutcome(result, label: label, heard: raw.request.transcript, text: text,
-                           edit: { if case .insert = result.outcome { false } else { true } }(), undo: undo, id: id)
+                           edit: { if case .insert = result.outcome { false } else { true } }(), candidates: candidates, undo: undo, id: id)
     }
 
     /// Shows a request's outcome with its undo and vocabulary offer; returns the label shown, for history.
     private func showOutcome(_ result: PipelineResult, label: String, heard: String, text: String, edit: Bool,
-                             undo: (() async -> Bool)?, id: UUID) -> String {
+                             candidates: [HypCandidate] = [], undo: (() async -> Bool)?, id: UUID) -> String {
         let shown = result.remembered.map { "\(label) · saved “\($0.text)”" } ?? label
         let store = store
         // A newer outcome replaced the old offer unanswered.
         if let old = pendingOffer { resolveOffer(old, .vocabularyDeclined) }
         if result.vocabularyOffer != nil {
             pendingOffer = id
-            DispatchQueue.main.asyncAfter(deadline: .now() + Overlay.outcomeSeconds + 0.1) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Overlay.outcomeSeconds(candidates) + 0.1) { [weak self] in
                 self?.resolveOffer(id, .vocabularyDeclined)
             }
         }
-        overlay.showOutcome(shown, heard: heard, result: text, edit: edit,
+        overlay.showOutcome(shown, heard: heard, result: text, edit: edit, candidates: candidates,
                             undo: undo, vocabularyOffer: result.vocabularyOffer) { [weak self] in
             guard let term = result.vocabularyOffer else { return }
             self?.resolveOffer(id, .vocabularyAccepted)

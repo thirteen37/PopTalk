@@ -163,14 +163,20 @@ final class Overlay {
 
     /// How long an outcome (and its undo and offer) stays up: the "Undo window" setting, read per show.
     static var outcomeSeconds: TimeInterval { OutcomeKeys.undoWindow(.standard) }
+    /// Half as long again with the hypothesis pick's differing transcripts to read (#164, `HypPick.groups`).
+    static func outcomeSeconds(_ candidates: [HypCandidate]) -> TimeInterval {
+        outcomeSeconds * (HypPick.groups(candidates).isEmpty ? 1 : 1.5)
+    }
 
     /// `heard`/`result`: the transcript and the text applied, shown above the label (#56); `edit` puts the label
-    /// in front of the result as its action.
-    func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, edit: Bool = false,
+    /// in front of the result as its action. `candidates`: the hypothesis pick's recognizers (#164); when their
+    /// transcripts differ, a line each replaces `heard`.
+    func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, edit: Bool = false, candidates: [HypCandidate] = [],
                      undo: (() async -> Bool)?, vocabularyOffer: VocabTerm?, onAccept: @escaping () -> Void) {
-        show(Self.outcomeHUD(text, heard: heard, result: result, edit: edit, undo: undo != nil,
-                             vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: Self.outcomeSeconds),
-             for: Self.outcomeSeconds)
+        let seconds = Self.outcomeSeconds(candidates)
+        show(Self.outcomeHUD(text, heard: heard, result: result, edit: edit, candidates: HypPick.groups(candidates), undo: undo != nil,
+                             vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds),
+             for: seconds)
         // False: it couldn't be undone safely and has said so (#79).
         tapUndo = undo.map { undo in
             { [weak self] () -> Void in Task { if await undo() { self?.show(Self.confirmHUD("Undone"), for: 1) } } }
@@ -274,10 +280,16 @@ final class Overlay {
 
     /// A dictation (result, not `edit`), an edit (`edit`: "Corrected Todoist") or a raw insert's cleanup (no result:
     /// "Cleaned up").
-    static func outcomeHUD(_ text: String, heard: String?, result: String?, edit: Bool, undo: Bool,
+    static func outcomeHUD(_ text: String, heard: String?, result: String?, edit: Bool, candidates: [PickGroup] = [], undo: Bool,
                            vocabulary: String?, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
         let lines = OutcomeText.lines(heard: heard, result: result, label: text, edit: false)
         var h = HUD(glyph: .symbol("checkmark"), tint: .systemBlue, heard: lines.heard, strip: strip)
+        // The picked candidate's line is the heard line.
+        if lines.result != nil, !candidates.isEmpty { (h.heard, h.candidates) = (nil, candidates.map { g in
+            var g = g
+            g.text = OutcomeText.middle(g.text.trimmingCharacters(in: .whitespacesAndNewlines), limit: OutcomeText.limit)
+            return g
+        }) }
         if let r = lines.result, edit {
             (h.glyph, h.tint, h.act, h.main) = (.symbol("pencil"), .systemIndigo, text, r)
         } else if let r = lines.result {
@@ -351,6 +363,8 @@ struct HUD {
     /// Live preview (#43): `heard` kept to its end like `tail`, with the words the cleanup dropped struck through.
     var heardTail = false
     var heardMarks: [NSRange] = []
+    /// In place of `heard`: the hypothesis pick's differing transcripts (#164), a line each, the picked one's checked.
+    var candidates: [PickGroup] = []
     /// The action verb in the tint (or `actTint`), in front of `main` ("Corrected" Todoist).
     var act: String?
     var actTint: NSColor?
@@ -409,6 +423,17 @@ enum Capsule {
                 return s
             }
             place(hud.heardTail ? block(heard(h)) : fitted(h, heard))
+        }
+        // Together at most `maxLines`, as `heard` alone (more than `maxLines` candidates: a line each).
+        // ponytail: the middle cut can hide the words that differ in a long transcript; cut around them if it matters.
+        for g in hud.candidates {
+            func line(_ t: String) -> NSAttributedString {
+                let s = NSMutableAttributedString(attributedString: attr((g.picked ? "✓ " : "") + g.label + "  ", 11.5, .semibold,
+                                                                         g.picked ? hud.tint : .secondaryLabelColor))
+                s.append(attr(t, 11.5, .regular, g.picked ? .labelColor : .secondaryLabelColor))
+                return s
+            }
+            place(fitted(g.text, line, lines: max(1, maxLines / hud.candidates.count)))
         }
         func main(_ body: String) -> NSAttributedString {
             let main = NSMutableAttributedString()
@@ -565,17 +590,17 @@ enum Capsule {
     }
 
     /// `text` built by `build`, wrapped, cut in the middle to `maxLines` so its start and end stay readable (#82).
-    private static func fitted(_ text: String, _ build: (String) -> NSAttributedString) -> (NSView, CGSize) {
-        let limit = cap(build(text))
+    private static func fitted(_ text: String, _ build: (String) -> NSAttributedString, lines: Int = maxLines) -> (NSView, CGSize) {
+        let limit = cap(build(text), lines: lines)
         return wrapping(build(OutcomeText.fit(text) { wrapping(build($0)).1.height <= limit }))
     }
 
     static let maxLines = 4
 
-    /// Height of `maxLines` lines in `s`'s font and paragraph style.
-    private static func cap(_ s: NSAttributedString) -> CGFloat {
+    /// Height of `count` lines in `s`'s font and paragraph style.
+    private static func cap(_ s: NSAttributedString, lines count: Int = maxLines) -> CGFloat {
         let style = s.length > 0 ? s.attributes(at: s.length - 1, effectiveRange: nil) : [:]
-        let lines = NSAttributedString(string: Array(repeating: "X", count: maxLines).joined(separator: "\n"), attributes: style)
+        let lines = NSAttributedString(string: Array(repeating: "X", count: count).joined(separator: "\n"), attributes: style)
         return ceil(lines.boundingRect(with: CGSize(width: maxBody, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin).height)
     }
 

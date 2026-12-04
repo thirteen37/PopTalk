@@ -205,6 +205,17 @@ private func lines(_ store: HistoryStore) throws -> [Data] {
     #expect(old.kind == nil && old.promptTokens == nil && old.sharedPrefix == nil)
 }
 
+@Test func requestCandidatesAreOptionalAndRoundTrip() throws {
+    var r = sample()
+    r.candidates = [HypCandidate(model: "v2", transcript: "ask Marah now", picked: false),
+                    HypCandidate(model: "ultra", transcript: "ask Mara now", picked: true)]
+    #expect(try HistoryStore.decoder.decode(HistoryRequest.self, from: HistoryStore.encoder.encode(r)) == r)
+    // A request without a pick, or whose recognizers agreed, writes no candidates; an older line decodes.
+    let line = try HistoryStore.encoder.encode(sample())
+    #expect(!String(decoding: line, as: UTF8.self).contains("candidates"))
+    #expect(try HistoryStore.decoder.decode(HistoryRequest.self, from: line).candidates == nil)
+}
+
 @Test func requestSpeechModelIsOptionalAndRoundTrips() throws {
     var r = sample()
     r.speechModel = "ultra"
