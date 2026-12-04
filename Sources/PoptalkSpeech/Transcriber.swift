@@ -10,13 +10,20 @@ public struct Transcription: Sendable {
     public var text: String
     public var asrSeconds: Double
     public var rescoreSeconds: Double
+    /// The recognizer's own confidence in `raw`: Parakeet's mean token probability, the mean over Apple's words.
+    public var confidence: Double = 0
+    /// `raw`'s tokens (Apple's: words) with their audio times and confidences.
+    public var tokens: [SpeechToken] = []
 }
 
 /// Parakeet TDT speech recognition with per-request CTC vocabulary boosting.
 public actor Transcriber {
-    private let asr: AsrManager
+    /// A recognizer: a Parakeet TDT model, or Apple's (`AppleSpeech`, macOS 26+; for the hypothesis pick, #164).
+    public enum Engine: Sendable { case parakeet(AsrModelVersion), apple }
+    private enum Loaded { case parakeet(AsrManager), apple }
+    private let asr: Loaded
     /// The hypothesis pick's extra recognizers (#164), in the order given; none by default.
-    private let extras: [AsrManager]
+    private let extras: [Loaded]
     private let ctcModels: CtcModels
     public private(set) var lastRescoreSeconds: Double = 0
 
@@ -32,26 +39,41 @@ public actor Transcriber {
         }
     }
 
+    /// `version(_:)`'s models, and `apple` where the system has it.
+    public static func engine(_ id: String) -> Engine? {
+        if id == "apple", #available(macOS 26, *) { return .apple }
+        return version(id).map(Engine.parakeet)
+    }
+
+    public init(version: AsrModelVersion = .v2, extra: [AsrModelVersion] = [], progress: (@Sendable (Double) -> Void)? = nil) async throws {
+        try await self.init(.parakeet(version), extra: extra.map(Engine.parakeet), progress: progress)
+    }
+
     /// - Parameters:
-    ///   - version: The Parakeet TDT model; see `version(_:)`. CTC boosting uses its own model whatever this is.
-    ///   - extra: More Parakeet TDT models, for `transcribeAll` (#164). Loaded after the rest, without progress.
+    ///   - engine: The recognizer; see `engine(_:)`. CTC boosting uses its own model whatever this is.
+    ///   - extra: More recognizers, for `transcribeAll` (#164). Loaded after the rest, without progress.
     ///   - progress: Download fraction 0…1, called on any queue, only while files are fetched (not when cached).
     ///     The TDT and CTC models download one after the other, each from 0 to 1.
-    public init(version: AsrModelVersion = .v2, extra: [AsrModelVersion] = [], progress: (@Sendable (Double) -> Void)? = nil) async throws {
+    public init(_ engine: Engine, extra: [Engine] = [], progress: (@Sendable (Double) -> Void)? = nil) async throws {
         Self.quietLogs()
-        let models = try await AsrModels.downloadAndLoad(
-            version: version, progressHandler: Self.downloadOnly(progress, endingAt: 0.5))
-        asr = AsrManager()
-        try await asr.loadModels(models)
+        asr = try await Self.load(engine, progress: Self.downloadOnly(progress, endingAt: 0.5))
         ctcModels = try await CtcModels.downloadAndLoad(
             variant: .ctc110m, progressHandler: Self.downloadOnly(progress, endingAt: 0.25))
-        var extras: [AsrManager] = []
-        for v in extra {
-            let m = AsrManager()
-            try await m.loadModels(try await AsrModels.downloadAndLoad(version: v))
-            extras.append(m)
-        }
+        var extras: [Loaded] = []
+        for e in extra { extras.append(try await Self.load(e)) }
         self.extras = extras
+    }
+
+    private static func load(_ engine: Engine, progress: ProgressHandler? = nil) async throws -> Loaded {
+        switch engine {
+        case .parakeet(let version):
+            let m = AsrManager()
+            try await m.loadModels(try await AsrModels.downloadAndLoad(version: version, progressHandler: progress))
+            return .parakeet(m)
+        case .apple:
+            if #available(macOS 26, *) { try await AppleSpeech.prepare() }
+            return .apple
+        }
     }
 
     /// Reports only the download phase, rescaled to 0…1. FluidAudio 0.18.3 weights a repo load's download as its
@@ -98,7 +120,7 @@ public actor Transcriber {
                               minSimilarity: Float = Pipeline.boostMinSimilarity, concurrent: Bool = true) async throws
         -> (heard: Transcription, alternates: [Transcription], seconds: Double) {
         let start = Date(), ctc = ctcModels
-        let hear = { @Sendable (m: AsrManager) in try await Self.hear(m, ctc, samples, boost: boost, cbw: cbw, minSimilarity: minSimilarity) }
+        let hear = { @Sendable (m: Loaded) in try await Self.hear(m, ctc, samples, boost: boost, cbw: cbw, minSimilarity: minSimilarity) }
         var all: [Transcription] = []
         if concurrent {
             all = try await withThrowingTaskGroup(of: (Int, Transcription).self) { group in
@@ -116,14 +138,41 @@ public actor Transcriber {
         return (all[0], Array(all.dropFirst()), seconds)
     }
 
-    /// One recognizer's pass: TDT, then the CTC boost. Off the actor, so recognizers can run side by side.
-    private static func hear(_ asr: AsrManager, _ ctcModels: CtcModels, _ samples: [Float], boost: [VocabTerm],
+    /// Each text's CTC log-likelihood given the audio, under the boost's CTC model: an acoustic score that doesn't
+    /// depend on which recognizer wrote the text (#164, offline experiment). Texts are scored as their lowercased words.
+    public func ctcScores(_ samples: [Float], texts: [String]) async throws -> [Double] {
+        let spotter = CtcKeywordSpotter(models: ctcModels)
+        let frames = try await spotter.spotKeywordsWithLogProbs(audioSamples: samples, customVocabulary: CustomVocabularyContext(terms: [])).logProbs
+        let tokenizer = try await CtcTokenizer.load()
+        return texts.map { SpeechMetrics.ctcLogLikelihood(frames, tokenizer.encode(SpeechMetrics.words($0).joined(separator: " ")), blank: spotter.blankId) }
+    }
+
+    /// One recognizer's pass: TDT or Apple's, then the CTC boost. Off the actor, so recognizers can run side by side.
+    private static func hear(_ engine: Loaded, _ ctcModels: CtcModels, _ samples: [Float], boost: [VocabTerm],
                              cbw: Float, minSimilarity: Float) async throws -> Transcription {
         let asrStart = Date()
-        var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        let result = try await asr.transcribe(samples, decoderState: &state)
+        var result: (text: String, timings: [TokenTiming])
+        let confidence: Double
+        switch engine {
+        case .parakeet(let asr):
+            var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
+            let r = try await asr.transcribe(samples, decoderState: &state)
+            (result, confidence) = ((r.text, r.tokenTimings ?? []), Double(r.confidence))
+        case .apple:
+            guard #available(macOS 26, *) else { throw SayError(description: "Apple speech needs macOS 26") }
+            result = try await AppleSpeech.hear(samples)
+            confidence = result.timings.isEmpty ? 0 : result.timings.reduce(0) { $0 + Double($1.confidence) } / Double(result.timings.count)
+        }
         let asrSeconds = Date().timeIntervalSince(asrStart)
-        guard !boost.isEmpty else { return Transcription(raw: result.text, text: result.text, asrSeconds: asrSeconds, rescoreSeconds: 0) }
+        let tokens = result.timings.map { SpeechToken(token: $0.token, start: $0.startTime, end: $0.endTime, confidence: Double($0.confidence)) }
+        guard !boost.isEmpty else {
+            return Transcription(raw: result.text, text: result.text, asrSeconds: asrSeconds, rescoreSeconds: 0, confidence: confidence, tokens: tokens)
+        }
+        // The rescorer leaves confident words alone; Apple's words went in as fully confident before they carried a
+        // confidence, and still do.
+        if case .apple = engine {
+            result.timings = result.timings.map { TokenTiming(token: $0.token, tokenId: $0.tokenId, startTime: $0.startTime, endTime: $0.endTime, confidence: 1) }
+        }
 
         let start = Date()
         let vocab = CustomVocabularyContext(terms: boost.map {
@@ -133,14 +182,15 @@ public actor Transcriber {
             vocabulary: vocab, ctcModels: ctcModels,
             thresholds: .init(cbw: cbw, minSimilarity: minSimilarity))
         let output = await session.rescore(
-            text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples)
+            text: result.text, tokenTimings: result.timings, audioSamples: samples)
         let rescoreSeconds = Date().timeIntervalSince(start)
         // Redone on our text rather than taking the rescorer's: its spotter rescue over-applies (#70).
         let replaced = (output?.replacements ?? []).compactMap { r in
             r.shouldReplace ? r.replacementWord.map { (span: r.originalWord, term: $0) } : nil
         }
         let text = Pipeline.applyBoosts(result.text, replaced, terms: boost, rescored: output?.text, minSimilarity: Double(minSimilarity))
-        return Transcription(raw: result.text, text: Pipeline.splitFused(text, terms: boost), asrSeconds: asrSeconds, rescoreSeconds: rescoreSeconds)
+        return Transcription(raw: result.text, text: Pipeline.splitFused(text, terms: boost), asrSeconds: asrSeconds, rescoreSeconds: rescoreSeconds,
+                             confidence: confidence, tokens: tokens)
     }
 }
 

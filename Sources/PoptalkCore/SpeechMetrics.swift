@@ -10,6 +10,29 @@ public enum SpeechMetrics {
             .filter { !$0.isEmpty }
     }
 
+    /// CTC forward algorithm: the log-likelihood of the token sequence `ids` over every alignment to the frames.
+    /// - Parameter logProbs: Per frame, the log-probability of each token id; `blank` is the CTC blank's id.
+    /// - Returns: `-infinity` when no alignment exists (more tokens than frames, an id outside the rows).
+    public static func ctcLogLikelihood(_ logProbs: [[Float]], _ ids: [Int], blank: Int) -> Double {
+        guard !logProbs.isEmpty else { return ids.isEmpty ? 0 : -.infinity }
+        let ext = ids.reduce(into: [blank]) { $0 += [$1, blank] }
+        func add(_ x: Double, _ y: Double) -> Double { let m = max(x, y); return m == -.infinity ? m : m + log(exp(x - m) + exp(y - m)) }
+        func lp(_ t: Int, _ s: Int) -> Double { logProbs[t].indices.contains(ext[s]) ? Double(logProbs[t][ext[s]]) : -.infinity }
+        var a = [Double](repeating: -.infinity, count: ext.count)
+        a[0] = lp(0, 0)
+        if ext.count > 1 { a[1] = lp(0, 1) }
+        for t in logProbs.indices.dropFirst() {
+            let p = a
+            for s in ext.indices {
+                var v = p[s]
+                if s > 0 { v = add(v, p[s - 1]) }
+                if s > 1, ext[s] != blank, ext[s] != ext[s - 2] { v = add(v, p[s - 2]) }
+                a[s] = v + lp(t, s)
+            }
+        }
+        return ext.count > 1 ? add(a[ext.count - 1], a[ext.count - 2]) : a[0]
+    }
+
     /// Levenshtein alignment over words: edit count, the reference positions matched exactly, and the
     /// hypothesis position matched or substituted at each reference position.
     static func align(_ ref: [String], _ hyp: [String]) -> (errors: Int, matched: Set<Int>, pairs: [Int: Int]) {
@@ -66,6 +89,16 @@ public enum SpeechMetrics {
     }
 }
 
+/// A recognizer's token: its text, audio time in seconds and confidence (the emitted token's softmax probability for
+/// Parakeet, the run's `transcriptionConfidence` for Apple's). PoptalkBench `--confidences` (#164).
+public struct SpeechToken: Codable, Sendable {
+    public var token: String
+    public var start: Double, end: Double, confidence: Double
+    public init(token: String, start: Double, end: Double, confidence: Double) {
+        (self.token, self.start, self.end, self.confidence) = (token, start, end, confidence)
+    }
+}
+
 /// Speech-stage results for one run of an audio case.
 public struct SpeechRun: Codable, Sendable {
     public var raw: String, boosted: String
@@ -78,6 +111,11 @@ public struct SpeechRun: Codable, Sendable {
     public var termsLost: [String]? = nil
     /// The hypothesis pick (#164, PoptalkBench `--pick`); nil without it.
     public var pick: PickRun? = nil
+    /// PoptalkBench `--confidences` (#164); nil without it. `confidence`: the recognizer's own for the whole clip.
+    /// `tokens`: of the raw text. `ctcRaw`, `ctcBoosted`: `SpeechMetrics.ctcLogLikelihood` of each text under the
+    /// boost's CTC model; nil when the text has more tokens than the audio has frames.
+    public var audioSeconds: Double? = nil, confidence: Double? = nil, tokens: [SpeechToken]? = nil
+    public var ctcRaw: Double? = nil, ctcBoosted: Double? = nil
 
     public init(raw: String, boosted: String, boostTerms: Int, asrSeconds: Double, rescoreSeconds: Double,
                 werRaw: Double, werBoosted: Double, werFinal: Double,

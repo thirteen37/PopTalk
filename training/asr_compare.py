@@ -11,10 +11,10 @@ exceptions print their type and the clip index. Run outside the sandbox, from an
 
   asr_compare.py selftest
   asr_compare.py smoke REC [--prompt]        synthetic `say` audio; the only command that prints a hypothesis
-  asr_compare.py swift-bench v2|v3|...       PoptalkBench --provider raw on bench/audio-real (raw and boosted)
+  asr_compare.py swift-bench v2|v3|apple|... PoptalkBench --provider raw on bench/audio-real (raw and boosted)
   asr_compare.py bench REC [--prompt]        a Python recognizer on bench/audio-real
   asr_compare.py bench-report
-  asr_compare.py swift-hist v2|v3            PoptalkBench --provider raw over history audio (raw hypotheses)
+  asr_compare.py swift-hist v2|v3|apple      PoptalkBench --provider raw over history audio (raw hypotheses)
   asr_compare.py hist REC [--prompt] [--budget 480]   resumable; rerun until it says done
   asr_compare.py analyze --silver A,B        Part 2 tables
 """
@@ -26,7 +26,8 @@ from pathlib import Path
 # The main checkout (it has the build and the gitignored real-voice audio), also when run from an agent worktree.
 _ROOT = Path(__file__).resolve().parents[1]
 MAIN = _ROOT.parents[2] if _ROOT.parent.name == "worktrees" else _ROOT
-BENCH_BIN = MAIN / ".build/release/PoptalkBench"
+BENCH_BIN = _ROOT / ".build/release/PoptalkBench"  # a worktree's own build when it has one
+if not BENCH_BIN.exists(): BENCH_BIN = MAIN / ".build/release/PoptalkBench"
 AUDIO_REAL = MAIN / "bench/audio-real"
 HIST = Path(os.environ.get("POPTALK_HISTORY") or Path.home() / "Library/Application Support/Poptalk/history")  # the override: invented data
 CACHE = HIST / "asr-cache"
@@ -90,6 +91,9 @@ def selftest():
     assert shape("fooBar", False) == "identifier" and shape("v2", False) == "digits" and shape("Paris", False) == "capitalised"
     assert bench_prompt({"vocabulary": ["Zed"], "context": "Projects: Inbox, Meal Prep, q3 okrs"}) == ["Zed", "Projects", "Inbox", "Meal Prep", "q3"]
     assert numberish("three") and numberish("30pm") and not numberish("tree")
+    rows = [{"r": ["a", "b"], "x": ["a", "c"], "y": ["a", "b"]}, {"r": ["d"], "x": ["d"], "y": []}]
+    assert oracle(rows, "r", ["x"]) == 1 and oracle(rows, "r", ["y"]) == 1 and oracle(rows, "r", ["x", "y"]) == 0
+    assert stem("v3") == "parakeet-v3" and stem("apple") == "apple"
     print("selftest ok")
 
 # ---- private plumbing ----
@@ -225,16 +229,31 @@ def bench_score(label, hyps, secs=None, durs=None):
 
 HEAD = f"{'recognizer':38} {'n':>3} {'WER%':>6} {'cWER%':>6} {'recall':>6} {'terms':>7} {'exa':>3} {'s/clip':>6} {'RTF':>6}"
 
+def stem(model):
+    """A PoptalkBench speech model's cache name: Parakeet's are parakeet-<id>, Apple's recognizer is apple."""
+    return model if model == "apple" else f"parakeet-{model}"
+
+def oracle(rows, ref, names):
+    """Word errors against `ref` when each clip takes the best of `names`' hypotheses (word lists)."""
+    return sum(min(align(x[ref], x[n])[0] for n in names) for x in rows)
+
 def swift_run(model, cases_file, out, extra):
     """PoptalkBench prints what it heard: stdout and stderr are dropped. Returns the result JSON."""
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.json"): old.unlink()
     r = subprocess.run([str(BENCH_BIN), "--provider", "raw", "--runs", "1", "--speech-model", model, "--cases", str(cases_file),
-                        "--out", str(out), *extra], cwd=MAIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        "--out", str(out), "--confidences", *extra], cwd=MAIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     files = list(out.glob("*.json"))
     if r.returncode or not files: sys.exit(f"PoptalkBench exit {r.returncode}, {len(files)} result files")
     os.chmod(files[0], 0o600)
     return json.loads(files[0].read_text())
+
+def conf_fields(s, kind="raw"):
+    """A cache entry's recognizer-confidence fields from a PoptalkBench --confidences speech run: the recognizer's own
+    confidence, the raw text's tokens as [token, start, end, confidence] (text: stays in the private cache), and the
+    CTC log-likelihood of this kind's text."""
+    return {"conf": s.get("confidence"), "toks": [[t["token"], t["start"], t["end"], t["confidence"]] for t in s.get("tokens") or []],
+            "ctc": s.get("ctcBoosted" if kind == "boost" else "ctcRaw")}
 
 def swift_bench(model):
     t = time.time()
@@ -242,12 +261,12 @@ def swift_bench(model):
     runs = {c["id"]: c["runs"][0]["speech"] for c in rep["cases"] if c.get("audio") == "real" and c["runs"][0].get("speech")}
     durs = {c["id"]: len(pcm(AUDIO_REAL / f"{c['id']}.wav")) / 16000 for c in bench_cases()}
     for kind, key in (("raw", "raw"), ("boost", "boosted")):
-        save(cache_dir("bench") / f"parakeet-{model}-{kind}.json",
-             {i: {"hyp": s[key], "sec": s["asrSeconds"] + (s["rescoreSeconds"] if kind == "boost" else 0), "dur": durs.get(i, 0)} for i, s in runs.items()})
+        save(cache_dir("bench") / f"{stem(model)}-{kind}.json",
+             {i: {"hyp": s[key], "sec": s["asrSeconds"] + (s["rescoreSeconds"] if kind == "boost" else 0), "dur": durs.get(i, 0), **conf_fields(s, kind)} for i, s in runs.items()})
     # the mirror must reproduce the bench's own numbers
     refs = {c["id"]: c.get("transcript") or c["speak"] for c in bench_cases()}
     off = sum(abs(wer(refs[i], s["raw"]) - s["werRaw"]) > 1e-9 or abs(wer(refs[i], s["boosted"]) - s["werBoosted"]) > 1e-9 for i, s in runs.items())
-    print(f"parakeet {model}: {len(runs)} real clips in {time.time() - t:.0f}s; python WER differs from the bench's on {off} clips; "
+    print(f"{stem(model)}: {len(runs)} real clips in {time.time() - t:.0f}s; python WER differs from the bench's on {off} clips; "
           f"boost fixed {sum(s['boostFixed'] for s in runs.values())} broken {sum(s['boostBroken'] for s in runs.values())}")
 
 def bench_report():
@@ -310,9 +329,9 @@ def swift_hist(model):
     out = {}
     for c in rep["cases"]:
         s = c["runs"][0].get("speech")
-        if s: out[rows[int(c["id"][1:])]["id"]] = {"hyp": s["raw"], "sec": s["asrSeconds"], "dur": 0}
-    save(cache_dir("hist") / f"parakeet-{model}.json", out)
-    print(f"parakeet {model}: {len(out)}/{len(rows)} history clips in {time.time() - t:.0f}s, median asr {statistics.median(v['sec'] for v in out.values()):.2f}s")
+        if s: out[rows[int(c["id"][1:])]["id"]] = {"hyp": s["raw"], "sec": s["asrSeconds"], "dur": s.get("audioSeconds") or 0, **conf_fields(s)}
+    save(cache_dir("hist") / f"{stem(model)}.json", out)
+    print(f"{stem(model)}: {len(out)}/{len(rows)} history clips in {time.time() - t:.0f}s, median asr {statistics.median(v['sec'] for v in out.values()):.2f}s")
 
 FILLERS = set("um uh uhm umm erm er ah hmm mm mhm like you know i mean".split())
 NUMBER_WORDS = set("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
@@ -497,6 +516,27 @@ def analyze(silver_names, short):
         print(f"word errors vs silver on {len(s)} clips: v2 {sum(e2)} ({100 * sum(e2) / n:.1f}%), v3 {sum(e3)} ({100 * sum(e3) / n:.1f}%), "
               f"per-clip oracle pick {sum(map(min, e2, e3))} ({100 * sum(map(min, e2, e3)) / n:.1f}%)")
     else: print("skipped: run swift-hist v2 and v3 first")
+
+    print("\n== 6. oracle over recognizer sets: silver word errors when each clip takes its best hypothesis ==")
+    P = [n for n in ("parakeet-v2", "parakeet-v3", "parakeet-ultra") if n in recs]
+    sets = [P[:1], P] + ([P + ["apple"], P[:1] + ["apple"], ["apple"]] if "apple" in recs else [])
+    s = [x for x in silver if all(x[n] is not None for n in sets[2 if "apple" in recs else 1])]
+    n = max(1, sum(len(x[a]) for x in s))
+    for names in sets:
+        e = oracle(s, a, names)
+        print(f"{'+'.join(names):48} {len(s):4} clips {e:5} errors ({100 * e / n:.1f}%), all right on {sum(any(x[m] == x[a] for m in names) for x in s)}")
+    if "apple" in recs:
+        full = [x for x in data if all(x[m] is not None for m in P + ["apple"])]
+        for label, sub in (("all", full), ("silver", s)):
+            print(f"apple differs from every Parakeet hypothesis on {sum(all(x['apple'] != x[m] for m in P) for x in sub)}/{len(sub)} {label} clips; "
+                  f"Parakeet hypotheses differ among themselves on {sum(any(x[m] != x[P[0]] for m in P) for x in sub)}")
+        best = lambda x: min(align(x[a], x[m])[0] for m in P)
+        print(f"silver clips no Parakeet got right: {sum(best(x) > 0 for x in s)}, of which apple right: {sum(best(x) > 0 and x['apple'] == x[a] for x in s)}; "
+              f"apple has fewer errors than the best Parakeet on {sum(align(x[a], x['apple'])[0] < best(x) for x in s)}, more on "
+              f"{sum(align(x[a], x['apple'])[0] > best(x) for x in s)}")
+    for m in P + ["apple"] * ("apple" in recs):
+        t = sorted(v["sec"] for v in hyps[m].values() if v.get("hyp") is not None)
+        print(f"{m:16} asr seconds per clip: median {statistics.median(t):.2f}, p90 {t[int(0.9 * len(t))]:.2f} (each from its own swift-hist run)")
 
 def main():
     p = argparse.ArgumentParser()

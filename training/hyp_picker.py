@@ -11,6 +11,7 @@ Run outside the sandbox with the training venv (it has an mlx-lm that loads Gemm
 
   hyp_picker.py selftest               synthetic data only
   hyp_picker.py prep                   PoptalkBench: ultra over history audio; v2/v3/ultra on the synthetic-voice bench
+  hyp_picker.py prep-synth             only the synthetic-voice bench
   hyp_picker.py lm-smoke [v7]          synthetic text: cached-prefix scores equal uncached ones
   hyp_picker.py lm base|v7 [--budget 480]   resumable Gemma 4 E2B scoring; rerun until it says done
   hyp_picker.py report [--lm base|v7]  the tables
@@ -156,7 +157,7 @@ def out_words(c, choice): return tuple(A.words(assemble(c["segs"], choice)))
 
 def history_set():
     rows, _ = A.history()
-    H = {m: A.load(A.cache_dir("hist") / f"parakeet-{m}.json") for m in MODELS}
+    H = {m: A.load(A.cache_dir("hist") / f"{A.stem(m)}.json") for m in MODELS}
     W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
     trouble = set()
     for line in (A.HIST / "history.jsonl").read_text().splitlines():
@@ -182,7 +183,7 @@ def history_set():
 
 def bench_set(sub, kind="raw"):
     """kind "boost": each model's hypothesis after the app's CTC vocabulary boost."""
-    H = {m: A.load(A.cache_dir(sub) / f"parakeet-{m}-{kind}.json") for m in MODELS}
+    H = {m: A.load(A.cache_dir(sub) / f"{A.stem(m)}-{kind}.json") for m in MODELS}
     out = []
     for b in A.bench_cases():
         hy = [(H[m].get(b["id"]) or {}).get("hyp") for m in MODELS]
@@ -196,12 +197,15 @@ def bench_set(sub, kind="raw"):
 
 def prep():
     A.swift_hist("ultra")
+    prep_synth()
+
+def prep_synth():
     for m in MODELS:
         t = time.time()
         rep = A.swift_run(m, A.MAIN / "bench/cases.jsonl", A.cache_dir(f"swift-bench-synth/{m}"), ["--filter", "s-*"])
         runs = {c["id"]: c["runs"][0]["speech"] for c in rep["cases"] if c.get("audio") != "real" and c["runs"][0].get("speech")}
         for kind, key in (("raw", "raw"), ("boost", "boosted")):
-            A.save(A.cache_dir("bench-synth") / f"parakeet-{m}-{kind}.json", {i: {"hyp": s[key], "sec": s["asrSeconds"], "dur": 0} for i, s in runs.items()})
+            A.save(A.cache_dir("bench-synth") / f"parakeet-{m}-{kind}.json", {i: {"hyp": s[key], "sec": s["asrSeconds"], "dur": s.get("audioSeconds") or 0, **A.conf_fields(s, kind)} for i, s in runs.items()})
         print(f"synthetic-voice bench, parakeet {m}: {len(runs)} clips in {time.time() - t:.0f}s")
 
 # ---- language model ----
@@ -214,7 +218,8 @@ def system_prompt():
 
 def scorer(adapter):
     """score(ctx, texts) -> log P(text</transcript> | the app's dictation prompt up to <transcript>) per text, less a
-    constant shared by the call: the tokens every text starts with are run once (cached KV) and not scored."""
+    constant shared by the call: the tokens every text starts with are run once (cached KV) and not scored.
+    tokens=True: the per-token log-probabilities of the whole transcript segment instead (pick_model.py)."""
     import copy
     import mlx.core as mx, mlx.nn as nn
     from mlx_lm import load
@@ -229,18 +234,20 @@ def scorer(adapter):
 
     def tail(x, cache):
         lp = nn.log_softmax(model(mx.array(x[:-1])[None], cache=cache)[0].astype(mx.float32), axis=-1)
-        return float(mx.take_along_axis(lp, mx.array(x[1:])[:, None], axis=-1).sum())
+        return mx.take_along_axis(lp, mx.array(x[1:])[:, None], axis=-1)[:, 0].tolist()
 
-    def score(ctx, texts, cached=True):
+    def score(ctx, texts, cached=True, tokens=False):
         I = [ids(ctx, t) for t in texts]
-        k = next((i for i, col in enumerate(zip(*I)) if len(set(col)) > 1), min(map(len, I)))
+        J = I + [ids(ctx, "")] if tokens else I  # an empty transcript ends the shared prefix where the transcript starts
+        k = next((i for i, col in enumerate(zip(*J)) if len(set(col)) > 1), min(map(len, J)))
         k = max(1, min(k, min(map(len, I)) - 1))  # I[n][k-1] is the last shared token and the first one fed per text
-        if not cached: return [tail(x, make_prompt_cache(model)) - tail(I[0][:k], make_prompt_cache(model)) if k > 1 else tail(x, make_prompt_cache(model)) for x in I]
+        if not cached: return [sum(tail(x, make_prompt_cache(model))) - (sum(tail(I[0][:k], make_prompt_cache(model))) if k > 1 else 0) for x in I]
         cache = make_prompt_cache(model)
         if k > 1:
             model(mx.array(I[0][:k - 1])[None], cache=cache)
             mx.eval([c.state for c in cache])
-        return [tail(x[k - 1:], copy.deepcopy(cache)) for x in I]
+        out = [tail(x[k - 1:], copy.deepcopy(cache)) for x in I]
+        return out if tokens else [sum(x) for x in out]
     return score
 
 def lm_jobs(c):
@@ -554,7 +561,7 @@ def replay_load():
     """({config: {id: out row}}, {id: (whisper words, qwen words)}, trouble-flagged ids), ids lowercased."""
     d = A.CACHE / "replay-audio"
     outs = {}
-    for cfg in ("off", "on"):
+    for cfg in ["off"] + sorted(f.stem[4:] for f in d.glob("out-*.jsonl") if f.stem != "out-off"):
         outs[cfg] = {r["id"]: r for r in (json.loads(l) for l in (d / f"out-{cfg}.jsonl").read_text().splitlines() if l.strip())}
     W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
     hyp = lambda X, i: tuple(A.words(X[i]["hyp"])) if (X.get(i) or {}).get("hyp") is not None else None
@@ -571,22 +578,22 @@ def replay_report():
     print("history replayed from audio, pick off vs on. errs: final-text word errors against the silver reference (Whisper large-v3 and Qwen3-ASR agree), "
           "or on the no-silver clips the summed word disagreement with the two; -fn: the same outside filler-only and number-format spans; "
           "chg: clips whose final words differ from pick off; b/w: of those, fewer / more errs than pick off")
-    print(f"{'config':6} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs':>6} {'errs-fn':>7} {'chg':>4} {'b/w':>7} {'b/w -fn':>7}")
+    print(f"{'config':14} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs':>6} {'errs-fn':>7} {'chg':>4} {'b/w':>7} {'b/w -fn':>7}")
     for cfg, s, f, n, words, e, efn, ch, b, w, bfn, wfn in replay_rows(outs, refs, trouble):
-        print(f"{cfg:6} {s:9} {f:7} {n:5} {words:9} {e:6} {efn:7} {ch:4} {b:3}/{w:<3} {bfn:3}/{wfn:<3}")
-    print(f"\n{'config':6} {'n':>5} {'raw':>4} {'timeout':>7} {'empty':>5} {'p50 s':>6} {'p90 s':>6} {'asr p50':>7} {'asr p90':>7} {'pick p50 ms':>11} {'pick p90 ms':>11} {'differ':>6} {'changed':>7}")
+        print(f"{cfg:14} {s:9} {f:7} {n:5} {words:9} {e:6} {efn:7} {ch:4} {b:3}/{w:<3} {bfn:3}/{wfn:<3}")
+    print(f"\n{'config':14} {'n':>5} {'raw':>4} {'timeout':>7} {'empty':>5} {'p50 s':>6} {'p90 s':>6} {'asr p50':>7} {'asr p90':>7} {'pick p50 ms':>11} {'pick p90 ms':>11} {'differ':>6} {'changed':>7}")
     for cfg, o in outs.items():
         r = list(o.values())
         raw = [x for x in r if "(raw)" in x.get("label", "")]
         sec, asr = [x["seconds"] for x in r], [x["asrSeconds"] for x in r if x.get("asrSeconds") is not None]
         pk = [1000 * x["pickSeconds"] for x in r if (x.get("distinct") or 0) > 1]
         f = lambda xs, q, fmt: format(pct(xs, q), fmt) if xs else "-"
-        print(f"{cfg:6} {len(r):5} {sum(x.get('reply') is not None for x in raw):4} {sum(x.get('reply') is None for x in raw):7} "
+        print(f"{cfg:14} {len(r):5} {sum(x.get('reply') is not None for x in raw):4} {sum(x.get('reply') is None for x in raw):7} "
               f"{sum(not (x.get('output') or '').strip() for x in r):5} {f(sec, .5, '.2f'):>6} {f(sec, .9, '.2f'):>6} {f(asr, .5, '.2f'):>7} {f(asr, .9, '.2f'):>7} "
               f"{f(pk, .5, '.0f'):>11} {f(pk, .9, '.0f'):>11} {sum((x.get('distinct') or 0) > 1 for x in r):6} {sum(bool(x.get('pickChanged')) for x in r):7}")
-    on = outs["on"]
-    by = Counter(x["picked"] for x in on.values() if x.get("pickChanged"))
-    print("pick on, changed picks by recognizer:", dict(by), "| raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
+    for cfg, on in list(outs.items())[1:]:
+        print(f"pick {cfg}, changed picks by recognizer:", dict(Counter(x["picked"] for x in on.values() if x.get("pickChanged"))))
+    print("raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
 
 # ---- cleanup's word changes on the replay: classes, fixes and breaks, a term-swap guard ----
 
@@ -798,6 +805,7 @@ def main():
     if a.cmd == "lm-smoke": return lm_smoke(a.name)
     try:
         if a.cmd == "prep": prep()
+        elif a.cmd == "prep-synth": prep_synth()
         elif a.cmd == "lm": lm_run(a.name, a.budget)
         elif a.cmd == "replay-report": replay_report()
         elif a.cmd == "cleanup-report": cleanup_report()

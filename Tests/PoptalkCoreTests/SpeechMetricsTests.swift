@@ -6,6 +6,16 @@ import Testing
     #expect(SpeechMetrics.words("Refer to my to-do list, OK? I’ll go.") == ["refer", "to", "my", "to", "do", "list", "ok", "i'll", "go"])
 }
 
+@Test func ctcLogLikelihoodSumsEveryAlignment() {
+    // Two frames, ids 0 and 1, blank 2. "0" aligns as 00, 0_, _0.
+    let f: [[Float]] = [[log(0.6), log(0.1), log(0.3)], [log(0.5), log(0.2), log(0.3)]]
+    #expect(abs(SpeechMetrics.ctcLogLikelihood(f, [0], blank: 2) - log(0.6 * 0.5 + 0.6 * 0.3 + 0.3 * 0.5)) < 1e-6)
+    #expect(abs(SpeechMetrics.ctcLogLikelihood(f, [0, 1], blank: 2) - log(0.6 * 0.2)) < 1e-6)
+    #expect(abs(SpeechMetrics.ctcLogLikelihood(f, [], blank: 2) - log(0.3 * 0.3)) < 1e-6)
+    #expect(SpeechMetrics.ctcLogLikelihood(f, [0, 0], blank: 2) == -.infinity)  // a repeat needs a blank between: 3 frames
+    #expect(SpeechMetrics.ctcLogLikelihood(f, [0, 1, 0], blank: 2) == -.infinity)
+}
+
 @Test func werCountsSubstitutionsDeletionsInsertions() {
     #expect(SpeechMetrics.wer(reference: "Refer to my Meal Prep project on Todoist.", hypothesis: "refer to my meal prep project on todoist") == 0)
     // "todoist" → "to do list": 1 substitution + 2 insertions over 8 words.
