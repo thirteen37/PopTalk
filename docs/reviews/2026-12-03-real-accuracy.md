@@ -181,6 +181,31 @@ transcript-level and offline.
 - Not tried: recognizer confidences (not in the caches). The offline LM pick scores 7.8% where the app path scored
   7.2%; the gap was not traced.
 
+### With recognizer confidences: still null
+
+Branch `pick-model` (d673115) records Parakeet's per-token softmax confidence, Apple's per-run confidence, real clip
+duration and a CTC forward log-likelihood of each hypothesis, and adds them as features.
+
+- Word confidence is informative: AUC for "this word is wrong" is 0.80–0.87 on real voice and 0.91–0.95 on silver.
+  v2's real-voice words under 0.5 confidence are wrong 62% of the time; those at 0.99 and up, 3%.
+- It is mostly redundant with the LM margin. Alone, the LM margin separates better from worse candidates at AUC
+  0.92; the best confidence feature (candidate minus v2 on the differing words) at 0.81.
+
+| Picker (v2, v3, ultra) | Silver CV errors | Real voice WER (boosted) |
+|---|---|---|
+| LM argmax, margin 1 (shipped) | 122 | 7.8% |
+| LM pick only where v2 is unsure | 123.8 | 7.8% |
+| LM + CTC score | 138 | 10.9% |
+| Logistic, 8 features + confidence | 129.1 | 6.9% |
+| Gradient boosting + confidence | 128.8 | 8.1% |
+| Random forest + confidence | 122.9 | 8.0% |
+| Oracle | 85 | 6.8% |
+
+Nothing beats the LM pick on both sets. Logistic with confidence is 0.9 points better on real voice (2 clips better,
+1 worse; interval −2.9 to +0.3) and 7 errors worse on silver. With apple in the set every result on real voice
+(8.7–10.5%) stays behind the shipped pick. The CTC score hurts when combined with the LM score; its values look
+low even on clean audio, so that conclusion holds for this implementation only.
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
