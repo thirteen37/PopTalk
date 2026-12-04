@@ -156,7 +156,7 @@ def out_words(c, choice): return tuple(A.words(assemble(c["segs"], choice)))
 
 def history_set():
     rows, _ = A.history()
-    H = {m: A.load(A.cache_dir("hist") / f"parakeet-{m}.json") for m in MODELS}
+    H = {m: A.load(A.cache_dir("hist") / f"{A.stem(m)}.json") for m in MODELS}
     W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
     trouble = set()
     for line in (A.HIST / "history.jsonl").read_text().splitlines():
@@ -182,7 +182,7 @@ def history_set():
 
 def bench_set(sub, kind="raw"):
     """kind "boost": each model's hypothesis after the app's CTC vocabulary boost."""
-    H = {m: A.load(A.cache_dir(sub) / f"parakeet-{m}-{kind}.json") for m in MODELS}
+    H = {m: A.load(A.cache_dir(sub) / f"{A.stem(m)}-{kind}.json") for m in MODELS}
     out = []
     for b in A.bench_cases():
         hy = [(H[m].get(b["id"]) or {}).get("hyp") for m in MODELS]
@@ -214,7 +214,8 @@ def system_prompt():
 
 def scorer(adapter):
     """score(ctx, texts) -> log P(text</transcript> | the app's dictation prompt up to <transcript>) per text, less a
-    constant shared by the call: the tokens every text starts with are run once (cached KV) and not scored."""
+    constant shared by the call: the tokens every text starts with are run once (cached KV) and not scored.
+    tokens=True: the per-token log-probabilities of the whole transcript segment instead (pick_model.py)."""
     import copy
     import mlx.core as mx, mlx.nn as nn
     from mlx_lm import load
@@ -229,18 +230,20 @@ def scorer(adapter):
 
     def tail(x, cache):
         lp = nn.log_softmax(model(mx.array(x[:-1])[None], cache=cache)[0].astype(mx.float32), axis=-1)
-        return float(mx.take_along_axis(lp, mx.array(x[1:])[:, None], axis=-1).sum())
+        return mx.take_along_axis(lp, mx.array(x[1:])[:, None], axis=-1)[:, 0].tolist()
 
-    def score(ctx, texts, cached=True):
+    def score(ctx, texts, cached=True, tokens=False):
         I = [ids(ctx, t) for t in texts]
-        k = next((i for i, col in enumerate(zip(*I)) if len(set(col)) > 1), min(map(len, I)))
+        J = I + [ids(ctx, "")] if tokens else I  # an empty transcript ends the shared prefix where the transcript starts
+        k = next((i for i, col in enumerate(zip(*J)) if len(set(col)) > 1), min(map(len, J)))
         k = max(1, min(k, min(map(len, I)) - 1))  # I[n][k-1] is the last shared token and the first one fed per text
-        if not cached: return [tail(x, make_prompt_cache(model)) - tail(I[0][:k], make_prompt_cache(model)) if k > 1 else tail(x, make_prompt_cache(model)) for x in I]
+        if not cached: return [sum(tail(x, make_prompt_cache(model))) - (sum(tail(I[0][:k], make_prompt_cache(model))) if k > 1 else 0) for x in I]
         cache = make_prompt_cache(model)
         if k > 1:
             model(mx.array(I[0][:k - 1])[None], cache=cache)
             mx.eval([c.state for c in cache])
-        return [tail(x[k - 1:], copy.deepcopy(cache)) for x in I]
+        out = [tail(x[k - 1:], copy.deepcopy(cache)) for x in I]
+        return out if tokens else [sum(x) for x in out]
     return score
 
 def lm_jobs(c):
