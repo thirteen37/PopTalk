@@ -29,7 +29,7 @@ MAIN = _ROOT.parents[2] if _ROOT.parent.name == "worktrees" else _ROOT
 BENCH_BIN = _ROOT / ".build/release/PoptalkBench"  # a worktree's own build when it has one
 if not BENCH_BIN.exists(): BENCH_BIN = MAIN / ".build/release/PoptalkBench"
 AUDIO_REAL = MAIN / "bench/audio-real"
-HIST = Path(os.environ.get("POPTALK_HISTORY") or Path.home() / "Library/Application Support/Poptalk/history")  # the override: invented data
+HIST = Path(os.environ.get("POPTALK_HISTORY") or os.environ.get("POPTALK_HISTORY_DIR") or Path.home() / "Library/Application Support/Poptalk/history")  # the override: invented data
 CACHE = HIST / "asr-cache"
 
 # ---- metrics: mirror of Sources/PoptalkCore/SpeechMetrics.swift ----

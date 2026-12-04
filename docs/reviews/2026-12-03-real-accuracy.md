@@ -212,3 +212,5 @@ low even on clean audio, so that conclusion holds for this implementation only.
   errors, and the speech stage most of the rest.
 - Candidates surveyed and left: `docs/reviews/2026-12-03-accuracy-candidates.md` (Gemma hearing the audio directly is
   the larger bet: +610 MB, an mlx-swift-lm change and a retrain).
+- Hand labels in place of the silver ones (#166): `training/pick_label.py` plays each disagreeing clip for the user to
+  mark; `pick_model.py report --labels` reads them.

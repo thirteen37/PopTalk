@@ -18,7 +18,8 @@ the history folder (asr-cache/picker/tok-*.json) keyed by a hash of the text; fe
 
   pick_model.py selftest          invented data only
   pick_model.py lm base|v7 [--budget 480]   training/.venv/bin/python (mlx-lm); resumable, rerun until "done"
-  pick_model.py report [--lm base] [--seeds 10] [--old]   --old: the models from before the confidence features
+  pick_model.py report [--lm base] [--seeds 10] [--old] [--labels]   --old: the models from before the confidence features;
+      --labels: pick_label.py's hand labels (not skips) replace the history clips' silver references
 """
 import argparse, difflib, random, re, statistics, sys, time, traceback, warnings
 from collections import Counter
@@ -27,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asr_compare as A
 import hyp_picker as H
+import pick_label as P
 
 RECS = ["v2", "v3", "ultra", "apple"]  # RECS[0] is the default
 BASE = ["is_v3", "is_ultra", "is_apple", "support", "v2_support", "lm_d", "lm_nc_d", "lm_mean_d", "lm_min_d", "lm_best", "lm_gap",
@@ -442,12 +444,16 @@ def main():
     p.add_argument("--lm", default="base")
     p.add_argument("--seeds", type=int, default=10)
     p.add_argument("--old", action="store_true")
+    p.add_argument("--labels", action="store_true")
     a = p.parse_args()
     warnings.filterwarnings("ignore")
     if a.cmd == "selftest": return selftest()
     try:
         if a.cmd == "lm": lm_run(a.name, a.budget)
-        elif a.cmd == "report": report(load_sets(), A.load(A.cache_dir("picker") / f"tok-{a.lm}.json"), a.seeds, CONFIGS if a.old else CONF)
+        elif a.cmd == "report":
+            sets = load_sets()
+            if a.labels: print(f"hand labels: {P.apply_labels(sets['history (raw)'])} history clips use one as the reference")
+            report(sets, A.load(A.cache_dir("picker") / f"tok-{a.lm}.json"), a.seeds, CONFIGS if a.old else CONF)
         else: p.error("unknown command")
     except Exception as e:  # never the message: it may quote a transcript
         sys.exit(f"error: {type(e).__name__} at lines {[f.lineno for f in traceback.extract_tb(e.__traceback__)]}")
