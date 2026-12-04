@@ -15,14 +15,16 @@ Run outside the sandbox with the training venv (it has an mlx-lm that loads Gemm
   hyp_picker.py lm base|v7 [--budget 480]   resumable Gemma 4 E2B scoring; rerun until it says done
   hyp_picker.py report [--lm base|v7]  the tables
   hyp_picker.py replay-report          counts over scripts/replay-audio.zsh's outputs: the pick end to end, off vs on
+  hyp_picker.py cleanup-report         the same outputs: what cleanup changed, by class, against the references; a term-swap guard
 """
 import argparse, difflib, hashlib, json, random, re, statistics, sys, time, traceback
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asr_compare as A
+import word_changes as wc
 
 MODELS = ["v2", "v3", "ultra"]  # MODELS[0] is the default hypothesis and the vote's backbone
 BASE = "mlx-community/gemma-4-e2b-it-4bit"
@@ -548,7 +550,8 @@ def replay_rows(outs, refs, trouble):
                              sum(e[n][1] < b[n][1] for n in ch), sum(e[n][1] > b[n][1] for n in ch)))
     return rows
 
-def replay_report():
+def replay_load():
+    """({config: {id: out row}}, {id: (whisper words, qwen words)}, trouble-flagged ids), ids lowercased."""
     d = A.CACHE / "replay-audio"
     outs = {}
     for cfg in ("off", "on"):
@@ -561,7 +564,10 @@ def replay_report():
         try: r = json.loads(line)
         except ValueError: continue
         if isinstance(r, dict) and r.get("type") in TROUBLE: trouble.add(str(r.get("id")).lower())
-    outs = {cfg: {i.lower(): r for i, r in o.items()} for cfg, o in outs.items()}
+    return {cfg: {i.lower(): r for i, r in o.items()} for cfg, o in outs.items()}, refs, trouble
+
+def replay_report():
+    outs, refs, trouble = replay_load()
     print("history replayed from audio, pick off vs on. errs: final-text word errors against the silver reference (Whisper large-v3 and Qwen3-ASR agree), "
           "or on the no-silver clips the summed word disagreement with the two; -fn: the same outside filler-only and number-format spans; "
           "chg: clips whose final words differ from pick off; b/w: of those, fewer / more errs than pick off")
@@ -581,6 +587,118 @@ def replay_report():
     on = outs["on"]
     by = Counter(x["picked"] for x in on.values() if x.get("pickChanged"))
     print("pick on, changed picks by recognizer:", dict(by), "| raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
+
+# ---- cleanup's word changes on the replay: classes, fixes and breaks, a term-swap guard ----
+
+CLASSES = ["term swap", "other sub", "del content", "del function", "insertion", "filler", "cue", "number", "format"]
+
+def skeleton(s):
+    out = ""
+    for n, c in enumerate(s):
+        if n == 0 or (c not in "aeiouyhw" and out[-1:] != c): out += c
+    return out
+
+def similarity(a, b):
+    """SpelledLetters.similarity (applyBoosts' and echoesContext's score) on squashed strings: the better of
+    1 - edit distance / longer length on the strings and on their consonant skeletons."""
+    sim = lambda x, y: 1 - ed(x, y) / max(len(x), len(y)) if x or y else 0
+    return max(sim(a, b), sim(skeleton(a), skeleton(b)))
+
+def cleanup_changes(row):
+    """(words into cleanup, final words, [(class, i1, i2, new words)]) for a replay out row: the prompt's transcript
+    (after the prepass) against the output (after repairs and rejects). word_changes.py's filler, cue, number and
+    format buckets keep their names; the rest go by edit: a substitution that brings in a screen or vocabulary term
+    (word_changes.term_set) the heard words lack is a term swap. No cleanup call: no changes."""
+    new = A.words(row.get("output") or "")
+    if not row.get("user"): return new, new, []
+    t, screen, vocab = wc.parse(row)
+    old, terms = A.words(t), wc.term_set(screen, vocab)
+    formatted = bool(re.search(r"[@/_]|\w\.\w|^\s*([-*]|\d+\.) ", row.get("output") or "", re.M))  # as wc.classify
+    ops = [o for o in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if o[0] != "equal"]
+    out = []
+    for (op, i1, i2, j1, j2), b in zip(ops, wc.changes(old, new, terms, formatted), strict=True):
+        a, n = old[i1:i2], new[j1:j2]
+        if b in ("filler", "cue", "number", "format"): c = b
+        elif op == "insert": c = "insertion"
+        elif op == "delete": c = "del function" if all(w in wc.FUNCTION for w in a) else "del content"
+        else: c = "term swap" if any(w in terms and w not in a for w in n) or "".join(n) in terms else "other sub"
+        out.append((c, i1, i2, n))
+    return old, new, out
+
+def apply_changes(old, chs, keep):
+    out, pos = [], 0
+    for n, (_, i1, i2, new) in enumerate(chs):
+        out += old[pos:i1] + (new if keep(n) else old[i1:i2])
+        pos = i2
+    return out + old[pos:]
+
+def cleanup_rows(outs, refs, trouble, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9, 1.01)):
+    """Counters of counts: by (config, set, flag, class); totals by (config, set, flag); the guard by (config, set,
+    flag, threshold); and every replayed dictation by (config, flag). A change's effect is leave-one-out: errs of the
+    final words minus errs with that one change undone (> 0: it broke words, < 0: it fixed words). errs as
+    replay_rows: word errors against the silver reference, or summed disagreement with the two recognizers. The
+    guard undoes each term swap whose heard span is less than `threshold` similar to what replaced it.
+    ponytail: the whole heard span against the whole replacement; score the best sub-run if spans come out too wide."""
+    by, tot, guard, every = (defaultdict(Counter) for _ in range(4))
+    for cfg, o in outs.items():
+        for i, row in o.items():
+            old, new, chs = cleanup_changes(row)
+            flag = "trouble" if i in trouble else "rest"
+            swaps = [n for n, c in enumerate(chs) if c[0] == "term swap"]
+            sims = {n: similarity("".join(old[chs[n][1]:chs[n][2]]), "".join(chs[n][3])) for n in swaps}
+            e = every[cfg, flag]
+            e.update(n=1, called=bool(row.get("user")), changed=bool(chs), swapped=bool(swaps), swaps=len(swaps),
+                     one=sum(chs[n][2] - chs[n][1] == 1 == len(chs[n][3]) for n in swaps))
+            for t in thresholds: e[t] += sum(s < t for s in sims.values())
+            w, q = refs.get(i) or (None, None)
+            if w is None or q is None: continue
+            silver = bool(w) and w == q
+            errs = lambda x: ed(w, tuple(x)) if silver else ed(w, tuple(x)) + ed(q, tuple(x))
+            key, ef = (cfg, "silver" if silver else "no silver", flag), errs(new)
+            d = [ef - errs(apply_changes(old, chs, lambda m: m != n)) for n in range(len(chs))]
+            tot[key].update(clips=1, ref=len(w), into=errs(old), final=ef, added=sum(max(x, 0) for x in d), removed=sum(max(-x, 0) for x in d))
+            seen = set()
+            for (c, *_), x in zip(chs, d):
+                by[key + (c,)].update(changes=1, clips=c not in seen, fix=x < 0, brk=x > 0, same=x == 0, added=max(x, 0), removed=max(-x, 0))
+                seen.add(c)
+            for t in thresholds:
+                rev = [n for n in swaps if sims[n] < t]
+                guard[key + (t,)].update(swaps=len(swaps), reverted=len(rev), undone=sum(d[n] > 0 for n in rev), lost=sum(d[n] < 0 for n in rev),
+                                         removed=sum(max(d[n], 0) for n in rev), fixes=sum(max(-d[n], 0) for n in rev),
+                                         net=errs(apply_changes(old, chs, lambda m: m not in rev)) - ef)
+    return by, tot, guard, every
+
+def cleanup_report():
+    outs, refs, trouble = replay_load()
+    by, tot, guard, every = cleanup_rows(outs, refs, trouble)
+    sets = [(s, f) for s in ("silver", "no silver") for f in ("trouble", "rest")]
+    print("cleanup on the audio replay, pick off and on: the transcript in the prompt against the final text. errs: word errors against the silver "
+          "reference (Whisper large-v3 and Qwen3-ASR agree), or on no-silver clips the summed word disagreement with the two. A change's effect "
+          "is errs with it minus errs with only it undone. added/removed: errs the changes added / removed, each on its own.")
+    print(f"\n{'config':6} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs in':>7} {'errs out':>8} {'added':>5} {'removed':>7}")
+    for cfg in outs:
+        for s, f in sets:
+            t = tot[cfg, s, f]
+            print(f"{cfg:6} {s:9} {f:7} {t['clips']:5} {t['ref']:9} {t['into']:7} {t['final']:8} {t['added']:5} {t['removed']:7}")
+    print(f"\n{'config':6} {'set':9} {'flag':7} {'class':12} {'changes':>7} {'clips':>5} {'fix':>4} {'break':>5} {'neutral':>7} {'added':>5} {'removed':>7}")
+    for cfg in outs:
+        for s, f in sets:
+            for c in CLASSES:
+                t = by[cfg, s, f, c]
+                print(f"{cfg:6} {s:9} {f:7} {c:12} {t['changes']:7} {t['clips']:5} {t['fix']:4} {t['brk']:5} {t['same']:7} {t['added']:5} {t['removed']:7}")
+    print("\nguard: undo a term swap whose heard span is under the threshold in similarity to what replaced it (1.01: every swap). "
+          "undone/lost: reverted swaps that had broken / fixed words; removed/fixes: the errs those had added / removed; net: errs after the guard minus before")
+    print(f"{'config':6} {'set':9} {'flag':7} {'thr':>4} {'swaps':>5} {'reverted':>8} {'undone':>6} {'lost':>4} {'removed':>7} {'fixes':>5} {'net':>4}")
+    for cfg in outs:
+        for s, f in sets:
+            for th in sorted({k[3] for k in guard}):
+                t = guard[cfg, s, f, th]
+                print(f"{cfg:6} {s:9} {f:7} {th:4.2f} {t['swaps']:5} {t['reverted']:8} {t['undone']:6} {t['lost']:4} {t['removed']:7} {t['fixes']:5} {t['net']:+4}")
+    ths = sorted({k for e in every.values() for k in e if isinstance(k, float)})
+    print("\nevery replayed dictation, no reference needed. 1:1: swaps of one word for one word; <thr: swaps the guard would undo")
+    print(f"{'config':6} {'flag':7} {'n':>4} {'cleanup ran':>11} {'words changed':>13} {'>=1 term swap':>13} {'swaps':>5} {'1:1':>4} " + " ".join(f"{'<%.2f' % t:>5}" for t in ths))
+    for (cfg, f), e in sorted(every.items()):
+        print(f"{cfg:6} {f:7} {e['n']:4} {e['called']:11} {e['changed']:13} {e['swapped']:6} ({100 * e['swapped'] / e['n']:3.0f}%) {e['swaps']:5} {e['one']:4} " + " ".join(f"{e[t]:5}" for t in ths))
 
 # ---- selftest ----
 
@@ -612,6 +730,27 @@ def selftest():
     rr = {(r[0], r[1], r[2]): r[3:] for r in replay_rows(outs, refs, {"b"})}
     assert rr["off", "silver", "rest"] == (1, 3, 1, 1, 0, 0, 0, 0, 0) and rr["on", "silver", "rest"] == (1, 3, 0, 0, 1, 1, 0, 1, 0)
     assert rr["off", "no silver", "trouble"][:4] == (1, 3, 1, 1) and rr["on", "no silver", "trouble"] == (1, 3, 2, 2, 1, 0, 1, 0, 1)
+    assert skeleton("todoist") == "tdst" and similarity("mark", "marcus") == 0.5 and 0.75 < similarity("corevanta", "korvanta") < 0.9
+    U = lambda screen, t: f'<screen app="Notes" window="Plan">\n{screen}\n</screen>\n<transcript>{t}</transcript>'
+    co = {"x": {"a": {"user": U("Korvanta roadmap", "um ask core vanta about the the plan"), "output": "Ask Korvanta about the plan."},
+                "b": {"user": U("Marcus Webb", "send it to mark today"), "output": "Send it to Marcus today."},
+                "c": {"user": U("", "we will ship it on friday"), "output": "We ship this on Friday now."},
+                "d": {"output": "Left as heard."}, "e": {"user": U("Marcus Webb", "tell mark"), "output": "Tell Marcus."}}}
+    assert [c for c, *_ in cleanup_changes(co["x"]["a"])[2]] == ["filler", "term swap", "filler"]
+    assert [c for c, *_ in cleanup_changes(co["x"]["c"])[2]] == ["del function", "other sub", "insertion"] and cleanup_changes(co["x"]["d"])[2] == []
+    crefs = {"a": (W("ask korvanta about the plan"),) * 2, "b": (W("send it to mark today"),) * 2, "c": (W("we will ship it on friday"),) * 2,
+             "e": (W("tell mark"), W("tell marc"))}
+    by, tot, guard, every = cleanup_rows(co, crefs, {"b"})
+    assert dict(tot["x", "silver", "rest"]) == dict(clips=2, ref=11, into=4, final=3, added=3, removed=4)
+    nz = lambda c: {k: v for k, v in c.items() if v}
+    assert nz(by["x", "silver", "rest", "term swap"]) == dict(changes=1, clips=1, fix=1, removed=2)
+    assert nz(by["x", "silver", "trouble", "term swap"]) == dict(changes=1, clips=1, brk=1, added=1)
+    assert by["x", "silver", "rest", "filler"]["changes"] == 2 and by["x", "silver", "rest", "filler"]["clips"] == 1
+    assert nz(by["x", "no silver", "rest", "term swap"]) == dict(changes=1, clips=1, brk=1, added=1)  # 2 against the two, 1 undone
+    g = lambda s, f, t: nz(guard["x", s, f, t])
+    assert g("silver", "trouble", 0.5) == dict(swaps=1) and g("silver", "trouble", 0.6) == dict(swaps=1, reverted=1, undone=1, removed=1, net=-1)
+    assert g("silver", "rest", 0.7) == dict(swaps=1) and g("silver", "rest", 0.9) == dict(swaps=1, reverted=1, lost=1, fixes=2, net=2)
+    assert nz(every["x", "rest"]) == {"n": 4, "called": 3, "changed": 3, "swapped": 2, "swaps": 2, "one": 1, 0.6: 1, 0.7: 1, 0.8: 1, 0.9: 2, 1.01: 2}
 
     # end to end on synthetic clips: each hypothesis garbles some words; a fake LM prefers the true word, noisily
     rng = random.Random(1)
@@ -661,6 +800,7 @@ def main():
         if a.cmd == "prep": prep()
         elif a.cmd == "lm": lm_run(a.name, a.budget)
         elif a.cmd == "replay-report": replay_report()
+        elif a.cmd == "cleanup-report": cleanup_report()
         elif a.cmd == "report":
             lms = {n: A.load(A.cache_dir("picker") / f"lm-{n}.json") for n in ("base", "v7")}
             report(load_sets(), {n: L for n, L in lms.items() if L}, a.lm)
