@@ -109,6 +109,26 @@ dictation, once v3 and ultra have downloaded. It only runs with the MLX provider
 Reproduce: `zsh training/pick164.zsh [check gate synth real replay]` and
 `zsh scripts/replay-audio.zsh --pick v3,ultra --scorer base --margin 1`.
 
+## Cleanup stage: sized, and not worth a retrain
+
+`training/hyp_picker.py cleanup-report` aligns the transcript going into cleanup with the final text on the same
+replay (pick on, 328 silver clips, 112 remaining word errors).
+
+- Cleanup's own changes add 14 of the 112 errors and remove 13 that speech had made: net +1.
+- Screen-term swaps: 6 on silver, adding 4 errors and removing 5. Across all 631 dictations there are 19 swaps.
+  They are three to four times more common on trouble-flagged dictations (6–8% against 2%).
+- The largest cleanup class is dropped function words (5 errors, never a fix), then dropped content words (3).
+- A guard that reverts a swap when the term does not sound like the heard span loses more fixes than it removes
+  errors at every threshold (net +1 to +5 errors).
+- Cleanup changes any word beyond case and punctuation in about 12% of dictations.
+
+The stricter alignment gives a lower cleanup share than the earlier 25% estimate, which counted a wrong final word as
+cleanup's whenever the right word appeared anywhere in the transcript.
+
+Ten retrains since v7 (v8–v10, claude2–claude6) failed to beat it, three of them aimed at screen-name swaps. With at
+most 4 silver errors to win, a retrain for term swaps was not run. The silver reference is weak on rare terms, so
+some of the 4 "breaking" swaps may be correct.
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
