@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var transcriber: Transcriber? { didSet { syncSpeech() } }
     /// The `ModelSettings.speechModels` id `transcriber` was loaded with.
     private var transcriberModel: String?
+    /// The extra speech models `transcriber` holds for the hypothesis pick (#164, `HypPick.Key.models`); none: off.
+    private var transcriberExtras: [String] = []
     /// A selection that failed to load while another model was in use: not retried on every press, only once it is
     /// selected again after another.
     private var failedSwitch: String?
@@ -110,9 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// failed switch keeps it.
     private func loadTranscriber() {
         let id = Settings.speechModel
-        if failedSwitch != id { failedSwitch = nil }
         let from = transcriber == nil ? nil : transcriberModel
-        let switching = from != nil && from != id
+        // #164: the hypothesis pick's extra recognizers (Settings > Models > Advanced); a change reloads like a switch.
+        let extra = HypPick.models(UserDefaults.standard.string(forKey: HypPick.Key.models), primary: id)
+            .filter { Transcriber.version($0) != nil }
+        let switching = from != nil && (from != id || transcriberExtras != extra)
+        let key = ([id] + extra).joined(separator: ",")
+        if failedSwitch != key { failedSwitch = nil }
         guard !loadingTranscriber, transcriber == nil || (switching && failedSwitch == nil && !recording && !busy) else { return }
         loadingTranscriber = true
         speechDownload = nil
@@ -120,13 +126,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let name = { (id: String?) in ModelSettings.speechModels.first { $0.id == id }?.name ?? id ?? "" }
             let idle = { !self.recording && !self.busy }  // don't cover a request's overlay
             do {
-                let t = try await Transcriber(version: Transcriber.version(id) ?? .v2) { f in
+                let t = try await Transcriber(version: Transcriber.version(id) ?? .v2, extra: extra.compactMap(Transcriber.version)) { f in
                     Task { @MainActor [weak self] in self?.speechDownload = f }
                 }
-                (transcriber, transcriberModel, transcriberError) = (t, id, nil)
+                (transcriber, transcriberModel, transcriberExtras, transcriberError) = (t, id, extra, nil)
                 if switching, idle() { overlay.showNotice("Speech model: \(name(id))") }
             } catch where switching {
-                failedSwitch = id
+                failedSwitch = key
                 if idle() {
                     overlay.showError("Couldn't load \(name(id)), still using \(name(from)): \(error.localizedDescription)"
                                       + " Select it again to retry.")
@@ -135,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 transcriberError = error.localizedDescription
             }
             loadingTranscriber = false
-            if Settings.speechModel != id { loadTranscriber() }  // changed while loading
+            loadTranscriber()  // no-op unless the selection changed while loading
         }
     }
 
@@ -354,8 +360,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let (terms, boost) = live.map { ($0.terms, $0.boost) } ?? pressTerms(snapshot, sources, learned: learned)
             let split = Pipeline.boostSources(boost, saved: saved, learned: learned)
             Timing.log.info("release: boost \(split.saved) saved, \(split.learned) learned, \(split.screen) screen")
-            let heard: Transcription
-            do { heard = try await transcriber.transcribe(samples, boost: boost) } catch {
+            var heard: Transcription
+            // #164 (experimental, off unless switched on in Settings): dictations only, with the MLX cleanup model ready.
+            let models = Settings.selection
+            let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
+                && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
+            do {
+                if picking {
+                    let all = try await transcriber.transcribeAll(samples, boost: boost)
+                    heard = all.heard
+                    await prefill?.value  // the scores start from the prefix it stores
+                    let picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
+                                                cleanupModel: models.cleanupModel, editModel: models.editModel)
+                        .pickHypothesis(heard.text, alternates: all.alternates.map(\.text), context: snapshot, cleanup: profile.cleanup,
+                                        margin: UserDefaults.standard.object(forKey: HypPick.Key.margin) as? Double ?? HypPick.defaultMargin, 
+                                        // Base scorer (LoRA off): fewer picks made worse on both bench sets (#164).
+                                        score: { try await MLXProvider.hypScores($0, $1, base: true).scores })
+                    // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
+                    heard.text = picked.text
+                    // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
+                    let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
+                    Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
+                } else { heard = try await transcriber.transcribe(samples, boost: boost) }
+            } catch {
                 overlay.showError("Transcription failed"); return
             }
             Timing.mark("release: transcribed", since: t0)

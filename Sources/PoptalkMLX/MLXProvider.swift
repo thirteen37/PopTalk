@@ -278,6 +278,70 @@ public enum MLXProvider {
         return Double(score)
     }
 
+    /// `Pipeline.HypScore` (#164), on the model as loaded (with its adapter).
+    public static let hypScore: Pipeline.HypScore = { model, chats in try await hypScores(model, chats).scores }
+
+    /// The hypothesis pick's scores (#164): per chat, log P(its tokens from where the chats first differ up to the end
+    /// of the user message), the template's turn end and model turn start left out. The chats are one dictation
+    /// prompt with different transcripts, so the tokens before that point are run once: from the stored prefix that
+    /// starts the cleanup call too (system prompt and screen: the hold's prefill or an earlier dictation stored it),
+    /// then each chat's own tokens on a copy. Reads the prefix cache only: nothing is stored and the chats don't
+    /// count as recent prompts. `base`: scored with the LoRA layers off and no stored prefix (its KV is the
+    /// adapter's), so the whole prefix is prefilled; the app and PoptalkBench `--pick-scorer base`. `reused`: the stored
+    /// prefix tokens it started from. `splitAt` (`--pick-selfcheck` only): a prefill without a stored prefix breaks
+    /// there, as one from a prefix stored at that length does. The same breaks give the same scores to the last bit;
+    /// other breaks move a score by a few tenths of a nat on the 4-bit model.
+    public static func hypScores(_ model: String, _ chats: [[ChatMessage]], base: Bool = false, splitAt: Int? = nil) async throws
+        -> (scores: [Double], reused: Int) {
+        let called = Date()
+        let (container, prefixes, _, gate, _) = try await models.container(model)
+        let name = (model as NSString).lastPathComponent
+        func tokens(_ chat: [ChatMessage]) async throws -> [Int] { try await container.prepare(input: input(chat)).text.tokens.asArray(Int.self) }
+        var each: [[Int]] = []
+        for c in chats { each.append(try await tokens(c)) }
+        let all = each
+        // What the template puts after the user message: what two chats with different messages end alike.
+        let (a, b) = (try await tokens([ChatMessage(role: "user", content: "a")]), try await tokens([ChatMessage(role: "user", content: "b")]))
+        let tail = sharedPrefix(a.reversed(), b.reversed())
+        let ends = all.map { $0.count - tail }
+        guard all.count > 1, let short = ends.min(), short > 1 else { throw LLMError(description: "mlx: nothing to score") }
+        // all[n][k - 1] is the last token every chat shares before they differ, and the first one run per chat.
+        let k = max(1, min(all.dropFirst().map { sharedPrefix(all[0], $0) }.min()!, short - 1))
+        let start = Date()
+        let run = { @Sendable () async throws -> ([Double], Int) in
+            let (plan, entry) = base ? (PrefixPlan(entry: nil, keep: 0), nil)
+                : { let p = prefixes.plan(Array(all[0][..<k]), enabled: PrefixCache.enabled, speculative: true); return (p.plan, p.entry) }()
+            return try await container.perform { context in
+                let lora = base ? context.model.namedModules().compactMap { $0.1 as? any LoRALayer } : []
+                for l in lora { l.loraEnabled = false }
+                defer { for l in lora { l.loraEnabled = true } }
+                let texts = all.map { LMInput(tokens: MLXArray($0.map(Int32.init))).text }
+                let (cache, from) = try prefilled(LMInput(text: texts[0]), all[0], plan, entry, prefixes, nil, context, name)
+                let step = PrefillParameters.defaultStepSize
+                let cuts = [from] + (splitAt.map { [$0] } ?? []).filter { $0 > from && $0 < k - 1 } + [k - 1]
+                for (lo, hi) in zip(cuts, cuts.dropFirst()) {
+                    for s in stride(from: lo, to: hi, by: step) {
+                        _ = context.model(texts[0][.newAxis, s ..< min(s + step, hi)], cache: cache, state: nil)
+                        eval(cache)
+                    }
+                }
+                // ponytail: one forward per chat with full-vocabulary logits for every scored token (~1 MB each);
+                // chunk it if dictations of several hundred words show up in the footprint.
+                let scores = all.indices.map { n -> Double in
+                    let logits = context.model(texts[n][.newAxis, (k - 1) ..< (ends[n] - 1)], cache: cache.map { $0.copy() }, state: nil)
+                        .logits[0].asType(.float32)
+                    let next = MLXArray(all[n][k ..< ends[n]].map(Int32.init)).expandedDimensions(axis: -1)
+                    return Double((takeAlong(logits, next, axis: -1).squeezed(axis: -1) - logSumExp(logits, axis: -1)).sum().item(Float.self))
+                }
+                return (scores, plan.keep)
+            }
+        }
+        // LoRA off must not overlap a generation on the model (#75), as for a decision.
+        let (scores, reused) = base ? try await gate.exclusive(run) : try await run()
+        timing.info("pick score \(all.count) candidates \(Int(Date().timeIntervalSince(start) * 1000)) ms after \(Int(start.timeIntervalSince(called) * 1000)) ms tokenizing, \(ends.reduce(0, +) - all.count * k) own tok, \(k - 1) shared, \(reused) reused")
+        return (scores, reused)
+    }
+
     /// Generation on top of a stored prompt prefix (#42): a copy of `entry`'s cache, cut back to the shared prefix,
     /// is prefilled up to `plan.snapshot` and stored again there; `generate` prefills the rest as usual. Stored
     /// caches are only ever copied, never generated into. With the cache off, `plan` is empty: a plain generation.

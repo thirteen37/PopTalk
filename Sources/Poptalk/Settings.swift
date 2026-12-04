@@ -95,6 +95,7 @@ struct SettingsView: View {
     @State private var learnedTerms: [LearnedTerm] = []
     @AppStorage(DictationFeatures.Key.recaseTerms) private var recaseTerms = true
     @AppStorage(DictationFeatures.Key.skipGate) private var skipGate = false
+    @AppStorage(HypPick.Key.models) private var hypothesisPick = ""
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
     @AppStorage(LivePreview.key) private var liveCleanup = true
@@ -291,6 +292,12 @@ struct SettingsView: View {
                             Text("Asks the model whether words that sound like a screen or vocabulary term (\"core vanta\") are that term, and gives them its spelling.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
+                    }
+                    if provider == "mlx" {
+                        Toggle("Compare speech models (experimental)", isOn: Binding(
+                            get: { !hypothesisPick.isEmpty }, set: { hypothesisPick = $0 ? HypPick.settingModels : "" }))
+                        Text("Runs Parakeet v2, v3 and Ultra on each dictation and cleans up the transcript the language model finds most likely. Fewer misheard words; about 0.1 s slower, and two more speech models to download.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
                     Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")

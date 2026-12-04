@@ -76,6 +76,8 @@ public struct SpeechRun: Codable, Sendable {
     public var boostFixed: Int, boostBroken: Int
     /// `SpeechMetrics.termsLost`; nil in results from before the metric.
     public var termsLost: [String]? = nil
+    /// The hypothesis pick (#164, PoptalkBench `--pick`); nil without it.
+    public var pick: PickRun? = nil
 
     public init(raw: String, boosted: String, boostTerms: Int, asrSeconds: Double, rescoreSeconds: Double,
                 werRaw: Double, werBoosted: Double, werFinal: Double,
@@ -109,6 +111,25 @@ public struct SpeechRun: Codable, Sendable {
                   recallFinal: SpeechMetrics.termRecall(terms, in: final),
                   boostFixed: changes.fixed, boostBroken: changes.broken)
         termsLost = SpeechMetrics.termsLost(terms, raw: raw, boosted: boosted)
+    }
+}
+
+/// The hypothesis pick's stage in one run of an audio case (#164). `raw` and `boosted` stay the default recognizer's.
+public struct PickRun: Codable, Sendable {
+    /// Hypotheses heard, and those with different words. The cleanup model scores only when `distinct` > 1.
+    public var candidates: Int, distinct: Int
+    /// The speech model whose hypothesis went to cleanup, that text, and whether it isn't the default's.
+    public var picked: String, text: String, changed: Bool
+    public var scoreSeconds: Double
+    /// Every recognizer and its boost, wall time; and that less the default recognizer's own pass. Side by side that
+    /// pass is itself slower, so the cost is `asrWallSeconds` against a run without `--pick`.
+    public var asrWallSeconds: Double, extraAsrSeconds: Double
+    public var werPicked: Double, recallPicked: Double?
+
+    public init(_ p: HypPicked, models: [String], reference: String, terms: [String], asrWallSeconds: Double, defaultSeconds: Double) {
+        (candidates, distinct, picked, text, changed) = (p.candidates, p.distinct, models[p.index], p.text, p.changed)
+        (scoreSeconds, self.asrWallSeconds, extraAsrSeconds) = (p.seconds, asrWallSeconds, asrWallSeconds - defaultSeconds)
+        (werPicked, recallPicked) = (SpeechMetrics.wer(reference: reference, hypothesis: p.text), SpeechMetrics.termRecall(terms, in: p.text))
     }
 }
 
@@ -164,6 +185,25 @@ extension BenchReport {
             WER       \(pct(s.werRaw))    \(pct(s.werBoosted))   \(pct(s.werFinal))
             recall    \(pct(s.recallRaw))    \(pct(s.recallBoosted))   \(pct(s.recallFinal))
             \(String(format: "median    asr %.2fs  rescore %.3fs  llm %.2fs", s.asrMedian, s.rescoreMedian, s.llmMedian))
+            """ + (pickTable(audio: audio).map { "\n" + $0 } ?? "")
+    }
+
+    /// The hypothesis pick's lines (#164), for runs that have one: counts and milliseconds only.
+    func pickTable(audio: String?) -> String? {
+        let s = cases.filter { audio == nil || $0.audio == audio }.flatMap(\.runs).compactMap(\.speech).filter { $0.pick != nil }
+        guard !s.isEmpty else { return nil }
+        let p = s.map { $0.pick! }
+        func mean(_ xs: [Double]) -> Double { xs.isEmpty ? 0 : 100 * xs.reduce(0, +) / Double(xs.count) }
+        func ms(_ xs: [Double]) -> String {
+            let t = xs.sorted()
+            return t.isEmpty ? "-" : String(format: "p50 %.0f p90 %.0f", 1000 * median(t), 1000 * t[Int((0.9 * Double(t.count)).rounded(.up)) - 1])
+        }
+        let better = s.filter { $0.pick!.werPicked < $0.werBoosted }.count, worse = s.filter { $0.pick!.werPicked > $0.werBoosted }.count
+        let by = Dictionary(grouping: p.filter(\.changed), by: \.picked).map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")
+        return """
+            pick      \(p.count) runs: candidates differ in \(p.filter { $0.distinct > 1 }.count), pick changed the transcript in \(p.filter(\.changed).count)\(by.isEmpty ? "" : " (\(by))"), WER better \(better) worse \(worse)
+            \(String(format: "          WER boosted %.1f%% -> picked %.1f%%   recall %.1f%% -> %.1f%%", mean(s.map(\.werBoosted)), mean(p.map(\.werPicked)), mean(s.compactMap(\.recallBoosted)), mean(p.compactMap(\.recallPicked))))
+                      ms: score \(ms(p.filter { $0.distinct > 1 }.map(\.scoreSeconds))) (runs scored), extra asr \(ms(p.map(\.extraAsrSeconds))), all asr \(ms(p.map(\.asrWallSeconds)))
             """
     }
 
