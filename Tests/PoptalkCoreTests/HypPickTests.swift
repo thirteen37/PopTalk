@@ -13,6 +13,23 @@ import Testing
         #expect(HypPick.candidates("one", alternates: ["two", "Two.", "three"]) == ["one", "two", "three"])
     }
 
+    // The outcome overlay's lines: recognizers with the same words share one, and the picked one's is marked.
+    @Test func candidateGroupsShareALineForTheSameWords() {
+        func c(_ model: String, _ text: String, _ picked: Bool = false) -> HypCandidate {
+            HypCandidate(model: model, transcript: text, picked: picked)
+        }
+        #expect(HypPick.groups([c("v2", "ask Marah now"), c("v3", "Ask Marah now."), c("ultra", "ask Mara now", true)]) == [
+            PickGroup(label: "v2, v3", text: "ask Marah now", picked: false), PickGroup(label: "Ultra", text: "ask Mara now", picked: true)])
+        // The picked recognizer's own text shows for its group, wherever it sits in it.
+        #expect(HypPick.groups([c("v2", "one too"), c("v3", "one two"), c("ultra", "One two.", true)]) == [
+            PickGroup(label: "v2", text: "one too", picked: false), PickGroup(label: "v3, Ultra", text: "One two.", picked: true)])
+        // All agree, or one recognizer: no lines.
+        #expect(HypPick.groups([c("v2", "Hello there.", true), c("v3", "hello there")]).isEmpty)
+        #expect(HypPick.groups([c("v2", "hello", true)]).isEmpty)
+        #expect(HypPick.groups([]).isEmpty)
+        #expect(["v2", "v3", "ultra", "bark3Clean", "other"].map(HypPick.shortName) == ["v2", "v3", "Ultra", "Bark 3.0 Clean", "other"])
+    }
+
     @Test func extraModelsComeFromTheHiddenDefault() {
         #expect(HypPick.models("v3, ultra,v2,v3", primary: "v2") == ["v3", "ultra"])
         #expect(HypPick.models(nil, primary: "v2").isEmpty)
