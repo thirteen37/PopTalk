@@ -23,9 +23,6 @@ enum Settings {
     /// "Sync vocabulary via iCloud" on the Sync tab, independent of history; off by default.
     static let vocabularySyncKey = "vocabularyICloudSync"
 
-    /// #113: off hides tuning details and experimental features; hidden settings keep their values and still apply.
-    static let showAdvancedKey = "showAdvancedSettings"
-
     static var baseURL: URL { URL(string: UserDefaults.standard.string(forKey: "baseURL")!) ?? URL(string: ModelSettings.defaults["baseURL"]!)! }
     static var selection: ModelSettings.Selection { ModelSettings.selection(.standard) }
     static var speechModel: String { ModelSettings.speechModel(UserDefaults.standard.string(forKey: "speechModel")) }
@@ -59,6 +56,7 @@ extension SettingsTab {
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
         case .sync: "icloud"
+        case .advanced: "slider.horizontal.3"
         }
     }
 }
@@ -99,7 +97,6 @@ struct SettingsView: View {
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
     @AppStorage(LivePreview.key) private var liveCleanup = true
-    @AppStorage(Settings.showAdvancedKey) private var showAdvanced = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
@@ -124,6 +121,7 @@ struct SettingsView: View {
             case .permissions: permissions
             case .vocabulary: vocabulary
             case .sync: SyncSettings(history: history, vocabulary: store)
+            case .advanced: advanced
             }
         }
         .task {  // runs while this tab is showing
@@ -155,8 +153,7 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Live cleanup preview", isOn: $liveCleanup)
-                Text("Shows the cleanup or edit while you talk, so release can insert it at once."
-                     + (showAdvanced ? " Uses the GPU at each pause." : ""))
+                Text("Shows the cleanup or edit while you talk, so release can insert it at once.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Reset Overlay Position") { UserDefaults.standard.removeObject(forKey: OverlayPlacement.anchorsKey) }
                     .help("Drag the overlay to move it on a display; right-click it to reset that display. This resets all.")
@@ -164,21 +161,6 @@ struct SettingsView: View {
                     .onChange(of: launchAtLogin) { _, on in
                         try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                     }
-            }
-            if showAdvanced {
-                Section("Advanced") {
-                    Stepper("Undo window: \(undoWindow) s", value: $undoWindow, in: OutcomeKeys.undoWindowRange)
-                        .help("How long the result stays up, with a right-⌥ double tap to undo and a tap to add a suggested word.")
-                    Stepper("Longest tap: \(tapMs) ms", value: $tapMs, in: GestureTiming.tapRange, step: 25)
-                    Stepper("Double-tap speed: \(doubleTapGapMs) ms", value: $doubleTapGapMs, in: GestureTiming.doubleTapGapRange, step: 50)
-                    Text("A right-⌥ press shorter than the longest tap is a tap; a longer setting also delays the recording bubble. Double-tap speed is the most time between two taps.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Toggle("Show advanced options", isOn: $showAdvanced)
-                Text("Tuning details and experimental features, on every tab. Hidden ones keep their values and still apply.")
-                    .font(.footnote).foregroundStyle(.secondary)
             } footer: {
                 Text(versionLabel(Bundle.main.infoDictionary))
                     .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
@@ -258,16 +240,9 @@ struct SettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     let sel = Settings.selection
-                    if showAdvanced {
-                        MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
-                        modelStatusRow("Status", sel.cleanupModel)
-                        MLXModelPicker(label: "Edit model", id: $mlxEditModel)
-                        modelStatusRow("Status", sel.editModel)
-                    } else {
-                        ForEach(sel.mlxModels, id: \.self) { id in
-                            let role = sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
-                            modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
-                        }
+                    ForEach(sel.mlxModels, id: \.self) { id in
+                        let role = sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
+                        modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
                     }
                 }
             }
@@ -279,30 +254,52 @@ struct SettingsView: View {
                 Text(cleanupLevel.note + " Apps can set their own." + (cleanupLevel == .polished && !cleanupTakesLevels ? " " + levelsNote : ""))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if showAdvanced {
-                Section("Advanced") {
-                    // Only E2B fine-tunes (the default, #103, and local adapter folders) use it.
-                    if provider == "mlx" && Pipeline.recasesTerms(mlxCleanupModel) {
-                        Toggle("Fix screen-term casing before cleanup", isOn: $recaseTerms)
-                        Text("For the PopTalk fine-tuned models: \"meal prep\" becomes \"Meal Prep\" when the screen shows it.")
+        }
+        .formStyle(.grouped)
+        .fitted()
+    }
+
+    /// Tuning details and experimental features (#113), on their own tab so the others stay short.
+    private var advanced: some View {
+        Form {
+            Section("Timing") {
+                Stepper("Undo window: \(undoWindow) s", value: $undoWindow, in: OutcomeKeys.undoWindowRange)
+                    .help("How long the result stays up, with a right-⌥ double tap to undo and a tap to add a suggested word.")
+                Stepper("Longest tap: \(tapMs) ms", value: $tapMs, in: GestureTiming.tapRange, step: 25)
+                Stepper("Double-tap speed: \(doubleTapGapMs) ms", value: $doubleTapGapMs, in: GestureTiming.doubleTapGapRange, step: 50)
+                Text("A right-⌥ press shorter than the longest tap is a tap; a longer setting also delays the recording bubble. Double-tap speed is the most time between two taps.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if provider == "mlx" {
+                Section("MLX models") {
+                    MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
+                    modelStatusRow("Status", Settings.selection.cleanupModel)
+                    MLXModelPicker(label: "Edit model", id: $mlxEditModel)
+                    modelStatusRow("Status", Settings.selection.editModel)
+                }
+            }
+            Section("Features") {
+                // Only E2B fine-tunes (the default, #103, and local adapter folders) use it.
+                if provider == "mlx" && Pipeline.recasesTerms(mlxCleanupModel) {
+                    Toggle("Fix screen-term casing before cleanup", isOn: $recaseTerms)
+                    Text("For the PopTalk fine-tuned models: \"meal prep\" becomes \"Meal Prep\" when the screen shows it.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    // #75: runs only where the casing fix does.
+                    if recaseTerms {
+                        Toggle("Match sound-alike terms (experimental)", isOn: $soundAlikeTerms)
+                        Text("Asks the model whether words that sound like a screen or vocabulary term (\"core vanta\") are that term, and gives them its spelling.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        // #75: runs only where the casing fix does.
-                        if recaseTerms {
-                            Toggle("Match sound-alike terms (experimental)", isOn: $soundAlikeTerms)
-                            Text("Asks the model whether words that sound like a screen or vocabulary term (\"core vanta\") are that term, and gives them its spelling.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
                     }
-                    if provider == "mlx" {
-                        Toggle("Compare speech models (experimental)", isOn: Binding(
-                            get: { !hypothesisPick.isEmpty }, set: { hypothesisPick = $0 ? HypPick.settingModels : "" }))
-                        Text("Runs Parakeet v2, v3 and Ultra on each dictation and cleans up the transcript the language model finds most likely. Fewer misheard words; about 0.1 s slower, and two more speech models to download.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
-                    Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
+                }
+                if provider == "mlx" {
+                    Toggle("Compare speech models (experimental)", isOn: Binding(
+                        get: { !hypothesisPick.isEmpty }, set: { hypothesisPick = $0 ? HypPick.settingModels : "" }))
+                    Text("Runs Parakeet v2, v3 and Ultra on each dictation and cleans up the transcript the language model finds most likely. Fewer misheard words; about 0.1 s slower, and two more speech models to download.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
+                Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

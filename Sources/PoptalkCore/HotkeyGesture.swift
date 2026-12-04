@@ -77,7 +77,7 @@ public struct HotkeyGesture {
     }
 }
 
-/// Settings → General → Advanced (#112): the gesture times, in ms, clamped like `OutcomeKeys.undoWindow`.
+/// Settings → Advanced (#112): the gesture times, in ms, clamped like `OutcomeKeys.undoWindow`.
 public enum GestureTiming {
     /// "Longest tap". A deliberate tap often lasts 150-300 ms, and no real dictation or edit is that short: at 150 ms
     /// a slightly slow second tap became an edit hold and the double tap did nothing (#109). The app's delayed start
