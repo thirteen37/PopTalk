@@ -129,6 +129,31 @@ Ten retrains since v7 (v8–v10, claude2–claude6) failed to beat it, three of 
 most 4 silver errors to win, a retrain for term swaps was not run. The silver reference is weak on rare terms, so
 some of the 4 "breaking" swaps may be correct.
 
+## Apple's recognizer as another voice: measured, not adopted
+
+Branch `pick-apple` (not merged) adds SpeechAnalyzer's `SpeechTranscriber` as pick candidate `apple`, through the same
+boost (its word time ranges feed the CTC rescorer). No download, no permission prompt from the command line, about
+0.07 s a clip.
+
+Alone it is worse than Parakeet: 19.6% boosted WER on the 50 real-voice clips (v2 11.1%), 282 word errors on the
+history silver clips (v2 218, v3 185, ultra 153). A perfect picker would gain from it (85 errors over v2, v3, ultra;
+59 with apple), but the real picker does not. Base scorer, margin 1, back to back:
+
+| | Off | v3, ultra | v3, ultra, apple | apple |
+|---|---|---|---|---|
+| History silver: final-text word errors | 155 | 114 | 116 | 132 |
+| History silver: clips better / worse | | 37 / 12 | 42 / 17 | 30 / 18 |
+| History: latency p50 / p90 s | 0.33 / 0.54 | 0.43 / 0.79 | 0.50 / 0.86 | 0.44 / 0.79 |
+| Real voice (50): final WER | 13.3% | 10.9% | 10.4% | 13.0% |
+| Real voice: cases passing | 38 | 37 | 36 | 33 |
+| Synthetic (50 ×3): final WER | 9.8% | 8.7% | 9.3% | 10.1% |
+| Synthetic: runs passing | 129 | 132 | 126 | 123 |
+| Synthetic: picks better / worse | | 12 / 0 | 12 / 9 | 0 / 9 |
+
+With apple in the set the picker takes its transcript in 91 of 635 dictations, too often for a recognizer that beats
+the best Parakeet on 18 silver clips and loses on 123. Contextual strings had no effect on `SpeechTranscriber` (one
+clip checked).
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
