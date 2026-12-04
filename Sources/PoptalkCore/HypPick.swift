@@ -3,9 +3,11 @@ import Foundation
 /// The hypothesis pick (#164, experimental): several recognizers hear one dictation, and the cleanup model's total
 /// log-probability of each hypothesis as the prompt's transcript picks the one cleanup gets.
 public enum HypPick {
-    /// The UserDefaults keys, hidden (no Settings UI). `models`: the extra `ModelSettings.speechModels` ids, comma
-    /// separated ("v3,ultra"); unset or empty turns the pick off. Read when the speech model loads. `margin`: nats.
+    /// The UserDefaults keys. `models`: the extra `ModelSettings.speechModels` ids, comma separated; unset or empty
+    /// turns the pick off (the Settings toggle writes `settingModels`). `margin`: nats, no UI; unset is `defaultMargin`.
     public enum Key { public static let models = "hypothesisPick", margin = "hypothesisPickMargin" }
+    public static let settingModels = "v2,v3,ultra"  // the primary is dropped, so any of the three leaves the other two
+    public static let defaultMargin = 1.0  // #164: as good as 0 on history replay, with fewer picks made worse
 
     /// The extra speech models of a `Key.models` value, without `primary` or repeats.
     public static func models(_ value: String?, primary: String) -> [String] {

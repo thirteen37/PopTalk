@@ -36,8 +36,8 @@ for step in $steps; do
       zsh training/bench.zsh $m | rg -v '^[✓✗]' ;;
     synth)  # ~2 min each: the synthetic-voice speech set x3; writes bench/results/ (the pick runs end in -pick)
       typeset -A f=()
-      for cfg in off on base m1; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; m1) x=(--pick v3,ultra --pick-margin 1) ;; esac
+      for cfg in off base bm1; do
+        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;; esac
         print "== synthetic voice, pick $cfg"
         $b --runs 3 $x > .build/pick164-synth-$cfg.log
         numbers .build/pick164-synth-$cfg.log
@@ -48,8 +48,8 @@ for step in $steps; do
       out=$main/bench/results-real
       mkdir -p $out
       typeset -A f=()
-      for cfg in off on base m1; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; m1) x=(--pick v3,ultra --pick-margin 1) ;; esac
+      for cfg in off base bm1; do
+        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;; esac
         print "== real voice, pick $cfg"
         ( umask 077; $b --runs 1 --audio-dir $main/bench/audio-real --out $out $x > $out/pick164-$cfg.log )
         numbers $out/pick164-$cfg.log

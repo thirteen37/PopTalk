@@ -112,9 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// failed switch keeps it.
     private func loadTranscriber() {
         let id = Settings.speechModel
-        if failedSwitch != id { failedSwitch = nil }
         let from = transcriber == nil ? nil : transcriberModel
-        let switching = from != nil && from != id
+        // #164: the hypothesis pick's extra recognizers (Settings > Models > Advanced); a change reloads like a switch.
+        let extra = HypPick.models(UserDefaults.standard.string(forKey: HypPick.Key.models), primary: id)
+            .filter { Transcriber.version($0) != nil }
+        let switching = from != nil && (from != id || transcriberExtras != extra)
+        let key = ([id] + extra).joined(separator: ",")
+        if failedSwitch != key { failedSwitch = nil }
         guard !loadingTranscriber, transcriber == nil || (switching && failedSwitch == nil && !recording && !busy) else { return }
         loadingTranscriber = true
         speechDownload = nil
@@ -122,16 +126,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let name = { (id: String?) in ModelSettings.speechModels.first { $0.id == id }?.name ?? id ?? "" }
             let idle = { !self.recording && !self.busy }  // don't cover a request's overlay
             do {
-                // #164, hidden: more recognizers for the hypothesis pick. Read here, so a change needs a relaunch.
-                let extra = HypPick.models(UserDefaults.standard.string(forKey: HypPick.Key.models), primary: id)
-                    .filter { Transcriber.version($0) != nil }
                 let t = try await Transcriber(version: Transcriber.version(id) ?? .v2, extra: extra.compactMap(Transcriber.version)) { f in
                     Task { @MainActor [weak self] in self?.speechDownload = f }
                 }
                 (transcriber, transcriberModel, transcriberExtras, transcriberError) = (t, id, extra, nil)
                 if switching, idle() { overlay.showNotice("Speech model: \(name(id))") }
             } catch where switching {
-                failedSwitch = id
+                failedSwitch = key
                 if idle() {
                     overlay.showError("Couldn't load \(name(id)), still using \(name(from)): \(error.localizedDescription)"
                                       + " Select it again to retry.")
@@ -140,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 transcriberError = error.localizedDescription
             }
             loadingTranscriber = false
-            if Settings.speechModel != id { loadTranscriber() }  // changed while loading
+            loadTranscriber()  // no-op unless the selection changed while loading
         }
     }
 
@@ -360,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let split = Pipeline.boostSources(boost, saved: saved, learned: learned)
             Timing.log.info("release: boost \(split.saved) saved, \(split.learned) learned, \(split.screen) screen")
             var heard: Transcription
-            // #164 (experimental, off without `HypPick.Key.models`): dictations only, with the MLX cleanup model ready.
+            // #164 (experimental, off unless switched on in Settings): dictations only, with the MLX cleanup model ready.
             let models = Settings.selection
             let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
                 && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
@@ -372,7 +373,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
                                                 cleanupModel: models.cleanupModel, editModel: models.editModel)
                         .pickHypothesis(heard.text, alternates: all.alternates.map(\.text), context: snapshot, cleanup: profile.cleanup,
-                                        margin: UserDefaults.standard.double(forKey: HypPick.Key.margin), score: MLXProvider.hypScore)
+                                        margin: UserDefaults.standard.object(forKey: HypPick.Key.margin) as? Double ?? HypPick.defaultMargin, 
+                                        // Base scorer (LoRA off): fewer picks made worse on both bench sets (#164).
+                                        score: { try await MLXProvider.hypScores($0, $1, base: true).scores })
                     // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
                     heard.text = picked.text
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.

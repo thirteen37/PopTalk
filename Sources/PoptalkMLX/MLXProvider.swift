@@ -287,7 +287,7 @@ public enum MLXProvider {
     /// starts the cleanup call too (system prompt and screen: the hold's prefill or an earlier dictation stored it),
     /// then each chat's own tokens on a copy. Reads the prefix cache only: nothing is stored and the chats don't
     /// count as recent prompts. `base`: scored with the LoRA layers off and no stored prefix (its KV is the
-    /// adapter's), so the whole prefix is prefilled; PoptalkBench `--pick-scorer base` only. `reused`: the stored
+    /// adapter's), so the whole prefix is prefilled; the app and PoptalkBench `--pick-scorer base`. `reused`: the stored
     /// prefix tokens it started from. `splitAt` (`--pick-selfcheck` only): a prefill without a stored prefix breaks
     /// there, as one from a prefix stored at that length does. The same breaks give the same scores to the last bit;
     /// other breaks move a score by a few tenths of a nat on the 4-bit model.

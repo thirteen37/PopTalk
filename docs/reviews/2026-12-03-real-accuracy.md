@@ -9,7 +9,8 @@ text was read or written outside the history folder.
   or a decision head on the cleanup would not reach them.
 - No other recognizer that fits beats Parakeet v2 on its own. But v2, v3 and `ultra` make different mistakes.
 - The branch adds a **hypothesis pick**: run v3 and ultra alongside v2, and let the cleanup model's own likelihood
-  choose which transcript to clean. No training, no new model family, off by default.
+  choose which transcript to clean. No training, no new model family. Off by default; a toggle under
+  Settings > Models > Advanced turns it on.
 - On 631 history dictations replayed from their saved audio, final-text word errors on the clips with a reference fall
   from 155 to 111–116 (25–28% fewer), and from 46 to 25–30 on the dictations that were undone or repeated.
 - On the 50 real-voice recordings, final WER goes from 13.3% to 11.0–11.4%. Cases passing stay at 37–38 of 50.
@@ -66,16 +67,15 @@ so differences of a few hundredths of a second are noise.
 
 ### Bench sets (v7 cleanup, v3 and ultra)
 
-| | Off | v7, margin 0 | v7, margin 1 | Base, margin 0 |
-|---|---|---|---|---|
-| Real voice (50): WER into cleanup | 11.1% | 9.2% | 9.2% | 7.3% |
-| Real voice: final WER | 13.3% | 11.4% | 11.4% | 11.0% |
-| Real voice: term recall | 88.4% | 89.8% | 89.8% | 88.2% |
-| Real voice: picks better / worse | | 11 / 5 | 11 / 5 | 13 / 2 |
-| Real voice: cases passing | 38 | 37 | 37 | 37 |
-| Synthetic (50 ×3): final WER | 9.8% | 10.0% | 10.1% | 8.7% |
-| Synthetic: picks better / worse | | 12 / 3 | 9 / 3 | 12 / 0 |
-| Synthetic: runs passing | 129 | 126 | 129 | 132 |
+| | Off | v7, margin 0 | v7, margin 1 | Base, margin 0 | Base, margin 1 |
+|---|---|---|---|---|---|
+| Real voice (50): WER into cleanup | 11.1% | 9.2% | 9.2% | 7.3% | 7.2% |
+| Real voice: final WER | 13.3% | 11.4% | 11.4% | 11.0% | 10.9% |
+| Real voice: picks better / worse | | 11 / 5 | 11 / 5 | 13 / 2 | 13 / 1 |
+| Real voice: cases passing | 38 | 37 | 37 | 37 | 37 |
+| Synthetic (50 ×3): final WER | 9.8% | 10.0% | 10.1% | 8.7% | 8.7% |
+| Synthetic: picks better / worse | | 12 / 3 | 9 / 3 | 12 / 0 | 12 / 0 |
+| Synthetic: runs passing | 129 | 126 | 129 | 132 | 132 |
 
 The usual gate with the pick off matches v7's known numbers (d 106/113, e 27/30, l 17/27, s 43/50, h 85/88).
 
@@ -85,9 +85,8 @@ The configurations are within noise of each other on history. The base scorer is
 picks made worse, and the only one that helps synthetic voices) and costs about 60 ms more per scored dictation on
 history-length prompts. v3 alone gets most of the gain of v3 plus ultra.
 
-Suggested starting point: `v3,ultra`, base scorer, margin 1. Base with margin 1 was measured on history only, not on
-the bench sets. The app's hidden default currently scores with the loaded model (v7); a scorer setting is the one
-piece not yet wired into the app.
+The app uses v3 and ultra beside v2, the base scorer and a 1-nat margin. That is the best column on both bench sets
+and within noise of the best on history.
 
 ## Caveats
 
@@ -104,14 +103,8 @@ piece not yet wired into the app.
 
 ## Trying it
 
-Needs an install from this branch. Then:
-
-```
-defaults write io.lyx.poptalk hypothesisPick v3,ultra
-defaults write io.lyx.poptalk hypothesisPickMargin -float 1
-```
-
-and relaunch (read when the speech model loads). `defaults delete io.lyx.poptalk hypothesisPick` turns it off.
+Settings > Models, "Show advanced options", then "Compare speech models (experimental)". It applies after the current
+dictation, once v3 and ultra have downloaded. It only runs with the MLX provider.
 
 Reproduce: `zsh training/pick164.zsh [check gate synth real replay]` and
 `zsh scripts/replay-audio.zsh --pick v3,ultra --scorer base --margin 1`.
