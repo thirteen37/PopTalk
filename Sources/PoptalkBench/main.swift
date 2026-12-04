@@ -30,6 +30,8 @@ import PoptalkSpeech
 // --provider raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
 // Cases with `speak` or `audio` (`--filter 's-*'`) run end to end: Parakeet → CTC boosting from the
 // case's context → Pipeline. `speak` audio is cached in bench/audio-cache/.
+//     [--confidences]   (#164: each run's speech also gets audioSeconds, the recognizer's confidence, the raw text's tokens
+//       with times and confidences, and the CTC log-likelihood of the raw and boosted text)
 //     [--audio-dir DIR]   (#99: DIR/<id>.wav, when there, replaces the case's audio; results go to bench/results-real/)
 //   swift run PoptalkBench --compare a.json b.json
 //   PoptalkBench --record [--filter 's-*'] [--out bench/audio-real] [--redo]   (#99: read each case's script into the mic;
@@ -774,6 +776,14 @@ for c in cases {
             run.speech = SpeechRun(reference: c.transcript, finalReference: c.written, terms: c.mustContain, raw: heard.raw, boosted: heard.text, final: run.output,
                                    boostTerms: boost.count, asrSeconds: heard.asrSeconds, rescoreSeconds: heard.rescoreSeconds)
             run.speech?.pick = pick
+            if args.contains("--confidences"), let transcriber, let audio = samples[c.id] {
+                let ctc = (try? await transcriber.ctcScores(audio, texts: [heard.raw, heard.text])) ?? []
+                run.speech?.audioSeconds = Double(audio.count) / 16_000
+                run.speech?.confidence = heard.confidence
+                run.speech?.tokens = heard.tokens
+                run.speech?.ctcRaw = ctc.first.flatMap { $0.isFinite ? $0 : nil }
+                run.speech?.ctcBoosted = ctc.last.flatMap { $0.isFinite ? $0 : nil }
+            }
         }
         caseRuns.append(run)
     }

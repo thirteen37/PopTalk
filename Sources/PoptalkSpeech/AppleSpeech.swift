@@ -10,7 +10,7 @@ import Speech
 @available(macOS 26, *)
 enum AppleSpeech {
     private static func module() -> SpeechTranscriber {
-        SpeechTranscriber(locale: Locale(identifier: "en-US"), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        SpeechTranscriber(locale: Locale(identifier: "en-US"), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 
     /// Downloads and installs the model when it isn't there yet.
@@ -19,7 +19,8 @@ enum AppleSpeech {
     }
 
     /// - Parameter samples: 16 kHz mono Float32.
-    /// - Returns: The text, and each word with its audio time as a word-boundary token for FluidAudio's rescorer.
+    /// - Returns: The text, and each word with its run's audio time and confidence as a word-boundary token for
+    ///   FluidAudio's rescorer.
     static func hear(_ samples: [Float]) async throws -> (text: String, timings: [TokenTiming]) {
         let module = module()
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
@@ -48,7 +49,8 @@ enum AppleSpeech {
                 for run in result.text.runs {
                     guard let time = run.audioTimeRange else { continue }
                     for word in String(result.text[run.range].characters).split(whereSeparator: \.isWhitespace) {
-                        timings.append(TokenTiming(token: " " + word, tokenId: 0, startTime: time.start.seconds, endTime: time.end.seconds, confidence: 1))
+                        timings.append(TokenTiming(token: " " + word, tokenId: 0, startTime: time.start.seconds, endTime: time.end.seconds,
+                                                   confidence: Float(run.transcriptionConfidence ?? 1)))
                     }
                 }
             }

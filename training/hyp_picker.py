@@ -11,6 +11,7 @@ Run outside the sandbox with the training venv (it has an mlx-lm that loads Gemm
 
   hyp_picker.py selftest               synthetic data only
   hyp_picker.py prep                   PoptalkBench: ultra over history audio; v2/v3/ultra on the synthetic-voice bench
+  hyp_picker.py prep-synth             only the synthetic-voice bench
   hyp_picker.py lm-smoke [v7]          synthetic text: cached-prefix scores equal uncached ones
   hyp_picker.py lm base|v7 [--budget 480]   resumable Gemma 4 E2B scoring; rerun until it says done
   hyp_picker.py report [--lm base|v7]  the tables
@@ -196,12 +197,15 @@ def bench_set(sub, kind="raw"):
 
 def prep():
     A.swift_hist("ultra")
+    prep_synth()
+
+def prep_synth():
     for m in MODELS:
         t = time.time()
         rep = A.swift_run(m, A.MAIN / "bench/cases.jsonl", A.cache_dir(f"swift-bench-synth/{m}"), ["--filter", "s-*"])
         runs = {c["id"]: c["runs"][0]["speech"] for c in rep["cases"] if c.get("audio") != "real" and c["runs"][0].get("speech")}
         for kind, key in (("raw", "raw"), ("boost", "boosted")):
-            A.save(A.cache_dir("bench-synth") / f"parakeet-{m}-{kind}.json", {i: {"hyp": s[key], "sec": s["asrSeconds"], "dur": 0} for i, s in runs.items()})
+            A.save(A.cache_dir("bench-synth") / f"parakeet-{m}-{kind}.json", {i: {"hyp": s[key], "sec": s["asrSeconds"], "dur": s.get("audioSeconds") or 0, **A.conf_fields(s, kind)} for i, s in runs.items()})
         print(f"synthetic-voice bench, parakeet {m}: {len(runs)} clips in {time.time() - t:.0f}s")
 
 # ---- language model ----
@@ -801,6 +805,7 @@ def main():
     if a.cmd == "lm-smoke": return lm_smoke(a.name)
     try:
         if a.cmd == "prep": prep()
+        elif a.cmd == "prep-synth": prep_synth()
         elif a.cmd == "lm": lm_run(a.name, a.budget)
         elif a.cmd == "replay-report": replay_report()
         elif a.cmd == "cleanup-report": cleanup_report()

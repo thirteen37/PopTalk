@@ -242,11 +242,18 @@ def swift_run(model, cases_file, out, extra):
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.json"): old.unlink()
     r = subprocess.run([str(BENCH_BIN), "--provider", "raw", "--runs", "1", "--speech-model", model, "--cases", str(cases_file),
-                        "--out", str(out), *extra], cwd=MAIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        "--out", str(out), "--confidences", *extra], cwd=MAIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     files = list(out.glob("*.json"))
     if r.returncode or not files: sys.exit(f"PoptalkBench exit {r.returncode}, {len(files)} result files")
     os.chmod(files[0], 0o600)
     return json.loads(files[0].read_text())
+
+def conf_fields(s, kind="raw"):
+    """A cache entry's recognizer-confidence fields from a PoptalkBench --confidences speech run: the recognizer's own
+    confidence, the raw text's tokens as [token, start, end, confidence] (text: stays in the private cache), and the
+    CTC log-likelihood of this kind's text."""
+    return {"conf": s.get("confidence"), "toks": [[t["token"], t["start"], t["end"], t["confidence"]] for t in s.get("tokens") or []],
+            "ctc": s.get("ctcBoosted" if kind == "boost" else "ctcRaw")}
 
 def swift_bench(model):
     t = time.time()
@@ -255,7 +262,7 @@ def swift_bench(model):
     durs = {c["id"]: len(pcm(AUDIO_REAL / f"{c['id']}.wav")) / 16000 for c in bench_cases()}
     for kind, key in (("raw", "raw"), ("boost", "boosted")):
         save(cache_dir("bench") / f"{stem(model)}-{kind}.json",
-             {i: {"hyp": s[key], "sec": s["asrSeconds"] + (s["rescoreSeconds"] if kind == "boost" else 0), "dur": durs.get(i, 0)} for i, s in runs.items()})
+             {i: {"hyp": s[key], "sec": s["asrSeconds"] + (s["rescoreSeconds"] if kind == "boost" else 0), "dur": durs.get(i, 0), **conf_fields(s, kind)} for i, s in runs.items()})
     # the mirror must reproduce the bench's own numbers
     refs = {c["id"]: c.get("transcript") or c["speak"] for c in bench_cases()}
     off = sum(abs(wer(refs[i], s["raw"]) - s["werRaw"]) > 1e-9 or abs(wer(refs[i], s["boosted"]) - s["werBoosted"]) > 1e-9 for i, s in runs.items())
@@ -322,7 +329,7 @@ def swift_hist(model):
     out = {}
     for c in rep["cases"]:
         s = c["runs"][0].get("speech")
-        if s: out[rows[int(c["id"][1:])]["id"]] = {"hyp": s["raw"], "sec": s["asrSeconds"], "dur": 0}
+        if s: out[rows[int(c["id"][1:])]["id"]] = {"hyp": s["raw"], "sec": s["asrSeconds"], "dur": s.get("audioSeconds") or 0, **conf_fields(s)}
     save(cache_dir("hist") / f"{stem(model)}.json", out)
     print(f"{stem(model)}: {len(out)}/{len(rows)} history clips in {time.time() - t:.0f}s, median asr {statistics.median(v['sec'] for v in out.values()):.2f}s")
 
