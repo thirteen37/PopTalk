@@ -154,6 +154,33 @@ With apple in the set the picker takes its transcript in 91 of 635 dictations, t
 the best Parakeet on 18 silver clips and loses on 123. Contextual strings had no effect on `SpeechTranscriber` (one
 clip checked).
 
+## A trained picker: null result
+
+Branch `pick-model` (not merged, `training/pick_model.py`): logistic regression, ridge, a depth-3 tree, random forest
+and gradient boosting scoring whole hypotheses from pick-time features (LM scores and margins, agreement between
+recognizers, recognizer identity, screen-term counts). Trained on history silver (165 candidate rows over 132 clips;
+294 over 188 with apple), raw hypotheses; tested on the 50 real-voice clips, which training never saw. All
+transcript-level and offline.
+
+| Picker | Silver CV errors, v2+v3+ultra | Silver CV, + apple | Real voice WER (boosted), v2+v3+ultra | Real voice, + apple |
+|---|---|---|---|---|
+| v2 only | 218 | 218 | 11.1% | 11.1% |
+| Consensus | 150 | 143 | 10.5% | 9.3% |
+| LM argmax, margin 1 (shipped) | 122 | 112 | 7.8% | 10.3% |
+| Logistic, 8 features | 127.6 | 109.4 | 7.8% | 9.9% |
+| Ridge, 25 features | 128.7 | 101.1 | 9.3% | 10.0% |
+| Depth-3 tree | 136.2 | 130.4 | 9.1% | 9.6% |
+| Gradient boosting, 8 features | 127.5 | 120.0 | 8.6% | 8.7% |
+| Random forest | 125.5 | 114.7 | 7.9% | 10.2% |
+| Oracle | 85 | 59 | 6.8% | 6.8% |
+
+- Without apple no model beats the LM pick on either set.
+- With apple, ridge wins on silver but not on real voice: it learned to agree with the silver recognizers.
+- On real voice the LM pick is within 1 point of the oracle, and apple adds no oracle headroom there.
+- The signal is the LM margin and agreement between recognizers; recognizer identity and screen terms add nothing.
+- Not tried: recognizer confidences (not in the caches). The offline LM pick scores 7.8% where the app path scored
+  7.2%; the gap was not traced.
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
