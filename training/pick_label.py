@@ -8,7 +8,8 @@ each clip and shows you its candidate transcripts.
 
 Candidates per clip: the app's own (history.jsonl `candidates`, since #164; shown as live-<model>, * on the one it
 picked) and the offline recognizer caches (asr-cache/hist: v2, v3, ultra, apple). Only clips with more than one
-distinct word sequence; newest first; words some other candidate lacks are highlighted.
+distinct word sequence; those where the Parakeets differ (what the shipped pick chooses among) first, then the ones
+only Apple's differs on, newest first within each; words some other candidate lacks are highlighted.
 
 Keys (any key stops playback first):
   1-9  that candidate is right       e  type the text (pre-filled from a candidate)
@@ -51,7 +52,9 @@ def clips():
         if len(groups) > 1:
             dur = next((caches[m][r["id"]].get("dur") for m in RECS if r["id"] in caches[m]), None)
             out.append({"id": r["id"], "audio": A.HIST / r["audio"], "dur": dur, "groups": [(w, t, n) for w, (t, n) in groups.items()]})
-    return out
+    return sorted(out, key=lambda c: not parakeets_differ(c))  # the shipped pick's disagreements first; stable: newest first within
+
+def parakeets_differ(c): return sum(any("apple" not in n for n in ns) for _, _, ns in c["groups"]) > 1
 
 def marked(groups, hl=HL):
     """Each group's text with the words that some other group does not match highlighted."""
@@ -170,6 +173,8 @@ def selftest():
     for m, h in hyp.items(): A.save(A.cache_dir("hist") / f"{A.stem(m)}.json", {i: {"hyp": t, "dur": 2.5} for i, t in h.items()})
     cs = clips()
     assert [c["id"] for c in cs] == ["r3", "r1"], cs
+    assert [c["id"] for c in sorted(cs, key=lambda c: not parakeets_differ(c))] == ["r3", "r1"]
+    assert not parakeets_differ({"groups": [((), "", ["v2", "v3"]), ((), "", ["apple"])]})
     assert cs[0]["groups"] == [(("send", "it", "to", "bob"), "Send it to Bob.", ["live-v2", "v2"]), (("send", "it", "to", "rob"), "Send it to Rob.", ["live-v3*"])]
     assert [g[2] for g in cs[1]["groups"]] == [["v2", "v3", "apple"], ["ultra"]] and cs[1]["dur"] == 2.5
     assert marked(cs[1]["groups"], ("[", "]")) == ["the [cat] sat", "the [hat] sat"]
@@ -206,7 +211,7 @@ def main():
         labels = load_labels(path)
         if a.count:
             hows = [r["how"] for r in labels.values()]
-            print(f"clips {len(cs)}, left {len(todo(cs, labels))}, labelled {sum(h != 'skip' for h in hows)} (typed {hows.count('typed')}), skipped {hows.count('skip')}")
+            print(f"clips {len(cs)} (Parakeets differ {sum(map(parakeets_differ, cs))}), left {len(todo(cs, labels))}, labelled {sum(h != 'skip' for h in hows)} (typed {hows.count('typed')}), skipped {hows.count('skip')}")
             return
         run(todo(cs, labels, a.skipped), labels, path)
         hows = [r["how"] for r in labels.values()]
