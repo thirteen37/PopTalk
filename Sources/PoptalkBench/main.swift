@@ -8,7 +8,7 @@ import PoptalkSpeech
 // PoptalkBench: scores Pipeline (cleanup + edits) against bench/cases.jsonl, from the repo root.
 //   swift run PoptalkBench [--provider lmstudio|apple|apple-pcc|mlx] [--apple-variant core3|coreAdvanced3]
 //     [--base-url URL] [--cleanup-model ID] [--edit-model ID] [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
-//     [--speech-model v2|v3|ultra|bark3Clean|phonon2 (default: the app's)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
+//     [--speech-model v2|v3|ultra|bark3Clean|phonon2|apple (default: the app's; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
 //     [--dictation-prompt-file F] [--edit-prompt-file F]   (#74: replace the system prompts for this run)
 //     [--oracle-terms]   (#75: recase on-screen mustContain terms in the transcript before the LLM; a ceiling)
 //     [--recase-terms on|off]   (#75: force the label-free screen-term recaser on or off; default: per model)
@@ -20,7 +20,7 @@ import PoptalkSpeech
 //       a -guards suffix, -model with every repair and reject off: training/bench.zsh's model-only pass)
 //     [--levels]   (#96: send cases' `cleanup` level tag to the cleanup model, as if in ModelSettings.levelModels; -levels suffix.
 //       Verbatim cases skip the model with or without it, as in the app)
-//     [--pick v3,ultra [--pick-margin NATS] [--pick-scorer adapter|base] [--pick-asr sequential]]   (#164, mlx, audio
+//     [--pick v3,ultra,apple [--pick-margin NATS] [--pick-scorer adapter|base] [--pick-asr sequential]]   (#164, mlx, audio
 //       dictations: those speech models hear each one too, and the cleanup model picks the hypothesis it rates the likeliest
 //       transcript (Pipeline.pickHypothesis), beating the default's by more than the margin (default 0). base: scored with
 //       the LoRA layers off, without the stored prefix. sequential: the recognizers one after another, to compare
@@ -422,9 +422,9 @@ guard ["adapter", "base"].contains(opt("--pick-scorer") ?? "adapter") else { fai
 let pickBase = opt("--pick-scorer") == "base"
 let pickConcurrent = opt("--pick-asr") != "sequential"
 let pickScore: Pipeline.HypScore = { try await MLXProvider.hypScores($0, $1, base: pickBase).scores }
-let pickVersions = pickModels.map { id -> AsrModelVersion in
-    guard let v = Transcriber.version(id) else { fail("--pick: unknown speech model \(id)") }
-    return v
+let pickEngines = pickModels.map { id -> Transcriber.Engine in
+    guard let e = Transcriber.engine(id) else { fail("--pick: unknown speech model \(id)") }
+    return e
 }
 
 if args.contains("--pick-selfcheck") {
@@ -497,8 +497,8 @@ if let i = args.firstIndex(of: "--replay") {
         let audioDir = opt("--from-audio").map { URL(fileURLWithPath: $0) }
         var transcriber: Transcriber?, noAudio = 0
         if audioDir != nil {
-            guard let version = Transcriber.version(pickSpeechModel) else { fail("unknown --speech-model") }
-            transcriber = try await Transcriber(version: version, extra: pickVersions)
+            guard let engine = Transcriber.engine(pickSpeechModel) else { fail("unknown --speech-model") }
+            transcriber = try await Transcriber(engine, extra: pickEngines)
             _ = try await transcriber!.transcribeAll([Float](repeating: 0, count: 16_000), boost: [VocabTerm(text: "Poptalk")])
         }
         FileManager.default.createFile(atPath: args[i + 2], contents: nil, attributes: [.posixPermissions: 0o600])
@@ -644,8 +644,8 @@ if let audioDir {
 }
 if !audioCases.isEmpty {
     let speechModel = pickSpeechModel
-    guard let version = Transcriber.version(speechModel) else {
-        fail("--speech-model must be one of " + ModelSettings.speechModels.map(\.id).joined(separator: "|"))
+    guard let engine = Transcriber.engine(speechModel) else {
+        fail("--speech-model must be one of " + ModelSettings.speechModels.map(\.id).joined(separator: "|") + "|apple")
     }
     meta["speechModel"] = speechModel
     meta["boost"] = boostOn ? "on" : "off"
@@ -660,7 +660,7 @@ if !audioCases.isEmpty {
             }
         }
         let before = MLXProvider.footprintMB()
-        transcriber = try await Transcriber(version: version, extra: pickVersions)
+        transcriber = try await Transcriber(engine, extra: pickEngines)
         // Warm up: the first pass compiles and loads the CoreML models.
         _ = try await transcriber!.transcribeAll(samples[audioCases[0].id]!, boost: [VocabTerm(text: "Poptalk")])
         // Resident memory the recognizers add (#164): compare a --pick run's with a run's without.

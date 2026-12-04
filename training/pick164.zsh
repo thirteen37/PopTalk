@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 # #164: the hypothesis pick's full evaluation, one GPU job after another. From the repo root (or the worktree), outside
 # the sandbox, with PopTalk idle:  zsh training/pick164.zsh [step ...]   (steps: check gate synth real replay; default all)
+# PICKS='off v3,ultra v3,ultra,apple apple' compares those pick sets instead (base scorer, margin 1) in synth, real and replay.
 # Prints counts, rates and timings only. Real-voice logs and results go to the main checkout's gitignored
 # bench/results-real/, the history replay's files to the history folder's asr-cache/replay-audio/ (see
 # scripts/replay-audio.zsh); neither is printed.
@@ -15,7 +16,7 @@ swift build -c release > .build/pick164-build.log 2>&1 || { print -u2 "Build fai
 numbers() {
   rg -x -e 'speech .*pass \d+/\d+ +boost fixed \d+ broken \d+ lost [\d-]+ precision [\d.%\s-]+' -e ' +raw +boosted +final' \
     -e '(WER|recall) +[\d.%\s-]+' -e 'median +asr [\d.]+s +rescore [\d.]+s +llm [\d.]+s' \
-    -e 'pick +\d+ runs: candidates differ in \d+, pick changed the transcript in \d+( \((ultra|v\d|, |\d| )+\))?, WER better \d+ worse \d+' \
+    -e 'pick +\d+ runs: candidates differ in \d+, pick changed the transcript in \d+( \((apple|ultra|v\d|, |\d| )+\))?, WER better \d+ worse \d+' \
     -e ' +WER boosted [\d.]+% -> picked [\d.]+% +recall [\d.]+% -> [\d.]+%' -e ' +ms: score [p\d\s-]+\(runs scored\), extra asr [p\d\s-]+, all asr [p\d\s-]+' $1 || true
 }
 # Pick off against a pick run, per run: final outputs that differ, and final WER better or worse (numbers only).
@@ -36,8 +37,9 @@ for step in $steps; do
       zsh training/bench.zsh $m | rg -v '^[✓✗]' ;;
     synth)  # ~2 min each: the synthetic-voice speech set x3; writes bench/results/ (the pick runs end in -pick)
       typeset -A f=()
-      for cfg in off base bm1; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;; esac
+      for cfg in ${=PICKS:-off base bm1}; do
+        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
+          *) x=(--pick $cfg --pick-scorer base --pick-margin 1) ;; esac
         print "== synthetic voice, pick $cfg"
         $b --runs 3 $x > .build/pick164-synth-$cfg.log
         numbers .build/pick164-synth-$cfg.log
@@ -48,8 +50,9 @@ for step in $steps; do
       out=$main/bench/results-real
       mkdir -p $out
       typeset -A f=()
-      for cfg in off base bm1; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;; esac
+      for cfg in ${=PICKS:-off base bm1}; do
+        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
+          *) x=(--pick $cfg --pick-scorer base --pick-margin 1) ;; esac
         print "== real voice, pick $cfg"
         ( umask 077; $b --runs 1 --audio-dir $main/bench/audio-real --out $out $x > $out/pick164-$cfg.log )
         numbers $out/pick164-$cfg.log
@@ -58,7 +61,9 @@ for step in $steps; do
         [[ $cfg == off ]] || paired $f[off] $f[$cfg]
       done ;;
     replay)  # ~15 min: ~650 history dictations from their audio, pick off then on; writes the history folder's asr-cache/replay-audio/
-      zsh scripts/replay-audio.zsh --model $m --pick v3,ultra ;;
+      x=(--pick v3,ultra)
+      if (( ${+PICKS} )) { x=(--scorer base --margin 1); for cfg in ${${=PICKS}:#off}; x+=(--pick $cfg) }
+      zsh scripts/replay-audio.zsh --model $m $x ;;
     *) print -u2 "unknown step $step"; exit 1 ;;
   esac
 done

@@ -554,7 +554,7 @@ def replay_load():
     """({config: {id: out row}}, {id: (whisper words, qwen words)}, trouble-flagged ids), ids lowercased."""
     d = A.CACHE / "replay-audio"
     outs = {}
-    for cfg in ("off", "on"):
+    for cfg in ["off"] + sorted(f.stem[4:] for f in d.glob("out-*.jsonl") if f.stem != "out-off"):
         outs[cfg] = {r["id"]: r for r in (json.loads(l) for l in (d / f"out-{cfg}.jsonl").read_text().splitlines() if l.strip())}
     W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
     hyp = lambda X, i: tuple(A.words(X[i]["hyp"])) if (X.get(i) or {}).get("hyp") is not None else None
@@ -571,22 +571,22 @@ def replay_report():
     print("history replayed from audio, pick off vs on. errs: final-text word errors against the silver reference (Whisper large-v3 and Qwen3-ASR agree), "
           "or on the no-silver clips the summed word disagreement with the two; -fn: the same outside filler-only and number-format spans; "
           "chg: clips whose final words differ from pick off; b/w: of those, fewer / more errs than pick off")
-    print(f"{'config':6} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs':>6} {'errs-fn':>7} {'chg':>4} {'b/w':>7} {'b/w -fn':>7}")
+    print(f"{'config':14} {'set':9} {'flag':7} {'clips':>5} {'ref words':>9} {'errs':>6} {'errs-fn':>7} {'chg':>4} {'b/w':>7} {'b/w -fn':>7}")
     for cfg, s, f, n, words, e, efn, ch, b, w, bfn, wfn in replay_rows(outs, refs, trouble):
-        print(f"{cfg:6} {s:9} {f:7} {n:5} {words:9} {e:6} {efn:7} {ch:4} {b:3}/{w:<3} {bfn:3}/{wfn:<3}")
-    print(f"\n{'config':6} {'n':>5} {'raw':>4} {'timeout':>7} {'empty':>5} {'p50 s':>6} {'p90 s':>6} {'asr p50':>7} {'asr p90':>7} {'pick p50 ms':>11} {'pick p90 ms':>11} {'differ':>6} {'changed':>7}")
+        print(f"{cfg:14} {s:9} {f:7} {n:5} {words:9} {e:6} {efn:7} {ch:4} {b:3}/{w:<3} {bfn:3}/{wfn:<3}")
+    print(f"\n{'config':14} {'n':>5} {'raw':>4} {'timeout':>7} {'empty':>5} {'p50 s':>6} {'p90 s':>6} {'asr p50':>7} {'asr p90':>7} {'pick p50 ms':>11} {'pick p90 ms':>11} {'differ':>6} {'changed':>7}")
     for cfg, o in outs.items():
         r = list(o.values())
         raw = [x for x in r if "(raw)" in x.get("label", "")]
         sec, asr = [x["seconds"] for x in r], [x["asrSeconds"] for x in r if x.get("asrSeconds") is not None]
         pk = [1000 * x["pickSeconds"] for x in r if (x.get("distinct") or 0) > 1]
         f = lambda xs, q, fmt: format(pct(xs, q), fmt) if xs else "-"
-        print(f"{cfg:6} {len(r):5} {sum(x.get('reply') is not None for x in raw):4} {sum(x.get('reply') is None for x in raw):7} "
+        print(f"{cfg:14} {len(r):5} {sum(x.get('reply') is not None for x in raw):4} {sum(x.get('reply') is None for x in raw):7} "
               f"{sum(not (x.get('output') or '').strip() for x in r):5} {f(sec, .5, '.2f'):>6} {f(sec, .9, '.2f'):>6} {f(asr, .5, '.2f'):>7} {f(asr, .9, '.2f'):>7} "
               f"{f(pk, .5, '.0f'):>11} {f(pk, .9, '.0f'):>11} {sum((x.get('distinct') or 0) > 1 for x in r):6} {sum(bool(x.get('pickChanged')) for x in r):7}")
-    on = outs["on"]
-    by = Counter(x["picked"] for x in on.values() if x.get("pickChanged"))
-    print("pick on, changed picks by recognizer:", dict(by), "| raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
+    for cfg, on in list(outs.items())[1:]:
+        print(f"pick {cfg}, changed picks by recognizer:", dict(Counter(x["picked"] for x in on.values() if x.get("pickChanged"))))
+    print("raw: a guard rejected the reply; timeout: no reply; pick ms over the dictations it scored (candidates differ)")
 
 # ---- cleanup's word changes on the replay: classes, fixes and breaks, a term-swap guard ----
 

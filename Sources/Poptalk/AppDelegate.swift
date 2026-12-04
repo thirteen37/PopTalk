@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let from = transcriber == nil ? nil : transcriberModel
         // #164: the hypothesis pick's extra recognizers (Settings > Models > Advanced); a change reloads like a switch.
         let extra = HypPick.models(UserDefaults.standard.string(forKey: HypPick.Key.models), primary: id)
-            .filter { Transcriber.version($0) != nil }
+            .filter { Transcriber.engine($0) != nil }
         let switching = from != nil && (from != id || transcriberExtras != extra)
         let key = ([id] + extra).joined(separator: ",")
         if failedSwitch != key { failedSwitch = nil }
@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let name = { (id: String?) in ModelSettings.speechModels.first { $0.id == id }?.name ?? id ?? "" }
             let idle = { !self.recording && !self.busy }  // don't cover a request's overlay
             do {
-                let t = try await Transcriber(version: Transcriber.version(id) ?? .v2, extra: extra.compactMap(Transcriber.version)) { f in
+                let t = try await Transcriber(.parakeet(Transcriber.version(id) ?? .v2), extra: extra.compactMap(Transcriber.engine)) { f in
                     Task { @MainActor [weak self] in self?.speechDownload = f }
                 }
                 (transcriber, transcriberModel, transcriberExtras, transcriberError) = (t, id, extra, nil)
