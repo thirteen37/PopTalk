@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["gnureadline"]  # macOS Pythons ship libedit, which ignores the pre-filled edit text
 # ///
 """#166: hand labels for the history dictations where the recognizers disagree. Run it in your own terminal: it plays
 each clip and shows you its candidate transcripts.
@@ -113,7 +113,7 @@ def getkey(prompt):
     return k
 
 def ask(text):
-    import readline
+    import gnureadline as readline
     readline.set_startup_hook(lambda: readline.insert_text(text))
     try: return input("  text: ")
     except EOFError: return ""
