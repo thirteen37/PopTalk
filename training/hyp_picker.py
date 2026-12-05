@@ -15,11 +15,14 @@ Run outside the sandbox with the training venv (it has an mlx-lm that loads Gemm
   hyp_picker.py lm-smoke [v7]          synthetic text: cached-prefix scores equal uncached ones
   hyp_picker.py lm base|v7 [--budget 480]   resumable Gemma 4 E2B scoring; rerun until it says done
   hyp_picker.py report [--lm base|v7]  the tables
+  hyp_picker.py lm-combo base|v7 [--budget 480]   resumable: span combinations and whole hypotheses, under each context variant
+  hyp_picker.py span-report [--lm base|v7]   whole pick against span-combination pick, with and without the extra context
   hyp_picker.py replay-report          counts over scripts/replay-audio.zsh's outputs: the pick end to end, off vs on
   hyp_picker.py cleanup-report         the same outputs: what cleanup changed, by class, against the references; a term-swap guard
 """
-import argparse, difflib, hashlib, json, random, re, statistics, sys, time, traceback
+import argparse, difflib, hashlib, itertools, json, math, random, re, statistics, sys, time, traceback
 from collections import Counter, defaultdict
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -31,6 +34,10 @@ MODELS = ["v2", "v3", "ultra"]  # MODELS[0] is the default hypothesis and the vo
 BASE = "mlx-community/gemma-4-e2b-it-4bit"
 ADAPTER = A.MAIN / "adapters/gemma-4-e2b-poptalk-v7"  # loaded unfused; never fuse (#103)
 TROUBLE = ("undo", "redictation", "typedCorrection", "correction")
+COMBO_MAX = 32  # span combinations: up to this many, every one is scored; above, combo_search's shortcut
+ORACLE_MAX = 4096  # the span oracle tries every combination up to this many
+SHORT = 5  # Pipeline.shortDictationWords: the app blanks the screen text up to this many words
+GAP, EARLIER_MAX, EARLIER_WORDS = 30 * 60, 3, 60  # earlier dictations in the same window: seconds back, how many, words kept
 EMPTY_CTX = '<screen app="" window="">\n\n</screen>\n'
 HES = set("um uh uhm umm erm er ah hmm mm mhm oh like".split())
 
@@ -155,15 +162,46 @@ def sub_text(c, j, d):
 
 def out_words(c, choice): return tuple(A.words(assemble(c["segs"], choice)))
 
+def where(r):
+    """(seconds, app, window title) of a history request, the last two as its recorded prompt has them; None without one."""
+    users = [m.get("content") for m in r.get("messages") or [] if m.get("role") == "user"]
+    m = A.CTX.match(users[-1] or "") if users else None
+    return (datetime.fromisoformat(r["at"]).timestamp(), m.group(1), m.group(2)) if m else None
+
+def earlier(past, at, app, window):
+    """past: [(seconds, app, window, final text, ...)] of dictations that were inserted and not undone. The texts of the
+    last EARLIER_MAX of them in this app and window within GAP before `at`, oldest first, cut to the last EARLIER_WORDS
+    words. An empty window title is no window: nothing."""
+    prev = sorted(x for x in past if window and x[1:3] == (app, window) and at - GAP <= x[0] < at)[-EARLIER_MAX:]
+    return " ".join(" ".join(x[3] for x in prev).split()[-EARLIER_WORDS:])
+
+def blank(ctx):
+    """The prompt context with no screen text, as Pipeline.cleanupContext leaves it for a short dictation."""
+    return re.sub(r"(<screen [^>]*>\n).*?(\n</screen>)", r"\1\2", ctx, count=1, flags=re.S)
+
+def variants(c):
+    """{name: prompt context} a clip is scored under. ctx: as recorded (history) or built from the case (bench; the
+    screen text stays whatever the length). earlier: ctx, then the earlier dictations in the same window. blank: ctx
+    without its screen text, where the hypotheses are short enough that the app would blank it and ctx has some."""
+    v = {"ctx": c["ctx"] or EMPTY_CTX}
+    if c.get("earlier"): v["earlier"] = v["ctx"] + f"<earlier>{esc(c['earlier'])}</earlier>\n"
+    if max(len(h.split()) for h in c["hyps"]) <= SHORT and blank(v["ctx"]) != v["ctx"]: v["blank"] = blank(v["ctx"])
+    return v
+
 def history_set():
     rows, _ = A.history()
     H = {m: A.load(A.cache_dir("hist") / f"{A.stem(m)}.json") for m in MODELS}
     W, Q = (A.load(A.cache_dir("hist") / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b"))
-    trouble = set()
+    trouble, undone, past = set(), set(), []
     for line in (A.HIST / "history.jsonl").read_text().splitlines():
         try: r = json.loads(line)
         except ValueError: continue
-        if isinstance(r, dict) and r.get("type") in TROUBLE: trouble.add(r.get("id"))
+        if not isinstance(r, dict): continue
+        if r.get("type") in TROUBLE: trouble.add(r.get("id"))
+        if r.get("type") == "undo": undone.add(r.get("id"))
+        if r.get("type") == "request" and r.get("text") and not r.get("selection") and str(r.get("outcome") or "").startswith("Dictated") and (at := where(r)):
+            past.append((*at, r["text"], r["id"]))
+    past = [x for x in past if x[4] not in undone]
     out = []
     for r in rows:
         hy = [(H[m].get(r["id"]) or {}).get("hyp") for m in MODELS]
@@ -173,7 +211,8 @@ def history_set():
         w, q = ((X.get(r["id"]) or {}).get("hyp") for X in (W, Q))
         c = clip("hist:" + r["id"], hy, users[-1][:users[-1].index("<transcript>")] if ctx else None, ctx[0] if ctx else "",
                  " ".join((ctx[1] if ctx else []) + (r.get("boost") or [])), trouble=r["id"] in trouble,
-                 w=tuple(A.words(w)) if w is not None else None, q=tuple(A.words(q)) if q is not None else None)
+                 w=tuple(A.words(w)) if w is not None else None, q=tuple(A.words(q)) if q is not None else None,
+                 earlier=earlier(past, *at) if (at := where(r)) else "")
         c["ref"] = c["w"] if c["w"] and c["w"] == c["q"] else None  # clip-level silver
         if c["w"] is not None and c["q"] is not None:
             for s, a, b in zip(c["spans"], silver_label(c, list(c["w"])), silver_label(c, list(c["q"]))):
@@ -393,6 +432,144 @@ def oracle_span(c, ref):
     return ch
 
 def restrict(c, choice): return [x if s["cls"] == "other" else b for s, x, b in zip(c["spans"], choice, c["base"])]
+
+# ---- span combinations: a candidate per span, the sentence the LM scores highest ----
+# A combination is an index into `dist` per span; all zeros is the default (v2).
+
+def choice(c, ds): return [s["dist"][d][1] for s, d in zip(c["spans"], ds)]
+def combo_text(c, ds): return assemble(c["segs"], choice(c, ds))
+def whole_ds(c, k): return tuple(next(d for d, x in enumerate(s["dist"]) if k in x[2]) for s in c["spans"])  # recognizer k's words in every span
+
+def combo_search(c, score):
+    """{combination: log-probability} for those scored; score(combinations) -> log-probabilities, comparable across calls."""
+    sizes, seen = [len(s["dist"]) for s in c["spans"]], {}
+    def run(xs):
+        new = [x for x in dict.fromkeys(xs) if x not in seen]
+        if new: seen.update(zip(new, score(new)))
+    if math.prod(sizes) <= COMBO_MAX: run(itertools.product(*map(range, sizes)))
+    else:
+        # ponytail: each recognizer's own spans, then one left-to-right pass from the default taking the best candidate
+        # per span with the later spans as v2 has them. A beam if the pick trails the span oracle on these clips.
+        run([whole_ds(c, k) for k in range(len(c["hyps"]))])
+        cur = (0,) * len(sizes)
+        for j, n in enumerate(sizes):
+            alts = [cur[:j] + (d,) + cur[j + 1:] for d in range(n)]
+            run(alts)
+            cur = max(alts, key=seen.get)
+    return seen
+
+def combo_pick(scored, margin=0, only=None):
+    """The best-scored combination (among `only`), or the default unless that beats it by more than `margin` (HypPick.choose)."""
+    base = (0,) * len(next(iter(scored)))
+    best = max(only or scored, key=scored.get)
+    return best if scored[best] > scored[base] + margin else base
+
+def whole_pick(c, L, margin=0):
+    """As lm_whole with a margin; L: {sha(hypothesis): log-probability}."""
+    lp = [next(L[sha(h)] for h in c["hyps"] if A.words(h) == A.words(x) and sha(h) in L) for x in c["hyps"]]
+    best = max((k for k in range(len(lp)) if not k or A.words(c["hyps"][k])), key=lambda k: (lp[k], -k))  # no words: no candidate (HypPick.candidates)
+    return always(c, best if lp[best] > lp[0] + margin else 0)
+
+def oracle_combo(c, ref):
+    sizes = [len(s["dist"]) for s in c["spans"]]
+    if math.prod(sizes) > ORACLE_MAX: return oracle_span(c, ref)  # ponytail: greedy above this, an upper bound on the errors there
+    return min((choice(c, ds) for ds in itertools.product(*map(range, sizes))), key=lambda ch: ed(ref, out_words(c, ch)))
+
+def combo_score(c, lp):
+    """One clip under one context: its distinct whole hypotheses, then combo_search's combinations. lp(texts) ->
+    log-probabilities comparable across calls. Texts scored, seconds and calls are kept apart for the two."""
+    out = {"lp": {}, "sec": {"whole": 0, "combo": 0}, "n": {"whole": 0, "combo": 0}, "calls": 0}
+    def run(part, texts):
+        t = time.time()
+        out["lp"].update(zip(map(sha, texts), lp(texts)))
+        out["sec"][part] += time.time() - t
+        out["n"][part] += len(texts)
+        return [out["lp"][sha(x)] for x in texts]
+    run("whole", lm_jobs(c)[0])
+    def score(dss):
+        out["calls"] += 1
+        return run("combo", [combo_text(c, ds) for ds in dss])
+    combo_search(c, score)
+    return out
+
+def combo_scored(c, e):
+    """combo_search replayed from a combo_score result; None when a text it needs is not there."""
+    try: return combo_search(c, lambda dss: [e["lp"][sha(combo_text(c, ds))] for ds in dss])
+    except KeyError: return None
+
+def entry(c, cache, v):
+    """A clip's combo_score result under context variant v, or under ctx where v does not apply to it; None if not scored."""
+    e = (cache.get(c["key"]) or {}).get(v if v in variants(c) else "ctx") or {}
+    return e if "lp" in e else None
+
+def scored(c, cache, v):
+    """{combination: log-probability} from the cache, without those that leave no words (the default stays); None if not scored."""
+    s = (e := entry(c, cache, v)) and combo_scored(c, e)
+    return s and {ds: lp for ds, lp in s.items() if not any(ds) or out_words(c, choice(c, ds))}
+
+def combo_run(name, budget):
+    path = A.cache_dir("picker") / f"lm-{name}-combo.json"  # its own file: lm_run's cache stays as it is
+    done = A.load(path)
+    todo = [(c, v, ctx) for cs in load_sets().values() for c in cs if c["spans"] for v, ctx in variants(c).items() if v not in done.get(c["key"], {})]
+    if not todo: return print("done")
+    score, start, errors = scorer(ADAPTER if name == "v7" else None), time.time(), Counter()
+    for n, (c, v, ctx) in enumerate(todo):
+        if time.time() - start > budget: break
+        try: res = combo_score(c, lambda texts: [sum(x) for x in score(ctx, texts, tokens=True)])  # tokens: scored from the transcript's start
+        except Exception as e:  # never the message
+            errors[type(e).__name__] += 1
+            res = {"error": type(e).__name__}
+        done.setdefault(c["key"], {})[v] = res
+        if n % 20 == 19: A.save(path, done)
+    A.save(path, done)
+    left = sum(v not in done.get(c["key"], {}) for c, v, _ in todo)
+    print(f"lm-combo {name}: {len(todo) - left} scored, {left} left, errors {dict(errors)}, peak MLX {A.peak_gb():.1f} GB")
+    print("done" if not left else "more left: rerun")
+
+def span_report(sets, lms, cache, lm_name):
+    """sets as report's; lms: {name: lm_run's cache}; cache: combo_run's for lm_name."""
+    hist, old = next(iter(sets.values())), lms.get(lm_name, {})
+    R = range(len(MODELS))
+    print(f"span combinations and scorer context, LM {lm_name}. Pickers: whole = the best whole hypothesis (shipped scores: lm_run's cache, as the "
+          "report command; the rest: lm-combo's); spans of one = the best of the recognizers' own spans on v2's anchors (v2's case and "
+          "punctuation there); span combo = the best mix of spans. mN: v2 stays unless beaten by more than N nats. A candidate with no words is never picked, as in the app.")
+    print(f"Contexts: ctx = the recorded prompt (history) or the case's screen (bench, kept whatever the length); earlier = ctx plus up to "
+          f"{EARLIER_MAX} earlier dictations, {EARLIER_WORDS} words, same app and window title, within {GAP // 60} min; blank = no screen text "
+          f"for hypotheses of at most {SHORT} words, as the app does. A clip a context does not apply to keeps its ctx pick.")
+    for name, cs in sets.items():
+        diff = [c for c in cs if c["spans"]]
+        vs = ["ctx"] + [v for v in ("earlier", "blank") if any(v in variants(c) for c in diff)]
+        sizes = [math.prod(len(s["dist"]) for s in c["spans"]) for c in diff]
+        print(f"\n{name}: hypotheses differ on {len(diff)} of {len(cs)} clips; combinations per clip median {pct(sizes, .5)}, p90 {pct(sizes, .9)}, "
+              f"over {COMBO_MAX} (searched) on {sum(x > COMBO_MAX for x in sizes)}, over {ORACLE_MAX} (greedy oracle) on {sum(x > ORACLE_MAX for x in sizes)}; "
+              "scored of applicable: " + ", ".join(f"{v} {sum(v in variants(c) and entry(c, cache, v) is not None for c in diff)}/{sum(v in variants(c) for c in diff)}" for v in vs))
+        pk = [(f"always {m}", [always(c, k) for c in cs]) for k, m in enumerate(MODELS)]
+        pk += [("oracle: best of 3 per clip", [oracle_clip(c, c["ref"]) if c["ref"] else c["base"] for c in cs]),
+               ("oracle: best span combination", [oracle_combo(c, c["ref"]) if c["ref"] else c["base"] for c in cs])]
+        ship = [{k: x["ctx"] for k, x in L.items()} if (L := (old.get(c["key"]) or {}).get("lp", {}).get("whole")) else None for c in cs]
+        pk += [(f"whole, shipped scores, m{m}", [whole_pick(c, L, m) if L else c["base"] for c, L in zip(cs, ship)]) for m in (0, 1)]
+        notes = []
+        for v in vs:
+            E, S = [entry(c, cache, v) for c in cs], [scored(c, cache, v) for c in cs]
+            for m in (0, 1):
+                combo = [choice(c, combo_pick(s, m)) if s else c["base"] for c, s in zip(cs, S)]
+                pk += [(f"whole, {v}, m{m}", [whole_pick(c, e["lp"], m) if e else c["base"] for c, e in zip(cs, E)]),
+                       (f"spans of one, {v}, m{m}", [choice(c, combo_pick(s, m, [ds for k in R if (ds := whole_ds(c, k)) in s])) if s else c["base"] for c, s in zip(cs, S)]),
+                       (f"span combo, {v}, m{m}", combo)]
+                mixed = sum(out_words(c, ch) not in {out_words(c, always(c, k)) for k in R} for c, ch in zip(cs, combo))
+                size = [len(out_words(c, ch)) - len(out_words(c, c["base"])) for c, ch in zip(cs, combo)]
+                notes.append(f"span combo, {v}, m{m}: {mixed} picks are a mix no single recognizer gave; fewer words than v2 on {sum(x < 0 for x in size)} clips, more on {sum(x > 0 for x in size)}")
+        (hist_table if cs is hist else bench_table)(name, cs, pk)
+        print("\n".join(notes))
+    print("\n== cost ==\nper clip that differs, from lm-combo's run: texts scored and seconds, each call prefilling the prompt up to the transcript "
+          "(the app has that prefix stored); calls = scoring calls of the span combination (1 unless searched)")
+    for name, cs in sets.items():
+        for v in ("ctx", "earlier", "blank"):
+            es = [e for c in cs if c["spans"] and v in variants(c) and (e := entry(c, cache, v))]
+            for part in ("whole", "combo") if es else ():
+                n, t = [e["n"][part] for e in es], [e["sec"][part] for e in es]
+                print(f"{name}, {v}, {'span combo' if part == 'combo' else 'whole'}: {len(es)} clips; texts median {pct(n, .5)}, p90 {pct(n, .9)}, max {max(n)}; "
+                      f"seconds median {pct(t, .5):.2f}, p90 {pct(t, .9):.2f}" + (f"; calls max {max(e['calls'] for e in es)}" if part == "combo" else ""))
 
 # ---- tables ----
 
@@ -792,6 +969,54 @@ def selftest():
     import contextlib, io
     with contextlib.redirect_stdout(io.StringIO()) as out: report({"history": h, "bench": b}, {"base": lm}, "base", asr_times=False)
     assert "learned thr" in out.getvalue() and "== cost ==" in out.getvalue()
+
+    # span combinations: the product when small, else the search; the margin; the exact span oracle
+    truth = "we met at three by a lake".split()
+    fake = lambda c, good: lambda dss: [-4.0 * ed(tuple(good), tuple(A.words(combo_text(c, ds)))) for ds in dss]
+    c = clip("m", ["we met at tree by the lake", "we met at three by the lake", "we met at tree by a lake"], None, "", "")
+    assert [whole_ds(c, k) for k in range(3)] == [(0, 0), (1, 0), (0, 1)] and combo_text(c, (1, 1)) == " ".join(truth)
+    sc = combo_search(c, fake(c, truth))
+    assert len(sc) == 4 and combo_pick(sc) == combo_pick(sc, 1) == (1, 1) and combo_pick(sc, 8) == (0, 0)
+    assert combo_pick(sc, 1, [whole_ds(c, k) for k in range(3)]) == (1, 0)  # a tie among the whole hypotheses: the first
+    assert ed(tuple(truth), out_words(c, oracle_clip(c, tuple(truth)))) == 1 and out_words(c, oracle_combo(c, tuple(truth))) == tuple(truth)
+    assert oracle_combo(c, ("no", "such", "words")) == c["base"]  # nothing helps: the default
+    wide = pool[:12]
+    g = lambda ok: " ".join(w if i % 2 == 0 or i in ok else w + "x" for i, w in enumerate(wide))
+    c = clip("w", [g(()), g((1, 5, 9)), g((3, 7, 11))], None, "", "")
+    calls = []
+    sc = combo_search(c, lambda dss: calls.append(len(dss)) or fake(c, wide)(dss))
+    assert len(c["spans"]) == 6 and len(sc) == sum(calls) == 9 and combo_pick(sc, 1) == (1,) * 6, (len(sc), calls)
+    res = combo_score(c, lambda texts: [-4.0 * sum(w.endswith("x") for w in x.split()) for x in texts])
+    assert res["n"] == {"whole": 3, "combo": 9} and res["calls"] == len(calls) and combo_pick(combo_scored(c, res)) == (1,) * 6
+    assert whole_pick(c, res["lp"], 0) == always(c, 1) and whole_pick(c, res["lp"], 12) == always(c, 0)  # v3 and ultra tie: the first
+    assert combo_scored(c, {"lp": {}}) is None  # nothing cached
+    c = clip("e", ["okay", "", "okay then"], None, "", "")  # an LM that likes short: no words is no candidate (HypPick.candidates)
+    res = combo_score(c, lambda texts: [-float(len(x.split())) for x in texts])
+    assert combo_pick(combo_scored(c, res)) == (1,) and combo_pick(scored(c, {"e": {"ctx": res}}, "ctx")) == (0,) and whole_pick(c, res["lp"]) == always(c, 0)
+
+    # earlier dictations in the same window, and the contexts a clip is scored under
+    past = [(0, "Notes", "Plan", "first note"), (600, "Notes", "Plan", "second note"), (700, "Notes", "Other", "elsewhere"),
+            (800, "Mail", "Plan", "other app"), (1000, "Notes", "Plan", "this one")]
+    assert earlier(past, 1000, "Notes", "Plan") == "first note second note" and earlier(past, 600 + GAP + 1, "Notes", "Plan") == "this one"
+    assert earlier(past, 2000, "Notes", "Plan") == "second note this one" and earlier(past, 1000, "Notes", "") == ""
+    many = [(i, "Notes", "Plan", f"note {i} " + "word " * 30) for i in range(5)]
+    assert earlier(many, 9, "Notes", "Plan").split()[-32:-30] == ["note", "4"] and len(earlier(many, 9, "Notes", "Plan").split()) == EARLIER_WORDS
+    assert "note 1" not in earlier([(i, "Notes", "Plan", f"note {i}") for i in range(5)], 9, "Notes", "Plan")
+    screen = '<screen app="Notes" window="Plan &gt; Q3">\nPacking list\nfor Lisbon\n</screen>\n<vocabulary>Priya</vocabulary>\n'
+    c = clip("v", ["ask priya now", "ask prea now", "ask priya now"], screen, "", "")
+    assert variants(c) == {"ctx": screen, "blank": '<screen app="Notes" window="Plan &gt; Q3">\n\n</screen>\n<vocabulary>Priya</vocabulary>\n'}
+    c = clip("v", ["please ask priya about the trip now", "please ask prea about the trip now", "x"], screen, "", "", earlier="Booked <the> flights.")
+    assert variants(c) == {"ctx": screen, "earlier": screen + "<earlier>Booked &lt;the&gt; flights.</earlier>\n"}
+    assert variants(clip("v", ["a b", "a c", "a b"], None, "", "")) == {"ctx": EMPTY_CTX}
+
+    # the span report end to end: a noise-free fake LM reaches the span oracle; without scores every pick stays v2
+    cache = {}
+    for c in h + b:
+        if c["spans"]: cache[c["key"]] = {v: combo_score(c, lambda texts: [-4.0 * sum(w.endswith("x") for w in x.split()) for x in texts]) for v in variants(c)}
+    picks = lambda cs, L, m: [choice(c, combo_pick(sc, m)) if (sc := scored(c, L, "ctx")) else c["base"] for c in cs]
+    assert err(h, picks(h, cache, 1)) == err(h, [oracle_combo(c, c["ref"]) for c in h]) <= es and err(h, picks(h, {}, 0)) == e2
+    with contextlib.redirect_stdout(io.StringIO()) as out: span_report({"history": h, "bench": b}, {"base": lm}, cache, "base")
+    assert "span combo, ctx, m1" in out.getvalue() and "oracle: best span combination" in out.getvalue() and "== cost ==" in out.getvalue()
     print("selftest ok")
 
 def main():
@@ -807,6 +1032,9 @@ def main():
         if a.cmd == "prep": prep()
         elif a.cmd == "prep-synth": prep_synth()
         elif a.cmd == "lm": lm_run(a.name, a.budget)
+        elif a.cmd == "lm-combo": combo_run(a.name, a.budget)
+        elif a.cmd == "span-report":
+            span_report(load_sets(), {a.lm: A.load(A.cache_dir("picker") / f"lm-{a.lm}.json")}, A.load(A.cache_dir("picker") / f"lm-{a.lm}-combo.json"), a.lm)
         elif a.cmd == "replay-report": replay_report()
         elif a.cmd == "cleanup-report": cleanup_report()
         elif a.cmd == "report":
