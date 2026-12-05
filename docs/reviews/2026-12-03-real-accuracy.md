@@ -206,6 +206,37 @@ Nothing beats the LM pick on both sets. Logistic with confidence is 0.9 points b
 (8.7–10.5%) stays behind the shipped pick. The CTC score hurts when combined with the LM score; its values look
 low even on clean audio, so that conclusion holds for this implementation only.
 
+## Span combinations and more scorer context: null result
+
+Branch `pick-span` (068183a, `hyp_picker.py lm-combo` and `span-report`), 2026-12-05. Two ideas, offline, base scorer:
+choose per differing span among the recognizers so the result can mix them, by the whole sentence's log-probability;
+and give the scorer more context (up to 3 earlier dictations into the same app and window title within 30 minutes,
+60 words; screen text kept for dictations of 5 words or fewer).
+
+| | History silver errors (330 clips) | Real voice, boosted WER | Real voice, raw WER | Synthetic, raw WER |
+|---|---|---|---|---|
+| Always v2 | 218 | 11.1% | 15.2% | 13.7% |
+| Whole transcript, margin 1 | 122 | 7.8% | 12.3% | 12.4% |
+| Span combination, margin 1 | 127 | 7.2% | 10.9% | 11.6% |
+| Whole + earlier dictations, margin 1 | 122 | | | |
+| Span combination + earlier, margin 1 | 127 | | | |
+| Oracle, whole transcript | 85 | 6.8% | 10.4% | 11.6% |
+| Oracle, span combination | 82 | 6.2% | 9.4% | 11.2% |
+
+- Mixing has little headroom: a perfect span mixer beats a perfect whole-transcript picker by 3 silver errors and one
+  real-voice clip.
+- The span pick is 5 errors worse on silver and 1 to 2 clips better on each bench; every interval overlaps the whole
+  pick's. On history it has fewer words than v2 on 115 of 354 differing clips (total log-probability favours the
+  shorter option, and a quarter of spans have an empty one).
+- Earlier dictations change nothing (121–122 against 122–123). The screen text usually holds them already.
+- Screen text for short dictations: 124/123 without against 123/122 with, on the 47 short clips (16 with silver) whose
+  recorded prompt still has the screen. History stores the prompt as sent, so clips after #116 cannot be tested.
+- Noise floor: the same whole pick scored from the transcript's start instead of the first differing token moves boosted
+  real voice from 7.0% to 7.8% at margin 1 (2 clips).
+- Cost: median 2 texts a clip either way; the span pick's p90 is 6 to 9 texts against 3, up to 10 scoring calls.
+- The older `report` let the pick take a hypothesis with no words (14 history clips have one); the app drops those.
+  Silver errors are 123 either way.
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
