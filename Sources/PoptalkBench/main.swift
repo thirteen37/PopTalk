@@ -36,6 +36,7 @@ import PoptalkSpeech
 //   swift run PoptalkBench --compare a.json b.json
 //   PoptalkBench --record [--filter 's-*'] [--out bench/audio-real] [--redo]   (#99: read each case's script into the mic;
 //     see docs/real-voice-bench.md. Cases already recorded are skipped unless --redo.)
+//   PoptalkBench --vad LIST --out JSON   (#166: Silero VAD chunk probabilities per audio file; scripts/vad-history.zsh)
 Transcriber.quietLogs()
 let args = CommandLine.arguments
 func opt(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
@@ -60,6 +61,34 @@ if let i = args.firstIndex(of: "--compare") {
     print("a: \(args[i + 1])\n\(a.table())\n\nb: \(args[i + 2])\n\(b.table())\n")
     let lines = BenchReport.compare(a, b)
     print(lines.isEmpty ? "no per-case changes" : lines.joined(separator: "\n"))
+    exit(0)
+}
+
+// Silero VAD on saved audio (#166): `--vad LIST --out JSON`, LIST one audio path per line. Writes, per file stem,
+// 256 ms chunk probabilities and summaries (mode 600). Prints counts only: the audio is history.
+if let i = args.firstIndex(of: "--vad") {
+    guard i + 1 < args.count, let outPath = opt("--out") else { fail("usage: PoptalkBench --vad LIST --out JSON") }
+    let paths = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n").map(String.init)
+    let vad = try await VadManager()
+    var out: [String: Any] = [:], failures: [String: Int] = [:], total = 0.0
+    for p in paths {
+        do {
+            let samples = try Speech.load(URL(fileURLWithPath: p))
+            let results = try await vad.process(samples)
+            let probs = results.map { Double($0.probability) }
+            let segments = await vad.segmentSpeech(from: results, totalSamples: samples.count)
+            let dur = Double(samples.count) / Double(VadManager.sampleRate)
+            total += dur
+            out[URL(fileURLWithPath: p).deletingPathExtension().lastPathComponent] = [
+                "dur": dur, "maxProb": probs.max() ?? 0, "meanProb": probs.isEmpty ? 0 : probs.reduce(0, +) / Double(probs.count),
+                "speechChunks": probs.filter { $0 >= 0.5 }.count, "speechSec": segments.map(\.duration).reduce(0, +),
+                "probs": probs.map { Decimal(Int(($0 * 1000).rounded())) / 1000 },  // Decimal: JSON prints 0.072, not 0.07199…
+            ]
+        } catch { failures[String(describing: type(of: error)), default: 0] += 1 }
+    }
+    FileManager.default.createFile(atPath: outPath, contents: try JSONSerialization.data(withJSONObject: out, options: .sortedKeys),
+                                   attributes: [.posixPermissions: 0o600])
+    print("files \(paths.count), done \(out.count), failures \(failures), total \(String(format: "%.1f", total)) s")
     exit(0)
 }
 
