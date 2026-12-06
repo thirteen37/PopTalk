@@ -16,7 +16,7 @@ enum Settings {
             d.removeObject(forKey: "vocabularySync")
         }
         d.register(defaults: ModelSettings.defaults)
-        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault])
+        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault, AudioGate.skipSilentKey: true])
         ModelSettings.migrate(.standard)
     }
 
@@ -93,6 +93,7 @@ struct SettingsView: View {
     @State private var learnedTerms: [LearnedTerm] = []
     @AppStorage(DictationFeatures.Key.recaseTerms) private var recaseTerms = true
     @AppStorage(DictationFeatures.Key.skipGate) private var skipGate = false
+    @AppStorage(AudioGate.skipSilentKey) private var skipSilent = true
     @AppStorage(HypPick.Key.models) private var hypothesisPick = ""
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
@@ -279,6 +280,9 @@ struct SettingsView: View {
                 }
             }
             Section("Features") {
+                Toggle("Skip silent recordings", isOn: $skipSilent)
+                Text("Checks each recording for a voice before transcribing it, so silence doesn't come out as made-up words.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 // Only E2B fine-tunes (the default, #103, and local adapter folders) use it.
                 if provider == "mlx" && Pipeline.recasesTerms(mlxCleanupModel) {
                     Toggle("Fix screen-term casing before cleanup", isOn: $recaseTerms)

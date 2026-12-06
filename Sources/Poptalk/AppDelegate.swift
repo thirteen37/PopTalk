@@ -369,7 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
             do {
-                if picking {
+                if UserDefaults.standard.bool(forKey: AudioGate.skipSilentKey), await transcriber.isSilent(samples) {
+                    heard = .empty  // #167: ends as an empty transcript does
+                } else if picking {
                     let all = try await transcriber.transcribeAll(samples, boost: boost)
                     heard = all.heard
                     await prefill?.value  // the scores start from the prefix it stores

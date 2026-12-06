@@ -6,4 +6,15 @@ public enum AudioGate {
         let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
         return rms >= 0.003  // ponytail: fixed threshold; calibrate per mic if quiet speakers get dropped
     }
+
+    /// "Skip silent recordings" (Settings → Advanced, on by default; #167).
+    public static let skipSilentKey = "skipSilentRecordings"
+    /// #167: silent history clips peaked at 0.24–0.51, speech at 0.99–1.00.
+    public static let voiceThreshold: Float = 0.7
+
+    /// No Silero VAD chunk probability reaches `voiceThreshold`: the recognizers would only invent words (#167).
+    /// No chunks (the VAD failed) is not silent.
+    public static func isSilent(_ probabilities: [Float]) -> Bool {
+        probabilities.max().map { $0 < voiceThreshold } ?? false
+    }
 }

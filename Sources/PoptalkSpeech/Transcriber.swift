@@ -14,6 +14,8 @@ public struct Transcription: Sendable {
     public var confidence: Double = 0
     /// `raw`'s tokens (Apple's: words) with their audio times and confidences.
     public var tokens: [SpeechToken] = []
+    /// Nothing heard: a silent recording, skipped before the recognizers (#167).
+    public static let empty = Transcription(raw: "", text: "", asrSeconds: 0, rescoreSeconds: 0)
 }
 
 /// Parakeet TDT speech recognition with per-request CTC vocabulary boosting.
@@ -25,6 +27,8 @@ public actor Transcriber {
     /// The hypothesis pick's extra recognizers (#164), in the order given; none by default.
     private let extras: [Loaded]
     private let ctcModels: CtcModels
+    /// Silero VAD for `isSilent` (#167); nil when it couldn't load.
+    private let vad: VadManager?
     public private(set) var lastRescoreSeconds: Double = 0
 
     /// FluidAudio's model for a `ModelSettings.speechModels` id; nil for an unknown one.
@@ -62,6 +66,22 @@ public actor Transcriber {
         var extras: [Loaded] = []
         for e in extra { extras.append(try await Self.load(e)) }
         self.extras = extras
+        // #167: fail open; one chunk compiles the model now, not on the first dictation.
+        let vad = try? await VadManager()
+        _ = try? await vad?.process([Float](repeating: 0, count: VadManager.chunkSize))
+        self.vad = vad
+    }
+
+    /// Silero VAD over the whole recording (#167): true when no chunk reaches `AudioGate.voiceThreshold`. False when
+    /// the VAD didn't load or failed, so the recording is transcribed as before.
+    public func isSilent(_ samples: [Float]) async -> Bool {
+        let start = Date()
+        guard let probs = try? await vad?.process(samples).map(\.probability) else { return false }
+        let silent = AudioGate.isSilent(probs)
+        // Timing only (no text).
+        Logger(subsystem: "io.lyx.poptalk", category: "timing").info(
+            "vad \(Double(samples.count) / 16_000, format: .fixed(precision: 1))s audio: \(Date().timeIntervalSince(start) * 1000, format: .fixed(precision: 0))ms, max \(probs.max() ?? 0, format: .fixed(precision: 2))\(silent ? ", silent: skipped" : "", privacy: .public)")
+        return silent
     }
 
     private static func load(_ engine: Engine, progress: ProgressHandler? = nil) async throws -> Loaded {
