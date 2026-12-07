@@ -236,7 +236,8 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
         }
         if action == .correct || action == .replace || action == .edit {
-            guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit) else {
+            guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit),
+                  !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
             edit.text = text
@@ -456,6 +457,20 @@ extension Pipeline {
         let y = echo ? said.y : trimmedSpan(reply)
         guard word.firstMatch(in: selection, range: all) != nil, !y.isEmpty else { return nil }
         return word.stringByReplacingMatches(in: selection, range: all, withTemplate: NSRegularExpression.escapedTemplate(for: y))
+    }
+
+    /// #163: the reply is the whole selection plus a near-copy of it (E4B Clean "changing" a word the selection lacks
+    /// by appending an edited second copy). In words, any case: the selection's words appear in order, and of the
+    /// rest over 70% are the selection's and they hold over 70% of its distinct words. "Add a sentence …" passes: a
+    /// new sentence shares few words. Selections under 4 words never count.
+    static func doublesSelection(_ reply: String, selection: String) -> Bool {
+        let (sel, out) = (SpeechMetrics.words(selection), SpeechMetrics.words(reply))
+        guard sel.count >= 4, out.count > sel.count,
+              let i = (0...out.count - sel.count).first(where: { out[$0..<$0 + sel.count].elementsEqual(sel) })
+        else { return false }
+        let rest = out[..<i] + out[(i + sel.count)...]
+        let (shown, left) = (Set(sel), Set(rest))
+        return 10 * rest.count(where: shown.contains) > 7 * rest.count && 10 * shown.count(where: left.contains) > 7 * shown.count
     }
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers
