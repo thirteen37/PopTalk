@@ -14,7 +14,7 @@ extension Pipeline {
     /// is scored by its best similarity (edit distance, raw or on a consonant skeleton) to the selection, to the
     /// words just before the run, or to how the letters before it sound. The best suffix wins (ties: the longest)
     /// if it scores at least 0.6. "capital" uppercases the next letter (the rest lowercase); "all caps" uppercases
-    /// all; otherwise the word is capitalized ("Ajay").
+    /// all; otherwise the word is capitalized ("Ajay"). Nil on other casing words or a "capital" on the last letter.
     /// ponytail: string similarity, not phonetics; a misheard name that sounds alike but spells differently
     /// (e.g. "Kate" before "C A I T") still falls to the model. Use a phonetic key (Metaphone) if history shows it.
     public static func spelledWord(_ utterance: String, selection: String) -> String? {
@@ -27,7 +27,9 @@ extension Pipeline {
             capital.insert(marked, at: 0)
             i -= marked ? 2 : 1
         }
-        guard letters.count >= 3 else { return nil }
+        // #159: casing the rule doesn't model ("lowercase g", "…, capital S" after the spelling) goes to the model.
+        guard letters.count >= 3, capital.last == false,
+              !tokens.contains(where: ["lowercase", "lower", "small", "uppercase", "upper"].contains) else { return nil }
         let head = tokens[..<(i + 1)]
         let allCaps = head.suffix(2) == ["all", "caps"]
         let words = head.suffix(3).filter { !["all", "caps", "capital"].contains($0) }.map { $0.filter(\.isLetter) }
