@@ -63,7 +63,10 @@ extension SettingsTab {
 
 /// One Settings tab; `AppDelegate` hosts one per toolbar tab.
 struct SettingsView: View {
-    static let width: CGFloat = 500
+    /// All 8 toolbar tabs show from 510 (7 at 500, #168); the rest is margin.
+    static let width: CGFloat = 560
+    /// Content height cap for the form tabs: plus title bar and toolbar, fits a 1280×800 screen.
+    static let maxHeight: CGFloat = 600
     let tab: SettingsTab
     let status: StatusModel
     let store: VocabularyStore
@@ -877,8 +880,9 @@ private func historyStats(_ h: HistoryStore) async -> HistoryStore.Stats {
 }
 
 private extension View {
-    /// Fixed width, height of the content: the window (sized by preferredContentSize) follows tab and provider changes.
+    /// Fixed width, height of the content up to `maxHeight`, past which the form scrolls (#168): the window (sized by
+    /// preferredContentSize) follows tab and provider changes but stays on a laptop screen.
     func fitted() -> some View {
-        scrollDisabled(true).frame(width: SettingsView.width).fixedSize(horizontal: false, vertical: true)
+        frame(width: SettingsView.width).frame(maxHeight: SettingsView.maxHeight).fixedSize(horizontal: false, vertical: true)
     }
 }
