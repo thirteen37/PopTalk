@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.11,<3.13"
-# dependencies = ["numpy", "scikit-learn"]
+# dependencies = ["numpy", "scikit-learn", "num2words"]
 # ///
 """#164: can a small trained model pick the hypothesis better than the LM argmax? Offline experiment.
 
@@ -20,8 +20,13 @@ the history folder (asr-cache/picker/tok-*.json) keyed by a hash of the text; fe
   pick_model.py lm base|v7 [--budget 480]   training/.venv/bin/python (mlx-lm); resumable, rerun until "done"
   pick_model.py report [--lm base] [--seeds 10] [--old] [--labels]   --old: the models from before the confidence features;
       --labels: pick_label.py's hand labels (not skips) replace the history clips' silver references
+  pick_model.py voices [--lm base]   #166: more recognizers in the shipped pick, on the hand-labelled history clips (silver
+      dropped) and the real-voice bench (boosted); the new ones are PICK_RECS's beyond v2,v3,ultra,apple
+
+$PICK_RECS (comma separated, default v2,v3,ultra,apple): the recognizers loaded, as PoptalkBench ids; each needs its
+asr-cache files (asr_compare.py swift-hist / swift-bench). lm scores the texts of a recognizer added later.
 """
-import argparse, difflib, random, re, statistics, sys, time, traceback, warnings
+import argparse, difflib, os, random, re, statistics, sys, time, traceback, warnings
 from collections import Counter
 from pathlib import Path
 
@@ -30,7 +35,7 @@ import asr_compare as A
 import hyp_picker as H
 import pick_label as P
 
-RECS = ["v2", "v3", "ultra", "apple"]  # RECS[0] is the default
+RECS = os.environ.get("PICK_RECS", "v2,v3,ultra,apple").split(",")  # RECS[0] is the default; RECS[:3] the synthetic bench's
 BASE = ["is_v3", "is_ultra", "is_apple", "support", "v2_support", "lm_d", "lm_nc_d", "lm_mean_d", "lm_min_d", "lm_best", "lm_gap",
          "ed_v2", "ed_v2_rel", "centr_d", "sup_c", "sup_v", "len_d", "n_words", "num_d", "screen_d", "vocab_d",
          "n_other", "n_filler", "n_number", "char_dist"]
@@ -81,7 +86,7 @@ def load_sets():
 def lm_run(name, budget):
     path = A.cache_dir("picker") / f"tok-{name}.json"
     done = A.load(path)
-    todo = [c for cs in load_sets().values() for c in cs if c["key"] not in done and len({tuple(A.words(h)) for h in c["hyps"]}) > 1]
+    todo = lm_todo([c for cs in load_sets().values() for c in cs], done)
     if todo:
         score, start, errors = H.scorer(H.ADAPTER if name == "v7" else None), time.time(), Counter()
         for n, c in enumerate(todo):
@@ -90,16 +95,22 @@ def lm_run(name, budget):
             try:
                 nc = score(H.EMPTY_CTX, texts, tokens=True)
                 ctx = score(c["ctx"], texts, tokens=True) if c["ctx"] else nc
-                done[c["key"]] = {H.sha(t): {"nc": [round(x, 3) for x in a], "ctx": [round(x, 3) for x in b]} for t, a, b in zip(texts, nc, ctx)}
+                done[c["key"]] = {**done.get(c["key"], {}), **{H.sha(t): {"nc": [round(x, 3) for x in a], "ctx": [round(x, 3) for x in b]} for t, a, b in zip(texts, nc, ctx)}}
             except Exception as e:  # never the message
                 errors[type(e).__name__] += 1
-                done[c["key"]] = {}
+                done[c["key"]] = {**done.get(c["key"], {}), "error": type(e).__name__}
             if n % 20 == 19: A.save(path, done)
         A.save(path, done)
-        left = sum(c["key"] not in done for c in todo)
+        left = len(lm_todo(todo, done))
         print(f"lm {name}: {len(done)} clips cached, {left} left, errors {dict(errors)}, {time.time() - start:.0f}s, peak MLX {A.peak_gb():.1f} GB")
         print("done" if not left else "more left: rerun")
     else: print("done")
+
+def lm_todo(clips, done):
+    """Clips whose hypotheses differ and that have a text not yet scored; a recognizer added since gets its clips scored
+    again whole, in one call as before. Failed ones ({} or "error") are not retried."""
+    return [c for c in clips if len({tuple(A.words(h)) for h in c["hyps"]}) > 1 and (c["key"] not in done or
+            done[c["key"]] and "error" not in done[c["key"]] and any(H.sha(t) not in done[c["key"]] for t in c["hyps"]))]
 
 # ---- candidates and features ----
 
@@ -386,11 +397,67 @@ def report(sets, lm, seeds, configs=CONF):
         for name, cs in tests:
             if len(cs[0]["hyps"]) >= len(S): test_table(f"held out, {name}", hist, cs, min(seeds, 5), configs[:13])
 
+# ---- voices (#166) ----
+
+FILL = set("uh um er ah hmm mm".split())
+SHIPPED = ["v2", "v3", "ultra"]
+
+def spell(w):
+    """A word with digits as num2words says it, as A.words: 30pm -> thirty pm, 2nd -> second, 1999 -> nineteen ninety nine."""
+    from num2words import num2words
+    def say(m):  # ponytail: 4-digit 1100-2099 read as a year, no decimals or times; both sides get the same treatment
+        n = int(m[1])
+        s = num2words(n, to="ordinal") if m[2] else num2words(n, to="year") if len(m[1]) == 4 and 1100 <= n <= 2099 else num2words(n)
+        return f" {s.replace(' and ', ' ')} "
+    return A.words(re.sub(r"(\d+)(st|nd|rd|th)?", say, w))
+
+def norm(ws):
+    """Words as cleanup would leave them: digits spelled out, the fillers FILL dropped."""
+    return tuple(x for w in ws for x in (spell(w) if any(ch.isdigit() for ch in w) else (w,)) if x not in FILL)
+
+def voice_sets(new):
+    out = {"shipped v2+v3+ultra": SHIPPED, **{f"+{x}": SHIPPED + [x] for x in new}}
+    if len(new) > 1: out["+" + "+".join(new)] = SHIPPED + new
+    for x in new: out[f"{x} for v3"], out[f"{x} for ultra"] = ["v2", x, "ultra"], ["v2", "v3", x]
+    return out
+
+def voices(title, clips, lm, new):
+    """Each recognizer alone, then the shipped pick (LM argmax, margin 1) and the perfect pick over each set, raw and
+    normalised, on the clips with a reference. Returns {row: (raw errors, normalised errors)}."""
+    cs = [c for c in clips if c.get("ref") is not None]
+    refs = [(tuple(c["ref"]), norm(c["ref"])) for c in cs]
+    n, res = [sum(len(r[i]) for r in refs) for i in (0, 1)], {}
+    def row(label, outs, extra=""):  # outs: per clip (raw words, normalised words)
+        e = [(H.ed(r[0], o[0]), H.ed(r[1], o[1])) for r, o in zip(refs, outs)]
+        res[label] = tuple(sum(x[i] for x in e) for i in (0, 1))
+        print(f"{label:34} " + " ".join(f"{res[label][i]:5} {100 * res[label][i] / max(1, n[i]):6.2f} {sum(x[i] == 0 for x in e):4}" for i in (0, 1)) + extra)
+        return [x[1] for x in e]
+    print(f"\n{title}: {len(cs)} clips, {n[0]} reference words, {n[1]} normalised (digits spelled out, {'/'.join(sorted(FILL))} dropped "
+          "on both sides). errs, cWER% (all errors over all reference words), exa (clips exactly right): raw, then normalised")
+    print(f"{'':34} {'errs':>5} {'cWER%':>6} {'exa':>4} {'errs':>5} {'cWER%':>6} {'exa':>4}")
+    for j, r in enumerate(RECS): row(f"{r} alone", [(w, norm(w)) for c in cs for w in [tuple(A.words(c["hyps"][j]))]])
+    print(f"\npick: the shipped LM argmax, margin 1 nat; perfect: each clip's best candidate. vs shipped (same kind, normalised): "
+          "errors saved, clips better/worse, paired bootstrap 95% over clips; noLM: clips with LM scores missing (they keep v2)")
+    print(f"{'set':34} {'errs':>5} {'cWER%':>6} {'exa':>4} {'errs':>5} {'cWER%':>6} {'exa':>4} {'saved':>6} {'b/w':>7} {'95%':>13} {'noLM':>4}")
+    base = {}
+    for label, S in voice_sets(new).items():
+        prepare(cs, S, lm)
+        opts = [[c["d"]] + [k["w"] for k in c["cands"]] for c in cs]
+        for kind, outs in (("pick", [(w, norm(w)) for c in cs for w in [lm_pick(c, 1.0)]]),
+                           ("perfect", [(min(o, key=lambda w: H.ed(r[0], w)), min(map(norm, o), key=lambda w: H.ed(r[1], w))) for o, r in zip(opts, refs)])):
+            e = [H.ed(r[1], o[1]) for r, o in zip(refs, outs)]
+            d = [b - x for b, x in zip(base.setdefault(kind, e), e)]
+            lo, hi = boot(d, random.Random(0))
+            row(f"{label}, {kind}", outs, f" {sum(d):+6} {sum(x > 0 for x in d):3}/{sum(x < 0 for x in d):<3} [{lo:+5},{hi:+5}] "
+                                         f"{sum(c['lm_missing'] for c in cs) if kind == 'pick' else '':>4}")
+    return res
+
 # ---- selftest ----
 
 def selftest():
     """Invented clips: four recognizers garble words at different rates; the fourth is the worst but the fake LM likes
     its mistakes, so the LM argmax over-picks it and recognizer identity is worth learning."""
+    global RECS
     rng, crng = random.Random(2), random.Random(3)
     e = {"toks": [[" He", 0, 0.1, 0.9], ["llo", 0.1, 0.2, 0.5], [",", 0.2, 0.2, 0.99], ["▁wor", 0.3, 0.4, 0.8], ["ld", 0.4, 0.5, 0.7]]}
     assert word_conf(e, "Hello, world") == [(0.5, 0, 0.2), (0.7, 0.3, 0.5)]
@@ -434,6 +501,25 @@ def selftest():
     import contextlib, io
     with contextlib.redirect_stdout(io.StringIO()) as out: report({"history": h, "bench": b}, {**l1, **l2}, 2, CONF[:5])
     assert all(x in out.getvalue() for x in ("held out, bench", "lr, small+cf", RULES["cfr"], "calibration, bench", "cf_v2_diff_min")), out.getvalue()[-3000:]
+    # lm_todo: a recognizer added later gets its clip scored again; a failure is not retried
+    mk = lambda key, hs, ref=None: H.clip(key, hs, None, "", "", ref=ref)
+    done = {"t:1": {H.sha("a b"): {}, H.sha("a c"): {}}, "t:3": {}}
+    c1, c3 = mk("t:1", ["a b", "a c", "a d"]), mk("t:3", ["x", "y"])
+    assert lm_todo([mk("t:1", ["a b", "a c"]), mk("t:2", ["a b", "a  b"]), c3], done) == [] and lm_todo([c1, c3], done) == [c1]
+    done["t:1"]["error"] = "X"
+    assert lm_todo([c1], done) == []
+    # voices: a fifth recognizer, digits and fillers normalised away, an empty reference
+    assert norm(A.words("Meet at 3pm on the 2nd, um, in 1999 with 105")) == tuple("meet at three pm on the second in nineteen ninety nine with one hundred five".split())
+    old, RECS = RECS, RECS[:4] + ["new"]
+    try:
+        cs = [mk("h:1", ["the hat sat"] * 4 + ["The cat sat."], ("the", "cat", "sat")), mk("h:2", ["meet at three pm um"] * 3 + ["x", "meet at 3 pm"], ("meet", "at", "3", "pm")),
+              mk("h:3", [""] * 4 + ["uh"], ()), mk("h:4", ["a"] * 5)]
+        lm = {"h:1": {H.sha(t): {"nc": [x], "ctx": [x]} for t, x in (("the hat sat", -5.0), ("The cat sat.", -1.0))}}
+        with contextlib.redirect_stdout(io.StringIO()): r = voices("t", cs, lm, ["new"])
+    finally: RECS = old
+    assert (r["v2 alone"], r["apple alone"], r["new alone"]) == ((3, 1), (5, 5), (1, 0)), r
+    assert r["shipped v2+v3+ultra, pick"] == r["shipped v2+v3+ultra, perfect"] == (3, 1) and r["+new, pick"] == r["new for v3, pick"] == (2, 0), r
+    assert r["+new, perfect"] == (0, 0) and set(r) >= {"new for ultra, perfect"}, r
     print("selftest ok")
 
 def main():
@@ -454,6 +540,14 @@ def main():
             sets = load_sets()
             if a.labels: print(f"hand labels: {P.apply_labels(sets['history (raw)'])} history clips use one as the reference")
             report(sets, A.load(A.cache_dir("picker") / f"tok-{a.lm}.json"), a.seeds, CONFIGS if a.old else CONF)
+        elif a.cmd == "voices":
+            sets, lm = load_sets(), A.load(A.cache_dir("picker") / f"tok-{a.lm}.json")
+            hist, new = sets["history (raw)"], [r for r in RECS if r not in SHIPPED + ["apple"]]
+            for c in hist: c["ref"] = None  # hand labels only
+            labelled = sum("text" in r for r in P.load_labels(P.labels_path()).values())
+            print(f"recognizers {RECS}, new {new}; hand labels: {P.apply_labels(hist)} of {labelled} on clips every recognizer heard")
+            voices("history, hand-labelled", hist, lm, new)
+            voices("real-voice bench, boosted", sets["real voice (boosted)"], lm, new)
         else: p.error("unknown command")
     except Exception as e:  # never the message: it may quote a transcript
         sys.exit(f"error: {type(e).__name__} at lines {[f.lineno for f in traceback.extract_tb(e.__traceback__)]}")

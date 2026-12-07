@@ -37,6 +37,7 @@ public actor Transcriber {
         case "v2": .v2
         case "v3": .v3
         case "ultra": .ultra
+        case "bark3": .bark3  // offline pick experiments only (#166); not in ModelSettings.speechModels
         case "bark3Clean": .bark3Clean
         case "phonon2": .phonon2
         default: nil
