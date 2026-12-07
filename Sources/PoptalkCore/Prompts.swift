@@ -9,16 +9,19 @@ public struct ScreenSnapshot: Sendable, Equatable {
     public var text: String
     /// UTF-16 offset into `text` of the cursor, when known.
     public var cursorOffset: Int?
+    /// UTF-16 length of the focused field's own text, which opens `text` (nearby text follows it), when known.
+    public var fieldLength: Int?
     /// OCR'd window text, budgeted separately from `text` so a long field can't crowd it out.
     public var ocrText: String
 
     public init(appName: String = "", windowTitle: String = "", webDomain: String = "", text: String = "",
-                cursorOffset: Int? = nil, ocrText: String = "") {
+                cursorOffset: Int? = nil, fieldLength: Int? = nil, ocrText: String = "") {
         self.appName = appName
         self.windowTitle = windowTitle
         self.webDomain = webDomain
         self.text = text
         self.cursorOffset = cursorOffset
+        self.fieldLength = fieldLength
         self.ocrText = ocrText
     }
 

@@ -139,7 +139,7 @@ public struct Pipeline: Sendable {
             let transcript = Self.dictationPrepass(recased, off: off, cleanup: level)
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
-            let space = Self.leadingSpace(r.context)
+            func fit(_ s: String) -> String { Self.fitToCursor(s, r.context, transcript: r.transcript) }
             // Near misses count screen terms either way: the model still sees the screen.
             let gateStart = Date()
             let gate = !features.skipGate || verbatim ? nil
@@ -151,7 +151,7 @@ public struct Pipeline: Sendable {
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
                 return res
             }
-            if verbatim || gate.map({ $0.stop == nil }) == true { return result(.insert(space + transcript, label: "Dictated"), skippedLLM: true) }
+            if verbatim || gate.map({ $0.stop == nil }) == true { return result(.insert(fit(transcript), label: "Dictated"), skippedLLM: true) }
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
@@ -166,10 +166,10 @@ public struct Pipeline: Sendable {
                 }
             }
             catch is ModelLoading {
-                return result(.insert(space + transcript, label: "Dictated (raw) · model loading"), degraded: true)
+                return result(.insert(fit(transcript), label: "Dictated (raw) · model loading"), degraded: true)
             }
             catch { reply = nil }
-            guard let reply else { return result(.insert(space + transcript, label: "Dictated (raw)")) }
+            guard let reply else { return result(.insert(fit(transcript), label: "Dictated (raw)")) }
             var repaired: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
                 let next = step.run(out, transcript)
@@ -190,7 +190,7 @@ public struct Pipeline: Sendable {
                 fidelity = (score, Date().timeIntervalSince(start))
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
             }
-            var res = result(rejectedBy == nil ? .insert(space + cleaned, label: "Dictated") : .insert(space + transcript, label: "Dictated (raw)"))
+            var res = result(rejectedBy == nil ? .insert(fit(cleaned), label: "Dictated") : .insert(fit(transcript), label: "Dictated (raw)"))
             res.rejectedBy = rejectedBy
             res.repaired = repaired
             (res.fidelityScore, res.fidelitySeconds) = (fidelity?.score, fidelity?.seconds)
@@ -655,17 +655,24 @@ extension Pipeline {
         let out = output.drop(while: \.isWhitespace)
         let word = out.prefix(while: { $0.isLetter || "'’".contains($0) })
         guard word.lowercased() != cue.lowercased() else { return output }
+        return cue.prefix(1).uppercased() + cue.dropFirst().lowercased() + ", " + lowercasingFirstWord(out, unlessNamedIn: transcript)
+    }
+
+    /// `s` with its first word lowercased, unless it is "I" or an "I'" contraction, has more capitals (an acronym), or
+    /// `text` capitalizes it mid-sentence (a name).
+    static func lowercasingFirstWord(_ s: Substring, unlessNamedIn text: String) -> String {
+        let word = s.prefix(while: { $0.isLetter || "'’".contains($0) })
         func named() -> Bool {
-            transcript.ranges(of: word).contains { r in
-                let before = transcript[..<r.lowerBound]
-                guard transcript[r.upperBound...].first?.isLetter != true, before.last?.isLetter != true,
+            text.ranges(of: word).contains { r in
+                let before = text[..<r.lowerBound]
+                guard text[r.upperBound...].first?.isLetter != true, before.last?.isLetter != true,
                       let p = before.last(where: { !$0.isWhitespace }) else { return false }
                 return !".!?\n".contains(p)
             }
         }
         let keep = word.isEmpty || word == "I" || word.hasPrefix("I'") || word.hasPrefix("I’")
             || word.dropFirst().contains(where: \.isUppercase) || named()
-        return cue.prefix(1).uppercased() + cue.dropFirst().lowercased() + ", " + (keep ? String(out) : out.prefix(1).lowercased() + out.dropFirst())
+        return keep ? String(s) : s.prefix(1).lowercased() + s.dropFirst()
     }
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
@@ -699,5 +706,25 @@ extension Pipeline {
     static func leadingSpace(after prev: Character?) -> String {
         guard let prev else { return "" }
         return prev.isWhitespace || "([{\"'“‘".contains(prev) ? "" : " "
+    }
+
+    /// `s` as inserted at the cursor (#140): `leadingSpace`; its first word lowercased after a letter or comma (spaces
+    /// aside, not mid-word), as `lowercasingFirstWord` allows, names checked in `transcript` and on screen; and a space after it
+    /// when the field goes on with a letter or digit. Nothing without a cursor; no trailing space without the field's length.
+    /// ponytail: a name said only at the start and not on screen is lowercased; check vocabulary terms if that shows up.
+    static func fitToCursor(_ s: String, _ c: ScreenSnapshot, transcript: String) -> String {
+        let ns = c.text as NSString  // AX offsets are UTF-16
+        guard let at = c.cursorOffset, at >= 0, at <= ns.length else { return s }
+        let before = ns.substring(to: at), next = ns.substring(from: at).first
+        let prev = before.last { !$0.isWhitespace || $0.isNewline }
+        // A cursor inside a word ("re|ception") isn't a sentence going on.
+        let midWord = before.last?.isLetter == true && next?.isLetter == true
+        var out = !midWord && prev.map { $0.isLetter || $0 == "," } == true
+            ? lowercasingFirstWord(s[...], unlessNamedIn: transcript + "\n" + c.text) : s
+        if let end = c.fieldLength, at < min(end, ns.length), let next, next.isLetter || next.isNumber,
+           out.last?.isWhitespace == false {
+            out += " "
+        }
+        return leadingSpace(c) + out
     }
 }
