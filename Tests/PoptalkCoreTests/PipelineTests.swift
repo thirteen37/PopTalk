@@ -465,3 +465,36 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
     let r = await pipeline(reply: edit("correct", "list")).run(req("change menu to list", selection: sel))
     #expect(r.outcome == .replaceSelection("Café “Nord” opens at 9 — bring the list and the keys.", label: "Corrected"))
 }
+
+// #163: the reply is the whole selection, then a second copy with the "change" made up; keep the selection.
+private let ferry = "The ferry leaves the pier at a quarter to nine. Tickets are sold on board."
+private let ferryTwice = ferry + " The ferry leaves the pier at a quarter to nine on Sunday. Tickets are sold on board."
+
+@Test func selectionPlusEditedCopyPastesNothing() async {
+    let r = await pipeline(reply: edit("edit", ferryTwice)).run(req("Change Monday to Sunday.", selection: ferry))
+    #expect(r.outcome == .nothing)
+    #expect(r.modelAction == "edit")
+    let replaced = await pipeline(reply: edit("replace", ferryTwice)).run(req("Change Monday to Sunday.", selection: ferry))
+    #expect(replaced.outcome == .nothing)
+}
+
+@Test func selectionPlusNewSentenceIsKept() async {
+    let more = ferry + " Bikes ride free on weekday mornings."
+    let r = await pipeline(reply: edit("edit", more)).run(req("Add a sentence saying bikes ride free on weekday mornings.", selection: ferry))
+    #expect(r.outcome == .replaceSelection(more, label: "Edited"))
+}
+
+@Test func shortSelectionRepeatedIsKept() async {
+    let r = await pipeline(reply: edit("edit", "Sounds good. Sounds good!")).run(req("Say it twice.", selection: "Sounds good."))
+    #expect(r.outcome == .replaceSelection("Sounds good. Sounds good!", label: "Edited"))
+}
+
+@Test func doublesSelectionNeedsTheWholeSelectionAndANearCopy() {
+    #expect(Pipeline.doublesSelection(ferryTwice, selection: ferry))
+    #expect(Pipeline.doublesSelection(ferry + "\n\n" + ferry.uppercased(), selection: ferry))
+    #expect(!Pipeline.doublesSelection(ferry, selection: ferry))
+    // A copy that lost a word isn't the whole selection: nothing doubled.
+    #expect(!Pipeline.doublesSelection(ferryTwice.replacingOccurrences(of: "Tickets are sold", with: "Tickets sold"), selection: ferry))
+    // Extending with a sentence that reuses a few of the selection's words.
+    #expect(!Pipeline.doublesSelection(ferry + " The pier is closed on board days.", selection: ferry))
+}
