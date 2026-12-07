@@ -5,6 +5,7 @@
 # Run outside the sandbox, with no other GPU job.
 # Usage: scripts/replay-audio.zsh [--model ID] [--pick v3,ultra]... [--margin NATS] [--scorer adapter|base] [--limit N]
 #   --pick again for more pick sets, each replayed after pick off and named by its list (v3+ultra+apple); one is "on".
+#   The app's silence check (#167) is on; POPTALK_SKIP_SILENT=0 turns it off. Out rows it skipped have vadSkipped true.
 # Inputs and outputs are history content: they stay in the history folder's asr-cache/replay-audio/ (mode 700, gone
 # when history is wiped) and are never printed. Clips are scored against the Whisper and Qwen hypotheses that
 # training/asr_compare.py cached there. `training/hyp_picker.py replay-report` reads them again.

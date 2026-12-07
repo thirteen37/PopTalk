@@ -36,6 +36,7 @@ import PoptalkSpeech
 //   swift run PoptalkBench --compare a.json b.json
 //   PoptalkBench --record [--filter 's-*'] [--out bench/audio-real] [--redo]   (#99: read each case's script into the mic;
 //     see docs/real-voice-bench.md. Cases already recorded are skipped unless --redo.)
+//   PoptalkBench --vad LIST --out JSON   (#166: Silero VAD chunk probabilities per audio file; scripts/vad-history.zsh)
 Transcriber.quietLogs()
 let args = CommandLine.arguments
 func opt(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
@@ -60,6 +61,36 @@ if let i = args.firstIndex(of: "--compare") {
     print("a: \(args[i + 1])\n\(a.table())\n\nb: \(args[i + 2])\n\(b.table())\n")
     let lines = BenchReport.compare(a, b)
     print(lines.isEmpty ? "no per-case changes" : lines.joined(separator: "\n"))
+    exit(0)
+}
+
+// Silero VAD on saved audio (#166): `--vad LIST --out JSON`, LIST one audio path per line. Writes, per file stem,
+// 256 ms chunk probabilities and summaries, with the VAD's milliseconds (mode 600). Prints counts only: the audio is history.
+if let i = args.firstIndex(of: "--vad") {
+    guard i + 1 < args.count, let outPath = opt("--out") else { fail("usage: PoptalkBench --vad LIST --out JSON") }
+    let paths = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n").map(String.init)
+    let vad = try await VadManager()
+    var out: [String: Any] = [:], failures: [String: Int] = [:], total = 0.0
+    for p in paths {
+        do {
+            let samples = try Speech.load(URL(fileURLWithPath: p))
+            let start = Date()
+            let results = try await vad.process(samples)
+            let ms = Date().timeIntervalSince(start) * 1000  // #167: the app's added time per dictation
+            let probs = results.map { Double($0.probability) }
+            let segments = await vad.segmentSpeech(from: results, totalSamples: samples.count)
+            let dur = Double(samples.count) / Double(VadManager.sampleRate)
+            total += dur
+            out[URL(fileURLWithPath: p).deletingPathExtension().lastPathComponent] = [
+                "dur": dur, "ms": ms, "maxProb": probs.max() ?? 0, "meanProb": probs.isEmpty ? 0 : probs.reduce(0, +) / Double(probs.count),
+                "speechChunks": probs.filter { $0 >= 0.5 }.count, "speechSec": segments.map(\.duration).reduce(0, +),
+                "probs": probs.map { Decimal(Int(($0 * 1000).rounded())) / 1000 },  // Decimal: JSON prints 0.072, not 0.07199…
+            ]
+        } catch { failures[String(describing: type(of: error)), default: 0] += 1 }
+    }
+    FileManager.default.createFile(atPath: outPath, contents: try JSONSerialization.data(withJSONObject: out, options: .sortedKeys),
+                                   attributes: [.posixPermissions: 0o600])
+    print("files \(paths.count), done \(out.count), failures \(failures), total \(String(format: "%.1f", total)) s")
     exit(0)
 }
 
@@ -477,6 +508,8 @@ if args.contains("--pick-selfcheck") {
 //       with in's `boost` terms, then picked (--pick, as in the bench) and cleaned up; rows without the file are skipped. Out
 //       also gets transcript, asrSeconds, pipelineSeconds and with --pick candidates, distinct, picked, pickChanged,
 //       pickSeconds; `seconds` is then all of it. scripts/replay-audio.zsh runs it; out belongs in the history folder.)
+//       [--skip-silent off]   (#167: the app's silence check, on by default: a recording the VAD finds silent is an empty
+//       transcript, without the recognizers; out also gets vadSkipped. POPTALK_SKIP_SILENT=0 does the same, for the script.)
 // in: {id, transcript, app, window, ax, ocr, vocabulary: [String]} per line; out: {id, label, output, reply?, user?, rejectedBy?, repaired, seconds}
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
@@ -488,6 +521,7 @@ if let i = args.firstIndex(of: "--replay") {
         var fidelity: Double?, fidelityRejects: Bool?, fidelitySeconds: Double?
         var transcript: String?, asrSeconds: Double?, pipelineSeconds: Double?
         var candidates: Int?, distinct: Int?, picked: String?, pickChanged: Bool?, pickSeconds: Double?
+        var vadSkipped: Bool?
     }
     let fidelity = opt("--fidelity") ?? "on"
     guard ["on", "shadow", "off"].contains(fidelity) else { fail("--fidelity takes on, shadow or off") }
@@ -497,7 +531,8 @@ if let i = args.firstIndex(of: "--replay") {
         let complete = try await MLXProvider.make(preload: [model]).0
         for w in Prompts.warmup { _ = try? await complete(model, w, false, 60) }
         let audioDir = opt("--from-audio").map { URL(fileURLWithPath: $0) }
-        var transcriber: Transcriber?, noAudio = 0
+        var transcriber: Transcriber?, noAudio = 0, silent = 0
+        let skipSilent = opt("--skip-silent").map { $0 != "off" } ?? (ProcessInfo.processInfo.environment["POPTALK_SKIP_SILENT"] != "0")
         if audioDir != nil {
             guard let engine = Transcriber.engine(pickSpeechModel) else { fail("unknown --speech-model") }
             transcriber = try await Transcriber(engine, extra: pickEngines)
@@ -526,7 +561,7 @@ if let i = args.firstIndex(of: "--replay") {
             let (a, b) = p.dictationPrefix(context: context, cleanup: .clean)
             try? await MLXProvider.prefill(model, a, b)
             var t = Date()
-            var transcript = r.transcript, asrSeconds: Double?, picked: HypPicked?
+            var transcript = r.transcript, asrSeconds: Double?, picked: HypPicked?, vadSkipped: Bool?
             if let transcriber, let audioDir {
                 guard let name = r.audio, let samples = try? Speech.load(audioDir.appendingPathComponent(name)) else { noAudio += 1; try? FileManager.default.removeItem(at: dir); continue }
                 // History keeps the boost terms' texts; aliases as `boostTerms` adds them, and today's saved ones.
@@ -535,11 +570,17 @@ if let i = args.firstIndex(of: "--replay") {
                     return VocabTerm(text: b, aliases: known + Pipeline.boostAliases(b).filter { a in !known.contains { $0.lowercased() == a } })
                 }
                 t = Date()
-                let all = try await transcriber.transcribeAll(samples, boost: boost, concurrent: pickConcurrent)
-                (transcript, asrSeconds) = (all.heard.text, all.seconds)
-                if !pickModels.isEmpty {
-                    picked = await p.pickHypothesis(all.heard.text, alternates: all.alternates.map(\.text), context: context, margin: pickMargin, score: pickScore)
-                    transcript = picked!.text
+                vadSkipped = skipSilent ? await transcriber.isSilent(samples) : nil
+                if vadSkipped == true {
+                    (transcript, asrSeconds) = ("", Date().timeIntervalSince(t))
+                    silent += 1
+                } else {
+                    let all = try await transcriber.transcribeAll(samples, boost: boost, concurrent: pickConcurrent)
+                    (transcript, asrSeconds) = (all.heard.text, all.seconds)
+                    if !pickModels.isEmpty {
+                        picked = await p.pickHypothesis(all.heard.text, alternates: all.alternates.map(\.text), context: context, margin: pickMargin, score: pickScore)
+                        transcript = picked!.text
+                    }
                 }
             }
             let pipelineStart = Date()
@@ -558,13 +599,13 @@ if let i = args.firstIndex(of: "--replay") {
                         fidelitySeconds: res.fidelitySeconds,
                         transcript: asrSeconds == nil ? nil : transcript, asrSeconds: asrSeconds, pipelineSeconds: asrSeconds == nil ? nil : pipelineSeconds,
                         candidates: picked?.candidates, distinct: picked?.distinct, picked: picked.map { ([pickSpeechModel] + pickModels)[$0.index] },
-                        pickChanged: picked?.changed, pickSeconds: picked?.seconds)
+                        pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }
         try out.close()
         print(String(format: "done %d in %.0fs; footprint %d MB", lines.count, Date().timeIntervalSince(start), MLXProvider.footprintMB())
-              + (audioDir == nil ? "" : "; \(noAudio) skipped without audio"))
+              + (audioDir == nil ? "" : "; \(noAudio) skipped without audio; \(silent) silent" + (skipSilent ? "" : " (check off)")))
     } catch { fail(error) }
     exit(0)
 }

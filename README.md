@@ -54,7 +54,7 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 | Double tap | Undo |
 | Tap, then hold | Edit the last insert |
 
-- To dictate, hold right ⌥, talk and release. A tap shorter than 300 ms, or pressing another key while ⌥ is down, cancels. The tap length and the double-tap speed (0.4 s) are in Settings → Advanced. While you hold the key, the overlay shows the live transcript and, at each pause, the cleaned-up text.
+- To dictate, hold right ⌥, talk and release. A tap shorter than 300 ms, or pressing another key while ⌥ is down, cancels. The tap length and the double-tap speed (0.4 s) are in Settings → Advanced. While you hold the key, the overlay shows the live transcript and, at each pause, the cleaned-up text. A recording with no voice in it (a voice-activity check, Settings → Advanced → "Skip silent recordings") inserts nothing, instead of words the recogniser made up.
 - Hold Shift too, at any point before you release, to insert exactly what speech recognition heard, with no cleanup or formatting; over a selection it replaces it. The overlay says "Raw — no cleanup" while you hold, from the moment Shift goes down, and labels the result "Raw". Until your third raw dictation, recording shows a "⇧ hold for raw" reminder.
 - To edit, select text, hold right ⌥ and say what to do with it.
 - To edit what PopTalk just inserted, tap right ⌥, then press it again and hold: say the replacement, or what to change ("make that shorter"). It works while the text is as PopTalk left it (in a terminal: nothing typed since); otherwise the overlay says "Nothing to edit".

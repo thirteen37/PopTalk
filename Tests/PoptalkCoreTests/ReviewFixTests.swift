@@ -47,6 +47,15 @@ import Testing
     #expect(AudioGate.hasSpeech(tone))
 }
 
+// #167: no voice-activity chunk at 0.7 or above is a silent recording; no chunks at all (VAD failed) is not.
+@Test func voiceActivityGate() {
+    #expect(AudioGate.isSilent([0.24, 0.51, 0.1]))
+    #expect(AudioGate.isSilent([0.69]))
+    #expect(!AudioGate.isSilent([0.1, 0.7, 0.2]))
+    #expect(!AudioGate.isSilent([0.99]))
+    #expect(!AudioGate.isSilent([]))
+}
+
 // Review #7 + thinking models: never paste model chatter.
 private func dictate(_ reply: String, transcript: String = "send me the report", context: ScreenSnapshot = ScreenSnapshot()) async -> Outcome {
     let p = Pipeline(complete: { _, _, _, _ in reply },
