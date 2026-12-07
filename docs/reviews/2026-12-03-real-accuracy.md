@@ -237,11 +237,76 @@ and give the scorer more context (up to 3 earlier dictations into the same app a
 - The older `report` let the pick take a hypothesis with no words (14 history clips have one); the app drops those.
   Silver errors are 123 either way.
 
+## Hand labels (#166)
+
+From 2026-12-06 the user labelled disagreeing history clips with `training/pick_label.py` (334 usable labels on clips
+every recognizer heard, by the last run). Scores below are normalised: digits spelled out and fillers (uh, um, er, ah,
+hmm, mm) dropped on both sides, because cleanup handles both. On the labels, v2 has 447 errors, v3 434, ultra 411,
+apple 544; the shipped pick 331 and a perfect pick 207. After normalising, apple saves nothing on speech clips; its
+apparent wins were empty output on silent clips, number formatting and fillers.
+
+### Trained picker on hand labels: gains in cross-validation, losses on the bench
+
+`pick_model.py report --labels`, the same models and features as above, history cross-validated (5 folds × 10 seeds)
+and the 50 real-voice clips held out. Real voice here is mean WER per clip, boosted.
+
+| Picker | Labels CV errors, v2+v3+ultra | 95% vs shipped | Real voice | Labels CV, + apple | Real voice, + apple |
+|---|---|---|---|---|---|
+| LM argmax, margin 1 (shipped) | 320 | | 7.4% | 321 | 9.1% |
+| Logistic, small + confidence | 294.6 | −53.9 to −0.6 | 8.2% | 279.8 | 9.4% |
+| Gradient boosting, small + cf + CTC | 307.8 | −35.8 to +10.2 | 7.9% | 292.8 | 8.0% |
+| Random forest, all + confidence | 318.2 | −21.4 to +18.1 | 7.4% | 288.4 | 8.4% |
+| Oracle | 201 | | 6.3% | 153 | 6.3% |
+
+On raw labels (292 at the time) the best was logistic 312 against 327, interval −38 to +8. Logistic with confidence
+is the only result that clears zero on the labels, and it is 0.8 points worse on real voice. With apple every set is
+behind the shipped pick on real voice. Not adopted; a forward test (train on these labels, score on dictations
+labelled later) is the fair check.
+
+### Bark 3 and Phonon 2 as pick voices: not adopted
+
+FluidAudio's `bark-3.0` (from ultra), `bark-3.0-clean` and `phonon-2` (from v3), run through the same boost and base
+scorer (`PICK_RECS=… pick_model.py voices`, branch `pick-voices`). Normalised word errors:
+
+| Alone | v2 | v3 | ultra | apple | bark3 | bark3Clean | phonon2 |
+|---|---|---|---|---|---|---|---|
+| History, 334 labelled clips | 447 | 434 | **411** | 544 | 509 | 503 | 507 |
+| Real voice, boosted (50) | 62 | 67 | **61** | 100 | 80 | 80 | 74 |
+
+| Change to v2 + v3 + ultra, LM pick margin 1 | History errors (shipped 331) | 95% saved | Perfect pick (207) | Real voice (48) | 95% saved |
+|---|---|---|---|---|---|
+| + bark3 | 321 | −16 to +45 | 173 | 50 | −5 to 0 |
+| + phonon2 | 321 | −15 to +43 | 176 | 50 | −9 to +3 |
+| + bark3Clean | 344 | −46 to +25 | 176 | 50 | −9 to +3 |
+| + all three | 350 | −54 to +22 | 158 | 55 | −17 to 0 |
+| bark3 for v3 | 313 | −22 to +67 | 192 | 54 | −14 to −1 |
+| bark3 for ultra | 339 | −42 to +33 | 208 | 55 | −17 to −1 |
+| bark3Clean for ultra | 374 | −83 to −1 | 208 | 55 | −18 to +1 |
+
+Each new model is worse alone than the Parakeet it came from. Added, each raises the perfect-pick ceiling by 31–49
+errors on history, but the LM pick does not capture it: history moves within noise and real voice gets worse in every
+set. The branch keeps the tooling: the `bark3` recognizer id (not listed in Settings), `PICK_RECS`, a fix to LM
+re-scoring for newly added recognizers, and the `voices` report.
+
+### Silence check: shipped (#167)
+
+The labels showed apple's one real edge: it returns nothing on silent clips, where Parakeet hallucinates words.
+Silero VAD v6 (FluidAudio `VadManager`, Core ML, 1 MB, about 0.7 ms per second of audio) separates them: the
+highest 256 ms-chunk speech probability is 0.24–0.51 on the 12 labelled silent clips and 0.99 or above on all 283
+labelled speech clips. A threshold of 0.7 fires on 24 of 717 history recordings and none of the 50 real-voice or 226
+synthetic bench recordings.
+
+Replayed from audio (648 dictations, pick on), check on against off: 9 skipped as silent, empty outcomes 4 → 11, raw
+fallbacks 9 and timeouts 0 either way, silver errors unchanged (114), disagreement with Whisper and Qwen3-ASR on
+no-silver clips 21 words lower. Merged as Settings > Advanced > Features > "Skip silent recordings", on by default;
+`PoptalkBench --replay --from-audio` applies it (`--skip-silent off` to compare).
+
 ## Not done
 
 - No fine-tune, new cleanup model or decision head: the measurements say the cleanup stage owns about a quarter of the
   errors, and the speech stage most of the rest.
 - Candidates surveyed and left: `docs/reviews/2026-12-03-accuracy-candidates.md` (Gemma hearing the audio directly is
   the larger bet: +610 MB, an mlx-swift-lm change and a retrain).
-- Hand labels in place of the silver ones (#166): `training/pick_label.py` plays each disagreeing clip for the user to
-  mark; `pick_model.py report --labels` reads them.
+- A fine-tuned recognizer: about 65 minutes of history audio, half of it labelled, is too little, and Parakeet
+  training targets CUDA plus a Core ML conversion. Worth revisiting at 2–3 hours of verified audio.
+- A forward test of the trained picker on labels gathered after 2026-12-07.
