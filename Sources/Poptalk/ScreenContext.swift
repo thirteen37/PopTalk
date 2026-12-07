@@ -54,6 +54,7 @@ enum ScreenContext {
                 var r = CFRange()
                 if AXValueGetValue(range, .cfRange, &r) { snap.cursorOffset = r.location }
             }
+            snap.fieldLength = snap.text.utf16.count
         }
 
         let fieldChars = snap.text.count

@@ -88,7 +88,7 @@ private func dictate(_ reply: String, transcript: String = "send me the report",
 }
 
 @Test func dictationNoSpaceAfterWhitespaceOrBracket() async {
-    #expect(await dictate("Hi.", transcript: "hi", context: ScreenSnapshot(text: "Hello ", cursorOffset: 6)) == .insert("Hi.", label: "Dictated"))
+    #expect(await dictate("Hi.", transcript: "hi", context: ScreenSnapshot(text: "Hello. ", cursorOffset: 7)) == .insert("Hi.", label: "Dictated"))
     #expect(await dictate("Hi.", transcript: "hi", context: ScreenSnapshot(text: "(", cursorOffset: 1)) == .insert("Hi.", label: "Dictated"))
     #expect(await dictate("Hi.", transcript: "hi", context: ScreenSnapshot(text: "Hello")) == .insert("Hi.", label: "Dictated"))
 }
@@ -99,6 +99,61 @@ private func dictate(_ reply: String, transcript: String = "send me the report",
                      cleanupModel: "s", editModel: "b")
     let r = await p.run(Request(transcript: "hi", selection: nil, context: ScreenSnapshot(text: "Hello.", cursorOffset: 6)))
     #expect(r.outcome == .insert(" hi", label: "Dictated (raw)"))
+}
+
+// #140: an insert mid-sentence continues it; text after the cursor stays a word apart.
+private func fit(_ s: String, _ text: String, at: Int? = nil, field: Int? = nil, said: String = "") -> String {
+    Pipeline.fitToCursor(s, ScreenSnapshot(text: text, cursorOffset: at ?? text.utf16.count,
+                                           fieldLength: field ?? text.utf16.count), transcript: said)
+}
+
+@Test func insertLowercasesAfterLetterOrComma() {
+    #expect(fit("The team said yes.", "We talked to ") == "the team said yes.")
+    #expect(fit("The team said yes.", "We talked to") == " the team said yes.")
+    #expect(fit("Then we left.", "After lunch, ") == "then we left.")
+    #expect(fit("Then we left.", "After lunch,") == " then we left.")
+}
+
+@Test func insertKeepsCapitalAfterSentenceEnd() {
+    #expect(fit("Then we left.", "Lunch was late. ") == "Then we left.")
+    #expect(fit("Then we left.", "Lunch was late?") == " Then we left.")
+    #expect(fit("Then we left.", "Notes:\n") == "Then we left.")
+    #expect(fit("Then we left.", "") == "Then we left.")
+    #expect(fit("Then we left.", "reception", at: 2) == " Then we left. ")
+    #expect(Pipeline.fitToCursor("Then we left.", ScreenSnapshot(text: "We talked to "), transcript: "") == "Then we left.")
+}
+
+@Test func insertKeepsCapitalOfIAcronymOrName() {
+    #expect(fit("I think so.", "Well, ") == "I think so.")
+    #expect(fit("I'm in.", "Well, ") == "I'm in.")
+    #expect(fit("NASA called.", "and then ") == "NASA called.")
+    #expect(fit("Marta called.", "and then ", said: "Marta called and Marta left") == "Marta called.")
+    #expect(fit("Marta called.", "Ask Marta and then ") == "Marta called.")
+    #expect(fit("42 people came.", "and then ") == "42 people came.")
+}
+
+@Test func insertAddsSpaceBeforeFollowingText() {
+    #expect(fit("Hello there.", "Existing text", at: 0) == "Hello there. ")
+    #expect(fit("Maybe", "Call 5", at: 5) == "maybe ")
+    #expect(fit("Hello there. ", "Existing text", at: 0) == "Hello there. ")
+    #expect(fit("Hello there.", " Existing text", at: 0) == "Hello there.")
+    #expect(fit("Hello there", ". Existing", at: 0) == "Hello there")
+    #expect(fit("Hello 👋", "Wave 👋 back", at: 5) == "hello 👋")
+}
+
+@Test func insertAddsNoSpaceWithoutFollowingFieldText() {
+    #expect(fit("Hello there.", "Existing text.") == " Hello there.")
+    // Nearby text after an empty field isn't the field's.
+    #expect(fit("Hello there.", "Nearby text", at: 0, field: 0) == "Hello there.")
+    #expect(Pipeline.fitToCursor("Hello there.", ScreenSnapshot(text: "Existing text", cursorOffset: 0), transcript: "")
+        == "Hello there.")
+}
+
+@Test func dictationContinuesSentenceAtCursor() async {
+    let ctx = ScreenSnapshot(text: "We talked to  and left.", cursorOffset: 13, fieldLength: 23)
+    #expect(await dictate("The team.", transcript: "the team", context: ctx) == .insert("the team.", label: "Dictated"))
+    let mid = ScreenSnapshot(text: "We talked to,later", cursorOffset: 13, fieldLength: 18)
+    #expect(await dictate("The team.", transcript: "the team", context: mid) == .insert(" the team. ", label: "Dictated"))
 }
 
 // Hesitation sounds are never content: strip them even when the LLM is unavailable.
