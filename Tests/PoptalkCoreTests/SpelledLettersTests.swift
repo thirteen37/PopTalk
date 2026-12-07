@@ -30,3 +30,15 @@ func spelledLettersResolve(utterance: String, selection: String, word: String) a
 func nonSpellingsReachModel(utterance: String, selection: String) {
     #expect(Pipeline.spelledWord(utterance, selection: selection) == nil)
 }
+
+// #159: spellings with casing the rule doesn't model go to the model instead of a wrong word.
+@Test(arguments: [
+    ("should be capital P lowercase g, capital B O U N C E R", "pig bouncer"),  // was "gBouncer"
+    ("the name's Siobhan, S-I-O-B-H-A-N, capital S", "shivon"),  // was "siobhanS"
+    ("lowercase t o r v i k", "tor vick"),  // was "Torvik"
+    ("small k e l v a r", "kelvar"),
+    ("it's uppercase Q U O R A X", "quorax"),
+])
+func unmodeledCasingReachesModel(utterance: String, selection: String) {
+    #expect(Pipeline.spelledWord(utterance, selection: selection) == nil)
+}
