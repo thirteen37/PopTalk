@@ -189,9 +189,14 @@ public struct Pipeline: Sendable {
                    seconds: Date().timeIntervalSince(gateStart))
             // #170: after cleanup and its guards, before `fit`. Only a used cleanup reply reaches the model (`model`);
             // raw, Verbatim and skip-gate inserts get the code rules only.
+            // #182 step 7: one time budget for the model calls. Cleanup's allowance plus the format call's 30 ms per
+            // word, from the cleanup call on; the format call gets what is left, or is skipped under `formatFloor`.
+            var deadline: Date?
             func layout(_ s: String, model: Bool) async -> (String, FormatRun?) {
-                let (text, run) = await Self.format(s, style: r.format, keep: terms, model: model ? formatModel ?? cleanupModel : nil, call: formatComplete)
-                if let run { mark("format", text != s, seconds: run.messages == nil ? nil : run.seconds) }
+                let left = deadline?.timeIntervalSinceNow ?? .infinity
+                let (text, run) = await Self.format(s, style: r.format, keep: terms, model: model && left >= Self.formatFloor ? formatModel ?? cleanupModel : nil,
+                                                    call: formatComplete, budget: left)
+                if let run { mark("format", text != s, seconds: run.messages == nil ? nil : run.seconds, note: model && left < Self.formatFloor ? "budget" : nil) }
                 return (text, run)
             }
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
@@ -217,6 +222,7 @@ public struct Pipeline: Sendable {
             mark("shortScreen", words <= Self.shortDictationWords)
             let reply: String?
             let called = Date()
+            deadline = called + cleanupTimeout + 0.05 * Double(words)
             do {
                 reply = try await Self.$replyLimit.withValue(off.contains("length") ? nil : limit) {
                     try await complete(cleanupModel, messages, false, cleanupTimeout + 0.02 * Double(words))
