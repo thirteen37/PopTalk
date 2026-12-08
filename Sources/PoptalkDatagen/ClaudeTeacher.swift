@@ -90,13 +90,33 @@ func claudeRun(model: String) -> TeacherBatch.Run {
 }
 
 @MainActor func claudePipeline(_ items: [Item], model: String, emit: (PipelineOut) -> Void) async throws {
-    let cache = ReplyCache(dir: URL(fileURLWithPath: opt("--cache") ?? "training/out/claude-cache"))
-    let size = opt("--batch").flatMap(Int.init) ?? 25, jobs = opt("--jobs").flatMap(Int.init) ?? 4
-    var budget = opt("--max-batches").flatMap(Int.init)  // a dry run: at most this many calls in all
-    var outs: [String: PipelineOut] = [:]
     // --prompts default (#156): the prompts the adapters train and run on (Prompts.dictationSystem / editSystem), as
     // any non-E4B id gets them; E2B's id, so no adapter-only step (term recasing) runs that `render` doesn't. Else E4B's.
     let pipelineModel = opt("--prompts") == "default" ? ModelSettings.e2b : ModelSettings.e4b
+    try await claudeRounds(items, model: model, run: { try await runPipeline($0, model: pipelineModel, complete: $1) },
+                           unanswered: { PipelineOut(id: $0.id, label: "error", output: "no teacher reply") }, emit: emit)
+}
+
+/// `format` (#170): each item's `input` through `Pipeline.format` in its `style`, the model called at any length, with
+/// Claude's replies: the app's own format prompt and word check. `passed` nil: no reply.
+struct FormatOut: Encodable { var id, output: String; var reply: String?; var passed: Bool? }
+
+@MainActor func claudeFormat(_ items: [Item], model: String, emit: (FormatOut) -> Void) async throws {
+    try await claudeRounds(items, model: model, run: { it, complete in
+        let (text, run) = await Pipeline.format(it.input ?? "", style: it.style, keep: [], model: "teacher", call: complete, minWords: 0)
+        return FormatOut(id: it.id, output: text, reply: run?.reply, passed: run?.passed)
+    }, unanswered: { FormatOut(id: $0.id, output: "", passed: nil) }, emit: emit)
+}
+
+/// The teacher's rounds: run every item with replies from the cache; each model call an item still needs is a miss;
+/// answer the misses in batches into the cache; repeat until no misses, at most 5 rounds. Items never answered
+/// come out as `unanswered`.
+@MainActor func claudeRounds<O: Encodable>(_ items: [Item], model: String, run: (Item, @escaping Pipeline.Complete) async throws -> O,
+                                           unanswered: (Item) -> O, emit: (O) -> Void) async throws {
+    let cache = ReplyCache(dir: URL(fileURLWithPath: opt("--cache") ?? "training/out/claude-cache"))
+    let size = opt("--batch").flatMap(Int.init) ?? 25, jobs = opt("--jobs").flatMap(Int.init) ?? 4
+    var budget = opt("--max-batches").flatMap(Int.init)  // a dry run: at most this many calls in all
+    var outs: [String: O] = [:]
     for round in 1...5 {
         let misses = Misses()
         for it in items where outs[it.id] == nil {
@@ -108,7 +128,7 @@ func claudeRun(model: String) -> TeacherBatch.Run {
                 misses.add(c)
                 throw TeacherMiss()
             }
-            let out = try await runPipeline(it, model: pipelineModel, complete: complete)
+            let out = try await run(it, complete)
             if misses.count == before { outs[it.id] = out }
         }
         let todo = misses.all
@@ -120,5 +140,5 @@ func claudeRun(model: String) -> TeacherBatch.Run {
         FileHandle.standardError.write(Data(("round \(round): \(stats.calls) batch calls, \(stats.answered) replies, "
             + "\(stats.rejected) rejected, \(stats.malformed) malformed\n").utf8))
     }
-    for it in items { emit(outs[it.id] ?? PipelineOut(id: it.id, label: "error", output: "no teacher reply")) }
+    for it in items { emit(outs[it.id] ?? unanswered(it)) }
 }

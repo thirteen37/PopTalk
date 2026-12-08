@@ -10,6 +10,9 @@ public enum ModelSettings {
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
     /// The E4B fine-tune on all-Claude data (#156): fewer raw fallbacks than v7 on real history, slower.
     public static let e4bFineTune = "adapters/gemma-4-e4b-poptalk-clean-claude2"
+    /// The format fine-tune (#170), the default format model: a LoRA adapter on `e2b` shaped like `fineTune`'s, swapped
+    /// in for the cleanup model's own adapter for each format call (`MLXProvider.formatComplete(adapter:)`).
+    public static let formatFineTune = "adapters/gemma-4-e2b-poptalk-format1"
 
     /// `e2b` or `e4b` for that model at any MLX quant (`-4bit`, `-8bit`, `-bf16`, and the QAT builds
     /// `gemma-4-E2B-it-qat-4bit` etc.; #161), else nil: the quants share the text-only copy, the registry's settings
@@ -107,8 +110,10 @@ public enum ModelSettings {
 
     public struct Selection: Equatable, Sendable {
         public var provider: String, cleanupModel: String, editModel: String
-        /// The format step's model (#170, MLX only): nil, the cleanup model with its LoRA layers off.
+        /// The format step's model (#170, MLX only), loaded beside the others: nil, the cleanup model.
         public var formatModel: String?
+        /// The format step's LoRA adapter (#170), swapped in on the cleanup model: nil, its LoRA layers off.
+        public var formatAdapter: String?
         /// MLX models to load and keep warm, each once.
         public var mlxModels: [String] {
             guard provider == "mlx" else { return [] }
@@ -118,17 +123,19 @@ public enum ModelSettings {
         }
     }
 
-    /// The format model setting (#170): empty for the cleanup model's own base, else a model id (base E4B). Used only
-    /// with "Format for the app" on, so it loads nothing otherwise.
+    /// The format model setting (#170): unset or `formatFineTune` for the format fine-tune, empty for the cleanup
+    /// model's own base, else a model id (base E4B). Used only with "Format for the app" on, so it loads nothing otherwise.
     public static let formatModelKey = "mlxFormatModel"
 
     public static func selection(_ d: UserDefaults) -> Selection {
         let p = d.string(forKey: "provider") ?? "mlx"
         guard p != "apple" else { return Selection(provider: p, cleanupModel: "apple", editModel: "apple") }
         let prefix = p == "lmstudio" ? "lmstudio" : "mlx"
-        let format = d.string(forKey: formatModelKey).flatMap { p == "mlx" && AppFormat.enabled(d) && !$0.isEmpty ? $0 : nil }
+        let format = p == "mlx" && AppFormat.enabled(d) ? d.string(forKey: formatModelKey) ?? formatFineTune : ""
         return Selection(provider: prefix, cleanupModel: d.string(forKey: prefix + "CleanupModel") ?? "",
-                         editModel: d.string(forKey: prefix + "EditModel") ?? "", formatModel: format)
+                         editModel: d.string(forKey: prefix + "EditModel") ?? "",
+                         formatModel: ["", formatFineTune].contains(format) ? nil : format,
+                         formatAdapter: format == formatFineTune ? format : nil)
     }
 }
 

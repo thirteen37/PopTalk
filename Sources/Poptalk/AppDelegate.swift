@@ -468,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if models.provider == "mlx" {
             (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
             // #170: other providers get Chat's code rules only
-            (pipeline.formatComplete, pipeline.formatModel) = (MLXProvider.baseComplete, models.formatModel)
+            (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         }
         let id = UUID()
         // Before apply, which moves lastInsert to this request.
@@ -839,7 +839,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if fixed.models.provider == "mlx" {
             (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
             // #170: the preview shows the formatted text
-            (pipeline.formatComplete, pipeline.formatModel) = (MLXProvider.baseComplete, fixed.models.formatModel)
+            (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
+                                                                 fixed.models.formatModel)
         }
         let task = Task { [weak self] () -> PipelineResult? in
             let r = await LivePreview.$speculative.withValue(true) { await pipeline.run(request) }

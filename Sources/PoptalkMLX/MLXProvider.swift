@@ -14,12 +14,12 @@ import Tokenizers
 public enum MLXProvider {
     actor Models {
         typealias Load = (task: Task<ModelContainer, Error>, prefixes: PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider,
-                          base: PrefixCache)
+                          side: SideCaches)
         /// Each load gets its own prefix caches (#42), so a reload starts empty and a request still running on an
         /// unloaded model only fills a cache nothing reads. `scores`: the yes/no checks' (`yesNoScore`), apart so their
         /// prompts never push a dictation's out of the recent ones its snapshots are found from. `gate`: keeps decisions off
-        /// its generations (#75). `decider`: the decisions' own state, on base weights (#75). `base`: `baseComplete`'s
-        /// (#170), whose KV is the base weights' and must never meet the adapter's.
+        /// its generations (#75). `decider`: the decisions' own state, on base weights (#75). `side`: the format step's
+        /// (#170), one cache per weights it runs with (LoRA off, or a format adapter), whose KV must never meet another's.
         var loaded: [String: Load] = [:]
         /// `download` (fraction done) only reaches the first caller for `id`; later callers share its load.
         func get(_ id: String, download: (@Sendable (Double) -> Void)? = nil) -> Load {
@@ -45,14 +45,14 @@ public enum MLXProvider {
                 }
                 return container
             }
-            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8), GenerationGate(), Decider(), PrefixCache(minReuse: 64, minGain: 8))
+            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8), GenerationGate(), Decider(), SideCaches())
             return loaded[id]!
         }
         /// A failed load is forgotten so the next request retries it.
         func container(_ id: String, download: (@Sendable (Double) -> Void)? = nil) async throws
-            -> (ModelContainer, PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider, base: PrefixCache) {
+            -> (ModelContainer, PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider, side: SideCaches) {
             let l = get(id, download: download)
-            do { return (try await l.task.value, l.prefixes, l.scores, l.gate, l.decider, l.base) } catch { loaded[id] = nil; throw error }
+            do { return (try await l.task.value, l.prefixes, l.scores, l.gate, l.decider, l.side) } catch { loaded[id] = nil; throw error }
         }
         func keepOnly(_ ids: Set<String>) {
             for (id, l) in loaded where !ids.contains(id) { l.task.cancel(); loaded[id] = nil }
@@ -224,15 +224,25 @@ public enum MLXProvider {
         }
     }
 
-    /// The format step's call (#170, `Pipeline.formatComplete`): a generation on `model` with its LoRA layers off, so
-    /// an adapter model runs as its base. The whole generation runs inside one `container.perform`, LoRA off, under the
-    /// gate's `exclusive` (#75): no token loop of `complete` overlaps it, and no other model work sees the layers off.
-    /// Its prompt prefix comes from and goes to the load's `base` cache only: KV stored with the adapter on never
-    /// starts a base call, nor the other way round. Stops at `timeout` (throws), at `Pipeline.replyLimit`, or when the
-    /// calling task is cancelled (throws).
-    public static let baseComplete: Pipeline.Complete = { model, messages, _, timeout in
+    /// The format step's call (#170, `Pipeline.formatComplete`) with `model`'s LoRA layers off, so an adapter model runs
+    /// as its base: `formatComplete(adapter: nil)`.
+    public static let baseComplete = formatComplete(adapter: nil)
+
+    /// The format step's call (#170, `Pipeline.formatComplete`), on `model` (the cleanup model): with `adapter` nil, a
+    /// generation with its LoRA layers off; with a format LoRA adapter's id (`ModelSettings.formatFineTune`, looked up
+    /// like a model id), one with that adapter in place of `model`'s own (same base, rank, keys and layers:
+    /// `swapAdapters`), put back after; with LoRA off, as for nil, when the adapter is missing or doesn't fit `model`
+    /// (logged). The whole generation runs
+    /// inside one `container.perform` under the gate's `exclusive` (#75): no token loop of `complete` overlaps it, and no
+    /// other model work sees the layers off or swapped, so the cleanup prefix caches stay valid. Its prompt prefix
+    /// comes from and goes to its own `side` cache only. Stops at `timeout` (throws), at `Pipeline.replyLimit`, or when
+    /// the calling task is cancelled (throws).
+    public static func formatComplete(adapter: String?) -> Pipeline.Complete {
+        { model, messages, _, timeout in
         let deadline = Date().addingTimeInterval(timeout)
-        let (container, _, _, gate, _, base) = try await models.container(model)
+        let (container, _, _, gate, _, side) = try await models.container(model)
+        let swap: AdapterSwap? = if let adapter { await swapAdapters(model, to: adapter) } else { nil }
+        let base = side(swap == nil ? "base" : adapter!)
         let name = (model as NSString).lastPathComponent
         let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
         let (plan, entry, shared) = base.plan(tokens, enabled: PrefixCache.enabled, speculative: LivePreview.speculative)
@@ -241,9 +251,15 @@ public enum MLXProvider {
         let start = Date()
         let (reply, generated, stop) = try await gate.exclusive {
             try await container.perform { context in
-                let lora = context.model.namedModules().compactMap { $0.1 as? any LoRALayer }
+                var swapped = 0.0
+                let lora = swap == nil ? context.model.namedModules().compactMap { $0.1 as? any LoRALayer } : []
                 for l in lora { l.loraEnabled = false }
-                defer { for l in lora { l.loraEnabled = true } }
+                if let swap { swapped = try swap.apply(context.model) }
+                defer {
+                    for l in lora { l.loraEnabled = true }
+                    if let swap { swapped += swap.restore(context.model) }
+                    if swap != nil { timing.info("llm format adapter swaps \(Int(swapped * 1000)) ms") }
+                }
                 let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0)
                 let lm = LMInput(tokens: MLXArray(tokens.map(Int32.init)))
                 let (cache, from) = try prefilled(lm, tokens, plan, entry, base, parameters, context, name)
@@ -267,10 +283,65 @@ public enum MLXProvider {
                 return (context.tokenizer.decode(tokenIds: ids, skipSpecialTokens: true), ids.count, stop)
             }
         }
-        timing.info("llm \(name, privacy: .public) base format prompt \(tokens.count) tok, \(plan.keep) reused, gen \(generated) tok, \(Int(Date().timeIntervalSince(start) * 1000)) ms, stop \(stop, privacy: .public)")
+        timing.info("llm \(name, privacy: .public) \(swap == nil ? "base" : "adapter", privacy: .public) format prompt \(tokens.count) tok, \(plan.keep) reused, gen \(generated) tok, \(Int(Date().timeIntervalSince(start) * 1000)) ms, stop \(stop, privacy: .public)")
         if stop == "timeout" { throw LLMError(description: "mlx: timed out after \(timeout)s") }
         if stop == "cancelled" { throw CancellationError() }
         return reply
+        }
+    }
+
+    /// A format adapter in place of a model's own LoRA adapter, and back (#170). Both stay resident (`adapters`).
+    /// On an adapter model only the LoRA weights change: `update(parameters:)` points the model's LoRA layers at the
+    /// other adapter's `lora_a`/`lora_b` arrays, with no module replaced (`swapAdapters` checks both have one shape).
+    /// mlx-swift-lm's `load`/`unload(adapter:)` rebuild every adapted layer instead (new modules, each drawing fresh
+    /// random LoRA arrays from the global key, back in training mode), twice per call; the format bench ran slower and
+    /// slower with that.
+    /// On a plain base the format adapter's layers are added for the call and taken out after.
+    struct AdapterSwap: @unchecked Sendable {
+        let own: LoRAContainer?, format: LoRAContainer
+        /// Seconds taken.
+        func apply(_ model: some LanguageModel) throws -> Double {
+            let t = Date()
+            if own != nil { try model.update(parameters: format.parameters, verify: [.noUnusedKeys, .shapeMismatch]) }
+            else { try model.load(adapter: format) }
+            return Date().timeIntervalSince(t)
+        }
+        func restore(_ model: some LanguageModel) -> Double {
+            let t = Date()
+            if let own {
+                do { try model.update(parameters: own.parameters, verify: [.noUnusedKeys, .shapeMismatch]) }
+                catch { timing.error("llm format: own adapter not restored: \(error)") }
+            } else {
+                model.unload(adapter: format)
+            }
+            return Date().timeIntervalSince(t)
+        }
+    }
+
+    /// The swap for `model` (an adapter model, or a plain base) to the format adapter `id`; nil, logged, when `id`
+    /// isn't an adapter here, its base isn't `model`'s, or (on an adapter model) its layers, rank, scale or keys differ
+    /// from `model`'s adapter: the caller runs `model` with LoRA off instead.
+    static func swapAdapters(_ model: String, to id: String) async -> AdapterSwap? {
+        do {
+            guard let (formatBase, dir) = ModelSettings.adapter(id, roots: roots) else { throw LLMError(description: "not found") }
+            let own = ModelSettings.adapter(model, roots: roots)
+            let base = own?.base ?? model
+            guard (ModelSettings.family(formatBase) ?? formatBase) == (ModelSettings.family(base) ?? base) else {
+                throw LLMError(description: "its base \(formatBase) isn't \(base)")
+            }
+            let format = try await adapters.get(dir)
+            guard let own else { return AdapterSwap(own: nil, format: format) }
+            let ownAdapter = try await adapters.get(own.dir)
+            let (a, b) = (ownAdapter.configuration, format.configuration)
+            guard a.numLayers == b.numLayers, a.fineTuneType == b.fineTuneType, a.loraParameters.rank == b.loraParameters.rank,
+                  a.loraParameters.scale == b.loraParameters.scale, a.loraParameters.keys == b.loraParameters.keys else {
+                throw LLMError(description: "its layers, rank, scale or keys differ")
+            }
+            return AdapterSwap(own: ownAdapter, format: format)
+        } catch {
+            timing.error("llm format adapter \(id, privacy: .public) not used on \(model, privacy: .public): \(String(describing: error), privacy: .public); LoRA off")
+            return nil
+        }
     }
 
     /// The hold's prefill (#139): prefills and stores the prefix the chats `a` and `b` share (`Pipeline.dictationPrefix`:
@@ -505,6 +576,21 @@ public enum MLXProvider {
 /// Prompt-prefix KV snapshots for one loaded model (#42): caches each holding exactly a token prefix that recent
 /// prompts repeat (a kind's system prompt, unchanged screen context), so a prompt starting with it skips that much
 /// prefill. One per load: unloading or reloading the model drops them.
+/// The format step's prefix caches (#170), one per weights a format call runs with ("base": LoRA off; else a format
+/// adapter's path), so KV from one never starts a call on another.
+final class SideCaches: @unchecked Sendable {
+    private let lock = NSLock()
+    private var caches: [String: PrefixCache] = [:]
+    func callAsFunction(_ key: String) -> PrefixCache {
+        lock.withLock {
+            if let c = caches[key] { return c }
+            let c = PrefixCache(minReuse: 64, minGain: 8)
+            caches[key] = c
+            return c
+        }
+    }
+}
+
 final class PrefixCache: @unchecked Sendable {
     /// `maxTrim`: how many trailing tokens every layer can drop exactly (a sliding window that has wrapped can't).
     struct Entry: @unchecked Sendable { let tokens: [Int]; let cache: [KVCache]; let maxTrim: Int }

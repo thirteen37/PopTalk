@@ -116,5 +116,5 @@ d.jsonl chat 1 0 0 0 0 0 0
 d.jsonl email 3 3 1 1 1 1200 3500
 d.jsonl prompt 1 0 0 0 0 0 0
 EOF
-[[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on or off" ]]
+[[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on, off, base or e4b" ]]
 print "replay: ok"

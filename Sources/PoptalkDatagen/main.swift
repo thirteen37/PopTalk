@@ -22,6 +22,13 @@ import PoptalkSpeech
 //       The app's Pipeline end to end with the model's own prompts (E4B: its dictation prompt, D, and edit prompt) and
 //       guards; `rejectedBy` names the guard that made a dictation reply a raw fallback (E2B v6 teacher, #103).
 //       `cleanup` dictates at that level (#96): the tag, and for E4B Prompts.e4bLevelRules; clean or absent is as before.
+//   format-styles             (no stdin) → the built-in format styles, {id, name, prompt} per line (#170)
+//   format --model claude-cli:MODEL [--cache DIR] [--batch 25] [--jobs 4] [--max-batches N]
+//       {id, style: {id, name, prompt}, input} → {id, output, reply?, passed?}: `input` through the app's
+//       Pipeline.format in `style` at any length, Claude answering in batches (ClaudeTeacher.swift); `passed`: the
+//       word check (`Pipeline.formatKeepsWords`) on the reply, nil when none came.
+//   render-format             {id, style, input, target?} → {id, messages}: the app's format chat (Prompts.format)
+//       plus `target` as the assistant turn (#170).
 // `context` is {appName?, windowTitle?, text?, cursorOffset?, ocrText?}, mirroring ScreenSnapshot.
 Transcriber.quietLogs()
 let args = CommandLine.arguments
@@ -48,6 +55,8 @@ struct Item: Codable {
     var voice: String?
     var rate: Int?
     var messages: [ChatMessage]?
+    var style: AppFormatStyle?
+    var input: String?
 }
 
 let enc = JSONEncoder()
@@ -85,6 +94,11 @@ func emit(_ obj: some Encodable) {
     FileHandle.standardOutput.write(d + Data("\n".utf8))
 }
 
+if args.dropFirst().first == "format-styles" {
+    for s in AppFormatStyle.builtIn { emit(s) }
+    exit(0)
+}
+
 if args.dropFirst().first == "decisions" {
     do { try await decisions() } catch { fail(error) }
     exit(0)
@@ -112,6 +126,19 @@ case "render":
         if let t = it.target { m.append(ChatMessage(role: "assistant", content: isEdit ? t : Pipeline.correctSmallNumbers(Pipeline.spokenNumbers(t)))) }
         emit(Out(id: it.id, messages: m))
     }
+
+case "render-format":
+    struct Out: Encodable { var id: String; var messages: [ChatMessage] }
+    for it in items {
+        guard let style = it.style, let input = it.input else { fail("\(it.id): render-format needs style and input") }
+        var m = Prompts.format(style, text: input)
+        if let t = it.target { m.append(ChatMessage(role: "assistant", content: t)) }
+        emit(Out(id: it.id, messages: m))
+    }
+
+case "format":
+    guard let model = opt("--model"), model.hasPrefix("claude-cli:") else { fail("format needs --model claude-cli:MODEL") }
+    do { try await claudeFormat(items, model: String(model.dropFirst("claude-cli:".count)), emit: emit) } catch { fail(error) }
 
 case "transcribe":
     struct Out: Encodable { var id: String; var raw: String; var boosted: String }
@@ -157,5 +184,5 @@ case "pipeline":
     } catch { fail(error) }
 
 default:
-    fail("usage: PoptalkDatagen render|transcribe|teach|pipeline|decisions [--model ID] [--cache DIR] < in.jsonl > out.jsonl")
+    fail("usage: PoptalkDatagen render|render-format|transcribe|teach|pipeline|format|format-styles|decisions [--model ID] [--cache DIR] < in.jsonl > out.jsonl")
 }
