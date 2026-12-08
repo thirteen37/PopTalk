@@ -213,7 +213,7 @@ extension Pipeline {
         "eight": "8", "nine": "9"]
 
     /// Nouns that make a preceding "N second" a duration, not an ordinal.
-    private static let durations: Set<String> = [
+    static let durations: Set<String> = [
         "delay", "timeout", "wait", "pause", "break", "interval", "gap", "lag", "window", "countdown", "cooldown",
         "limit", "mark", "clip", "video", "ad", "spot", "segment", "rule", "sleep", "nap", "buffer", "grace", "warning"]
 
