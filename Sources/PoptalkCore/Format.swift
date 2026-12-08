@@ -176,7 +176,9 @@ extension Pipeline {
     /// "6"; "twenty one", "21"; "05", "5"), an ordinal ("third", "3rd" → "3th"), a month or weekday and its short form
     /// ("Dec", "Tues" → "december", "tuesday"), and am/pm however written ("7pm", "7 p.m." → "7", "pm"). Number words
     /// that aren't one number ("seven thirty") count word by word, so "7:30" matches. A merged word keeps the first
-    /// one's breaks. "second" reads as "2nd"; "mar", "sat", "sun" and "wed" as the month and days.
+    /// one's breaks. "second" reads as "2nd" (not after "a"; after a tens word, "twenty-second", as part of the number
+    /// unless a duration); "mar", "sat", "sun" and "wed" as the month and days. A "00" after a number is dropped
+    /// ("6:00", "$5.00"), and a day right after a month loses its ordinal mark ("Feb 28th" → "february", "28"), #191.
     static func canonical(_ ws: [LaidWord]) -> [LaidWord] {
         var out: [LaidWord] = [], i = 0
         func joins(_ k: Int) -> Bool { k < ws.count && ws[k].breaks == 0 && !ws[k].item }
@@ -184,32 +186,42 @@ extension Pipeline {
         while i < ws.count {
             let w = ws[i].word
             if let m = w.wholeMatch(of: /(\d+)(st|nd|rd|th|am|pm)?/), let n = Int(m.1) {
-                let suffix = m.2.map(String.init)
-                emit(suffix.map { ["am", "pm"].contains($0) ? "\(n)" : "\(n)th" } ?? "\(n)", from: i)
+                let suffix = m.2.map(String.init), time = suffix.map { ["am", "pm"].contains($0) } ?? true
+                // ":00" or ".00" after a number ("6:00", "$5.00") reads as the number alone.
+                let zeros = m.1 == "00" && time && joins(i) && out.last?.word.allSatisfy(\.isNumber) == true
+                if !zeros { emit(suffix.map { ["am", "pm"].contains($0) ? "\(n)" : "\(n)th" } ?? "\(n)", from: i) }
                 if let suffix, ["am", "pm"].contains(suffix) { emit(suffix, from: i) }
                 i += 1
             } else if isNumberWord(w) {
                 var j = i + 1
                 while joins(j), isNumberWord(ws[j].word) { j += 1 }
+                // "twenty second" is 22nd, but not "a thirty second …" or "thirty second clip" (a duration).
+                if joins(j), ws[j].word == "second", let t = number[ws[j - 1].word], t.kind == .tens, !t.ordinal,
+                   i == 0 || !["a", "an"].contains(ws[i - 1].word), !(joins(j + 1) && durations.contains(ws[j + 1].word)) { j += 1 }
                 let run = ws[i..<j].map(\.word)
                 if let (n, ordinal) = parse(run) { emit(ordinal ? "\(n)th" : "\(n)", from: i) }
-                else { for k in i..<j { let (n, ordinal) = number[ws[k].word].map { ($0.value, $0.ordinal) }!; emit(ordinal ? "\(n)th" : "\(n)", from: k) } }
+                else { for k in i..<j { let (n, ordinal) = number[ws[k].word].map { ($0.value, $0.ordinal) } ?? (2, true); emit(ordinal ? "\(n)th" : "\(n)", from: k) } }
                 i = j
             } else if ["a", "p"].contains(w), joins(i + 1), ws[i + 1].word == "m", out.last?.word.first?.isNumber == true {
                 emit(w + "m", from: i)
                 i += 2
             } else {
-                emit(calendar[w] ?? w, from: i)
+                emit(w == "second" && out.last?.word == "a" ? w : calendar[w] ?? w, from: i)  // "a second": the unit
                 i += 1
             }
+        }
+        // A day right after a month drops its ordinal mark: "Feb 28th" and "Feb 28" are one date ("came 3rd" isn't "came 3").
+        for k in out.indices.dropFirst() where months.contains(out[k - 1].word) {
+            if let m = out[k].word.wholeMatch(of: /(\d+)th/) { out[k].word = String(m.1) }
         }
         return out
     }
 
+    static let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
     /// Months and weekdays by their full and short names, lowercased.
     static let calendar: [String: String] = {
         var d: [String: String] = [:]
-        let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
         for m in months { d[m] = m; d[String(m.prefix(3))] = m }
         d["sept"] = "september"
         d["second"] = "2th"  // the ordinal; `number` leaves it out, being a unit of time too
