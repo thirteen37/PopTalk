@@ -70,8 +70,10 @@ stateDiagram-v2
 
     [*] --> Idle
     Idle --> Arming: right ⌥ down
-    Arming --> Idle: released, or another key, cancels; a lone tap accepts a showing offer 0.4 s later, a second tap within 0.4 s undoes a showing outcome
-    Arming --> Recording: still held at 300 ms (right after a tap: an edit of the last insert)
+    Arming --> Idle: released, or another key, cancels
+    Arming --> Idle: a lone tap accepts a showing offer 0.4 s later
+    Arming --> Idle: a second tap within 0.4 s undoes a showing outcome
+    Arming --> Recording: still held at 300 ms (right after a tap, an edit of the last insert)
     Arming --> Notice: right after a tap, still held, nothing to edit
     Arming --> Notice: speech model loading
     Recording --> Idle: another key, cancels
