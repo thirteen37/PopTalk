@@ -101,7 +101,7 @@ struct SettingsView: View {
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
     @AppStorage(AppFormat.key) private var formatForApp = false
-    @AppStorage(ModelSettings.formatModelKey) private var formatModel = ""
+    @AppStorage(ModelSettings.formatModelKey) private var formatModel = ModelSettings.formatFineTune
     @State private var editingStyles = false
     @AppStorage(LivePreview.key) private var liveCleanup = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -295,13 +295,15 @@ struct SettingsView: View {
                     modelStatusRow("Status", Settings.selection.cleanupModel)
                     MLXModelPicker(label: "Edit model", id: $mlxEditModel)
                     modelStatusRow("Status", Settings.selection.editModel)
-                    // #170: the cleanup model with its LoRA layers off (base E2B for the fine-tune), or base E4B.
+                    // #170: the format fine-tune swapped in on the cleanup model, the cleanup model with its LoRA layers
+                    // off (base E2B for the fine-tune), or base E4B.
                     Picker("Format model", selection: $formatModel) {
+                        Text("Gemma 4 E2B · format fine-tune").tag(ModelSettings.formatFineTune)
                         Text("Cleanup model's base").tag("")
                         Text("Gemma 4 E4B").tag(ModelSettings.e4b)
                     }
                     if let id = Settings.selection.formatModel { modelStatusRow("Status", id) }
-                    Text("Lays out dictations when Format for the app is on. Gemma 4 E4B may follow a style better, but is slower and uses about 3 GB more memory.")
+                    Text("Lays out dictations when Format for the app is on. The format fine-tune follows styles best and runs on the E2B fine-tune's model, for about 50 MB more memory; with another cleanup model it runs as that model's base. Gemma 4 E4B is slower and uses about 3 GB more memory.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

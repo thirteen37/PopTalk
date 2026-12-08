@@ -174,7 +174,8 @@ extension Pipeline {
 
     /// `ws` with the spellings a style may choose between ("tone", #170) made one: a number in words or digits ("six",
     /// "6"; "twenty one", "21"; "05", "5"), an ordinal ("third", "3rd" → "3th"), a month or weekday and its short form
-    /// ("Dec", "Tues" → "december", "tuesday"), and am/pm however written ("7pm", "7 p.m." → "7", "pm"). Number words
+    /// ("Dec", "Tues" → "december", "tuesday"), a percent or dollar amount with the word or the sign ("5 percent", "5%"),
+    /// and am/pm however written ("7pm", "7 p.m." → "7", "pm"). Number words
     /// that aren't one number ("seven thirty") count word by word, so "7:30" matches. A merged word keeps the first
     /// one's breaks. "second" reads as "2nd"; "mar", "sat", "sun" and "wed" as the month and days.
     static func canonical(_ ws: [LaidWord]) -> [LaidWord] {
@@ -195,6 +196,8 @@ extension Pipeline {
                 if let (n, ordinal) = parse(run) { emit(ordinal ? "\(n)th" : "\(n)", from: i) }
                 else { for k in i..<j { let (n, ordinal) = number[ws[k].word].map { ($0.value, $0.ordinal) }!; emit(ordinal ? "\(n)th" : "\(n)", from: k) } }
                 i = j
+            } else if ["percent", "dollar", "dollars"].contains(w), ws[i].breaks == 0, out.last?.word.first?.isNumber == true {
+                i += 1  // "5 percent" is "5%", "280 dollars" "$280": the sign isn't a word
             } else if ["a", "p"].contains(w), joins(i + 1), ws[i + 1].word == "m", out.last?.word.first?.isNumber == true {
                 emit(w + "m", from: i)
                 i += 2

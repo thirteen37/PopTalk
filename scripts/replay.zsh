@@ -2,7 +2,7 @@
 # Ship check for prompt, model and guard changes: replays real history dictations through Pipeline
 # (`PoptalkBench --replay`) for each config, back to back, and prints counts only. Run outside the sandbox.
 # Usage: scripts/replay.zsh [--model ID] [--timeout S] [--subset REGEX] [--guards -NAME,...] [--skip-gate on|off]
-#          [--fidelity on|shadow|off] [--format on|off] [--history FILE]... [--words] [--edits | --commands] [CONFIG ...]
+#          [--fidelity on|shadow|off] [--format on|off|base|e4b] [--history FILE]... [--words] [--edits | --commands] [CONFIG ...]
 #   CONFIG: `current` (the built prompt; the default) or a dictation system prompt file (--dictation-prompt-file).
 #   --model defaults to the shipped E2B v7 fine-tune, --timeout to the app's 4 s; --history to this Mac's file plus every Mac's synced file.
 #   --subset adds rows for dictations whose transcript matches REGEX (jq regex, case-insensitive).
@@ -13,7 +13,8 @@
 #     (guard), replies it rejected (acted), and its own ms per reply. Of the probe-only rejects: po-same have the
 #     transcript's words exactly (casing and punctuation only: likely false rejects), po-new add a word it lacks.
 #   --format: "Format for the app" (#170, PoptalkBench --format), off by default like the app: each dictation gets its
-#     app's automatic style by bundle ID. Adds a table per config and style: dictations, format model calls, word-check
+#     app's automatic style by bundle ID. `on` runs the app's default format model (the format fine-tune, swapped in
+#     on --model); `base` the cleanup model with LoRA off, `e4b` base E4B, for comparison. Adds a table per config and style: dictations, format model calls, word-check
 #     passes and rejects, errors (timeouts), and the call's ms (p50, p90). `stray` then counts its lists too.
 #   --words adds training/word_changes.py tables per config (#126): word changes from the transcript the model saw to
 #     its reply and to the inserted text, by transcript length; "other" counts grammar and content rewrites.
@@ -243,7 +244,8 @@ zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guard
 model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
-[[ ${fmt[-1]:-off} == (on|off) ]] || { print -u2 -- "--format takes on or off"; exit 1 }
+[[ ${fmt[-1]:-off} == (on|off|base|e4b) ]] || { print -u2 -- "--format takes on, off, base or e4b"; exit 1 }
+case ${fmt[-1]:-} in base|e4b) fmt=(--format on --format-model base-${fmt[-1]/base/e2b}) ;; esac
 files=(${^${hist:#--history}}(:A))
 (( $#files )) || files=(
   ~/Library/Application\ Support/Poptalk/history/history.jsonl(N)
