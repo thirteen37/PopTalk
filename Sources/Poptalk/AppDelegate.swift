@@ -390,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
             var pickChanged = false  // another recognizer's hearing than the default's, which previews use
+            var pick: StageRecord?  // #182: the pick's line of the trace
             do {
                 if UserDefaults.standard.bool(forKey: AudioGate.skipSilentKey), await transcriber.isSilent(samples) {
                     heard = .empty  // #167: ends as an empty transcript does
@@ -411,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     heard.text = picked.text
                     pickChanged = picked.changed
+                    pick = StageRecord("bestOfPick", fired: picked.changed, seconds: picked.seconds, note: "\(picked.distinct)")
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
                     Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
@@ -439,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await prefill?.value  // its entry must be stored before the final pass plans its prompt
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
-                          app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates, since: t0, system: system)
+                          app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates, pick: pick, since: t0, system: system)
         }
     }
 
@@ -450,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func process(_ request: Request, raw: String, boost: [String], sources: ContextSources, samples: [Float]?, started: Date,
                          app: NSRunningApplication?, cleanup: RawInsert? = nil, editing: LastInsert<AXUIElement>? = nil,
                          reused: (result: PipelineResult, calls: ModelCallRecorder)? = nil, asHeard: Bool = false,
-                         candidates: [HypCandidate] = [], since t0: ContinuousClock.Instant,
+                         candidates: [HypCandidate] = [], pick: StageRecord? = nil, since t0: ContinuousClock.Instant,
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
@@ -514,6 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let f = result.format {
             (entry.format, entry.formatMessages, entry.formatReply, entry.formatPassed) = (f.style.rawValue, f.messages, f.reply, f.passed)
         }
+        entry.trace = (pick.map { [$0] } ?? []) + result.trace
         (entry.kind, entry.promptTokens, entry.sharedPrefix) = (call?.kind, call?.promptTokens, call?.sharedPrefix)
         history.append(entry)
         if let corrects { history.append(HistoryEvent(.correction, id: corrects, by: id)) }

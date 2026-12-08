@@ -638,6 +638,126 @@ if let path = opt("--format-cases") {
     exit(0)
 }
 
+// #182 step 0: PoptalkBench --command-count in.jsonl
+// Counts the dictations of a replay input (scripts/replay.zsh --commands) that say a phrase of `Commands.table`, per kind
+// and per phrase, and how many today's prepass executes one in. No model. Prints counts only: the phrases are the
+// table's own, never history text.
+if let i = args.firstIndex(of: "--command-count") {
+    struct In: Decodable { var transcript: String }
+    guard i + 1 < args.count, let text = try? String(contentsOfFile: args[i + 1], encoding: .utf8) else { fail("usage: PoptalkBench --command-count in.jsonl") }
+    let c = Commands.census(text.split(separator: "\n").compactMap { try? JSONDecoder().decode(In.self, from: Data($0.utf8)).transcript })
+    func pct(_ n: Int) -> String { c.dictations == 0 ? "0.0%" : String(format: "%.1f%%", 100 * Double(n) / Double(c.dictations)) }
+    print("dictations\t\(c.dictations)")
+    print("kind\tsaid\tof all\texecuted by the prepass")
+    for k in Command.Kind.allCases { print("\(k.rawValue)\t\(c.withPhrase[k] ?? 0)\t\(pct(c.withPhrase[k] ?? 0))\t\(c.executed[k] ?? 0)") }
+    print("phrase\tdictations")
+    for cmd in Commands.table where c.perPhrase[cmd.phrase] != nil { print("\(cmd.phrase)\t\(c.perPhrase[cmd.phrase]!)") }
+    exit(0)
+}
+
+// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl [--misses] | --score MODEL [--spans adapter | --wording W] > scored.jsonl
+// Scores invented {id, text, phrase, command} rows with `Pipeline.spanCheck` on base E2B (or the adapter): each row
+// with its `score` to stdout; to stderr the AUC, the lowest threshold with no false yes, the recall there and ms per score.
+if let path = opt("--span-pairs") {
+    struct Row: Codable { var id, text, phrase: String; var command: Bool; var score: Double? }
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    // Without --score: the cue baseline (`Commands.cue`), no model. A command is a "yes"; `unclear` counted both ways.
+    guard let model = opt("--score") else {
+        var n: [String: Int] = [:]
+        for l in text.split(separator: "\n") {
+            guard let r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive),
+                  let c = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() }) else { fail("bad line in \(path)") }
+            let cue = Commands.cue(in: r.text, at: span, kind: c.kind)
+            n["\(r.command ? "command" : "mention") read as \(cue.rawValue)", default: 0] += 1
+            if args.contains("--misses"), (cue == .command) != r.command { print("\(r.id)\t\(r.command ? "command" : "mention")\t\(cue.rawValue)") }
+        }
+        func k(_ a: String, _ b: String) -> Int { n["\(a) read as \(b)"] ?? 0 }
+        func pr(_ name: String, tp: Int, fp: Int, fn: Int) {
+            print(String(format: "%@: precision %.2f (%d/%d), recall %.2f (%d/%d)", name, Double(tp) / Double(max(tp + fp, 1)), tp, tp + fp,
+                         Double(tp) / Double(max(tp + fn, 1)), tp, tp + fn))
+        }
+        for key in n.keys.sorted() { print("\(key)\t\(n[key]!)") }
+        pr("command cue only", tp: k("command", "command"), fp: k("mention", "command"), fn: k("command", "unclear") + k("command", "mention"))
+        pr("command or unclear", tp: k("command", "command") + k("command", "unclear"), fp: k("mention", "command") + k("mention", "unclear"),
+           fn: k("command", "mention"))
+        exit(0)
+    }
+    let score = opt("--spans") == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore
+    // --wording purpose|effect|render: another question (`Pipeline.spanQuestion`), base scorer only.
+    let wording = opt("--wording")
+    if let wording, !Pipeline.spanWordings.contains(wording) { fail("--wording takes one of: " + Pipeline.spanWordings.joined(separator: ", ")) }
+    var rows: [Row] = [], ms: [Double] = []
+    for l in text.split(separator: "\n") {
+        guard var r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive) else { fail("bad line in \(path): \(l.prefix(60))") }
+        let start = Date()
+        if let wording {
+            guard let act = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() })?.act else { fail("not a table phrase: \(r.phrase)") }
+            let q = Pipeline.spanQuestion(wording, text: r.text, span: span, act: act)
+            r.score = try await MLXProvider.baseChoiceScore(model, q.messages, q.yes, q.no)
+        } else {
+            r.score = try await score(model, Pipeline.spanCheck(text: r.text, span: span))
+        }
+        if !rows.isEmpty { ms.append(Date().timeIntervalSince(start) * 1000) }  // the first one warms up
+        rows.append(r)
+        print(String(decoding: try JSONEncoder().encode(r), as: UTF8.self))
+    }
+    let (yes, no) = (rows.filter(\.command).map { $0.score! }, rows.filter { !$0.command }.map { $0.score! })
+    let auc = yes.isEmpty || no.isEmpty ? 0 : Double(yes.reduce(0) { n, y in n + no.count { $0 < y } }) / Double(yes.count * no.count)
+    let top = no.max() ?? -.infinity
+    let threshold = yes.filter { $0 > top }.min()
+    ms.sort()
+    FileHandle.standardError.write(Data(String(format: "%d rows (%d commands), AUC %.3f; no false yes at %@: recall %.2f; %.0f ms per score, p90 %.0f\n",
+        rows.count, yes.count, auc, threshold.map { String(format: "%.2f", $0) } ?? "none", Double(yes.count { $0 > top }) / Double(max(yes.count, 1)),
+        ms.isEmpty ? 0 : ms.reduce(0, +) / Double(ms.count), ms.isEmpty ? 0 : ms[Int((Double(ms.count) * 0.9).rounded(.up)) - 1]).utf8))
+    exit(0)
+}
+
+// #182 step 0: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID [--edit-prompt-file F]
+// The edit pass of the replay (scripts/replay.zsh --edits): each history edit (a selection, or a tap-then-hold edit of
+// the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
+// out: {id, action, label, output, modelAction?, fired, seconds}. Prints progress only: inputs and outputs are history content.
+if let i = args.firstIndex(of: "--replay-edits") {
+    struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String] }
+    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double }
+    guard i + 2 < args.count, let model = opt("--edit-model") else { fail("usage: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID") }
+    do {
+        let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
+        let complete = try await MLXProvider.make(preload: [model]).0
+        for w in Prompts.warmup { _ = try? await complete(model, w, false, 60) }
+        FileManager.default.createFile(atPath: args[i + 2], contents: nil, attributes: [.posixPermissions: 0o600])
+        let out = try FileHandle(forWritingTo: URL(fileURLWithPath: args[i + 2]))
+        let start = Date(), saved = VocabularyStore()
+        for (n, line) in lines.enumerated() {
+            let r = try JSONDecoder().decode(In.self, from: Data(line.utf8))
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-replay-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let store = VocabularyStore(url: dir.appendingPathComponent("v.json"))
+            for t in r.vocabulary { try store.add(saved.terms.first { $0.text == t } ?? VocabTerm(text: t)) }
+            var p = Pipeline(complete: complete, vocabulary: store, cleanupModel: model, editModel: model)
+            p.remembers = false
+            let t = Date()
+            let res = await p.run(Request(transcript: r.transcript, selection: r.selection,
+                                          context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
+            try? FileManager.default.removeItem(at: dir)
+            let (action, label, output): (String, String, String) = switch res.outcome {
+            case let .replaceSelection(s, l): ("replace", l, s)
+            case let .insert(s, l): ("insert", l, s)
+            case let .insertBefore(s): ("insertBefore", "Inserted", s)
+            case let .insertAfter(s): ("insertAfter", "Inserted", s)
+            case .nothing: ("nothing", "Nothing", "")
+            case .error: ("error", "Error", "")
+            }
+            let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
+                        fired: res.trace.filter(\.fired).map(\.name), seconds: Date().timeIntervalSince(t))
+            try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
+            if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
+        }
+        try out.close()
+        print(String(format: "done %d in %.0fs", lines.count, Date().timeIntervalSince(start)))
+    } catch { fail(error) }
+    exit(0)
+}
+
 // History replay: runs dictation requests through Pipeline with an MLX cleanup model, as the app would.
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
@@ -653,6 +773,7 @@ if let path = opt("--format-cases") {
 //       pickSeconds; `seconds` is then all of it. scripts/replay-audio.zsh runs it; out belongs in the history folder.)
 //       [--skip-silent off]   (#167: the app's silence check, on by default: a recording the VAD finds silent is an empty
 //       transcript, without the recognizers; out also gets vadSkipped. POPTALK_SKIP_SILENT=0 does the same, for the script.)
+// `fired` (#182): the names of the `Pipeline.rules` that changed or decided something (`PipelineResult.trace`).
 // in: {id, transcript, app, window, ax, ocr, vocabulary: [String]} per line; out: {id, label, output, reply?, user?, rejectedBy?, repaired, seconds}
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
@@ -666,6 +787,8 @@ if let i = args.firstIndex(of: "--replay") {
         var candidates: Int?, distinct: Int?, picked: String?, pickChanged: Bool?, pickSeconds: Double?
         var vadSkipped: Bool?
         var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
+        var fired: [String]?
+        var cues: String?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
@@ -755,7 +878,8 @@ if let i = args.firstIndex(of: "--replay") {
                         candidates: picked?.candidates, distinct: picked?.distinct, picked: picked.map { ([pickSpeechModel] + pickModels)[$0.index] },
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
-                        formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds)
+                        formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
+                        fired: res.trace.filter(\.fired).map(\.name), cues: res.trace.first { $0.name == "commandCue" }?.note)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

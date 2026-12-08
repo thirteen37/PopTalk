@@ -62,7 +62,9 @@ private let f = Pipeline.spokenFormatting
 
 // #181: a spoken end mark as its own delimited unit (the "new line" rule) after a word replaces the punctuation
 // before it; the next letter is capitalized. Undelimited, or with no word before it, it is the noun.
+// #182: `spokenMarks` does it now, from the command table; the same expectations, through both steps.
 @Test func endMarksAsStandaloneUnits() {
+    func f(_ s: String) -> String { Pipeline.spokenMarks(Pipeline.spokenFormatting(s)) }
     #expect(f("Are we still on for lunch, question mark") == "Are we still on for lunch?")
     #expect(f("Are we still on for lunch, question mark.") == "Are we still on for lunch?")
     #expect(f("We shipped it. Exclamation mark.") == "We shipped it!")
@@ -75,6 +77,7 @@ private let f = Pipeline.spokenFormatting
 }
 
 @Test func endMarkNounsStayLiteral() {
+    func f(_ s: String) -> String { Pipeline.spokenMarks(Pipeline.spokenFormatting(s)) }
     for s in ["it failed to add question mark punctuation", "put a question mark after it",
               "the period ended", "Question mark", "question mark.", "Period.",
               "Over the last period, sales grew.", "I came to a full stop at the light.",
