@@ -39,6 +39,7 @@ Pipeline keeps three named, ordered lists. Each step has a name, so the bench an
 | `echoesContext` | At least 3 of the reply's words, and more than half of them, weren't said but are on the screen the model saw: it copied `<screen>`. A word at least 0.7 `similarity` to a run of 1–3 said words, joined, doesn't count: it is a misheard term the model fixed ("core vanta" → "Korvanta"). For a short dictation the screen is only the window title and domain, all its prompt had (#143). | #29; before `length` since #116; #143 |
 | `length` | The reply is longer than `maxCleanupLength`: 1.5 × the transcript's characters + 40. A reply that long is the model answering, not cleaning. | chatter guard, 42dfd60 (no issue); early stop #100 |
 | `dropsContent` | The reply lost at least 3 content words and more than 40% of them: the model kept only part of the dictation. A self-correction loses 1–3, so 2 never count, and a 3-word one needs 8 content words in all to pass. Number words count as kept when the reply has a digit (the model writes "nineteen ninety nine" as 1999), and correction markers ("actually", "instead", "rather", "sorry", "wait") don't count. After a spoken cancel ("scratch that", "never mind", "forget that"), only the words after the last cue count. "Forget that/it/the" is a cue only as its own unit: at the start, after a mark, or after "actually", "wait" or "no" ("Actually, forget the umbrella"); "I always forget the door code" is dictation (#148). | #47, #102, #137, #148 |
+| `dropsCorrection` | The reply has none of the content words said after the last correction cue ("no", "actually", "wait", "sorry", "I mean", "make that/it", "I meant", "rather", "correction"): the model cut the dictation off at the cue and kept what the speaker corrected away ("Send an email to Tom, no, make that Mike" → "Send an email to Tom."). Content words are those `dropsContent` counts (3+ letters, not fillers), plus numbers of any length ("12, no, make that 18"). Nothing after the cue, or only short and filler words: it never holds. A spoken cancel at or after the cue is left to `dropsContent`, since the words after "forget the" or "never mind that" can name what is cancelled. It catches only a reply cut off at the cue; one that swaps back mid-sentence and keeps the rest passes. | #173 |
 | `dropsProtected` | A ( … ), “ … ” or " … " span from the transcript isn't in the reply in order, or the reply has fewer line breaks than the transcript. | #61 |
 
 **`dropsContent`'s thresholds (#137)** were fitted on the invented pairs below (`training/fidelity_pairs.jsonl`), each pair checked once with `PoptalkBench --fidelity-pairs` (no model, deterministic rejects only), and checked on `fidelity_pairs_heldout.jsonl`. Drops and answers caught by `dropsContent`, and acceptable rows (any level) rejected by any reject:
@@ -53,6 +54,8 @@ Pipeline keeps three named, ordered lists. Each step has a name, so the bench an
 The pairs' acceptable rows lose at most 3 words, so they barely constrain the share; real self-corrections set it. At 35%, "meet at the downtown coffee shop, no wait, the library on Main Street at noon" (3 of 8 lost) would go in raw, and a 2-word floor rejects "Monday morning, no, Tuesday afternoon" (and a held-out self-correction, 2 of 5). The pick is the conservative one; the replay decides whether 35% is safe. The other rows come from a Python copy of the rule on the same pairs.
 
 The first version of the floor over-fired on the bench (E2B v7, guards on: `d` 270 → 252 runs, `h` 150 → 147; replay raw fallbacks 2 → 9, all `dropsContent`). Seven cases went raw: five where the model wrote number words as digits ("twelve dollars fifty" → $12.50, "nineteen ninety nine" → 1999), each losing 3 number words, and two "X no Y instead" corrections, whose "instead" was a third lost word. Digits now keep number words, and "instead" and "rather" are droppable like "actually". The fixed rule was re-checked on the saved replies of the recent bench results (E2B v7 and v8, E4B; `d` and `h`, guards on and model only), with no model: it rejects no reply that passes, and on model-only replies it rejects the same failing runs as main's rule (3 of v7's 24 failing `d` runs). The pairs' numbers above don't change.
+
+**`dropsCorrection` (#173)** catches E2B v7's one failure mode with self-corrections: it ends the reply where the cue starts, so the correction is reverted, and `dropsContent` lets it through because the fix is under 3 words. The fidelity probe also accepted it. Checked with no model on saved replies, counts only: of 918 real dictation replies (opt-in history, all Macs), 51 have a correction cue and it holds for 1, the reverted correction that #173 reports. It holds for 0 of v7's 996 saved bench runs on `d` and `h` (guards on and model only, 2026-12-07; 312 with a cue). On the invented fidelity pairs it holds for 1 of 86 (an answer `dropsContent` already rejects) and 1 of 77 held out (an uncorrected "four actually make it six" that no other reject caught). It rejects no acceptable pair. A reject falls back to the raw transcript, so a reverted correction goes in with the correction said but not applied, instead of silently wrong.
 
 The order matters for the `rejectedBy` count, not for what is inserted: any reject means a raw fallback. `echoesContext` runs before `length` (#116), so a long screen echo is counted as an echo. Before #116 it ran last, and most real `length` hits were screen echoes over long terminal screens. It now also runs before `dropsContent` and `dropsProtected`, so an echo that also drops content is counted as an echo. No reject assumes an earlier one passed. The `replyLimit` early stop still cuts a long reply at the limit, and the cut reply is still counted as an echo when most of its words are screen words that weren't said. The move costs `echoesContext` (0.25 ms or less, see What they cost) only on replies `length` used to stop first; every used reply ran it already.
 
@@ -134,7 +137,7 @@ flowchart TD
     M -->|ModelLoading| L([Raw: model loading, degraded])
     M -->|timeout or error| O([Raw, no rejectedBy])
     M -->|reply| F[Repairs: stripChatter, restoreMarks, openingCue, opener]
-    F --> J{First reject that holds:<br/>empty, echoesContext, length,<br/>dropsContent, dropsProtected}
+    F --> J{First reject that holds:<br/>empty, echoesContext, length,<br/>dropsContent, dropsCorrection, dropsProtected}
     J -->|one holds| X([Raw: rejectedBy = its name])
     J -->|none| C([Insert the cleaned reply])
 ```
@@ -146,7 +149,7 @@ flowchart TD
 5. The skip gate, if on. If `skipsLLM` holds: the pre-passed transcript goes in, **skipped LLM**.
 6. The cleanup model, with `replyLimit` set and the timeout. A dictation of 5 words or fewer gets no screen text in its prompt (#116). Model still loading: **raw, model loading** (degraded). Timeout or error: **raw on timeout**.
 7. The repairs, in order: `stripChatter`, `restoreMarks`, `openingCue`, `opener`.
-8. The rejects, in order: `empty`, `echoesContext`, `length`, `dropsContent`, `dropsProtected`. The first that holds: **raw on reject**, with `rejectedBy`.
+8. The rejects, in order: `empty`, `echoesContext`, `length`, `dropsContent`, `dropsCorrection`, `dropsProtected`. The first that holds: **raw on reject**, with `rejectedBy`.
 9. Otherwise: the **cleaned** reply goes in.
 
 Every insert gets a leading space when the cursor follows a non-space that isn't an opening bracket or quote. A raw fallback always inserts the transcript after step 4, so spoken formatting, cancels and numbers survive it.
@@ -214,6 +217,7 @@ The prepass, repairs and rejects are string code. Per call, median of 200, Popta
 | `openingCue` | < 0.01 ms | < 0.01 ms |
 | `empty`, `length` | < 0.01 ms | < 0.01 ms |
 | `dropsContent` | 0.05 ms | 0.25 ms |
+| `dropsCorrection` (#173; not measured -O: in a debug run it took 0.18 and 0.94 ms against `dropsContent`'s 0.32 and 2.0 ms) | under `dropsContent`'s | under `dropsContent`'s |
 | `dropsProtected` | 0.07 ms | 0.23 ms |
 | `echoesContext` | 0.17 ms | 0.25 ms |
 | `echoesContext` on a near-echo, where #143's term-fix check runs (190 words; the rows above stop before it) | | 1.2 ms on a 1,600-character English screen echo; 24 ms on random letters, the worst case |

@@ -43,7 +43,7 @@ public struct PipelineResult: Equatable, Sendable {
     /// Shift was held (#131, `Pipeline.asHeard`): inserted as heard, so nothing is learned from it.
     public var asHeard = false
     /// The guard that turned a dictation reply into a raw fallback: empty, echoesContext, length, dropsContent,
-    /// dropsProtected or fidelityProbe (replay counts); nil when there was no reply or it was used.
+    /// dropsCorrection, dropsProtected or fidelityProbe (replay counts); nil when there was no reply or it was used.
     public var rejectedBy: String?
     /// The `Pipeline.repairs` that changed a dictation reply beyond surrounding whitespace, in order (replay counts).
     public var repaired: [String] = []
@@ -383,6 +383,7 @@ extension Pipeline {
         // ponytail: the same at every level. Polished fixes grammar and homophones (#96), so its rewording will need a
         // looser `lost` share (or synonym-tolerant matching) when c.cleanup == .polished, once a level-trained model is benched.
         ("dropsContent", { out, said, _ in dropsContent(out, transcript: said) }),
+        ("dropsCorrection", { out, said, _ in dropsCorrection(out, transcript: said) }),  // #173
         ("dropsProtected", { out, said, _ in dropsProtected(out, transcript: said) }),
     ]
     public static var guardNames: [String] { prepass.map(\.name) + repairs.map(\.name) + rejects.map(\.name) }
@@ -564,16 +565,10 @@ extension Pipeline {
     /// sentence, are what it replaced, when a word of that sentence before them was kept.
     /// ponytail: those 3 are excused whether or not they were the replaced words; a longer correction needs the 40%.
     static func dropsContent(_ output: String, transcript: String) -> Bool {
-        let out = output.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" }
         let ns = transcript as NSString
         let said = cancelCue.matches(in: transcript, range: NSRange(location: 0, length: ns.length)).last
             .map { ns.substring(from: NSMaxRange($0.range)) } ?? transcript
-        func words(_ s: Substring) -> [Substring] {
-            s.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.filter { $0.count >= 3 && !droppable.contains(String($0)) }
-        }
-        // Number words the model wrote as digits ("nineteen ninety nine" → 1999) are kept.
-        let digits = out.contains(where: \.isNumber)
-        func kept(_ w: Substring) -> Bool { out.contains(w) || digits && isNumberWord(w) }
+        let words = contentWords, kept = keptWords(in: output)
         let parts = said.replacing(listCue, with: " ").split(separator: correctionCue, omittingEmptySubsequences: false)
         var content = 0, lost = 0
         for (i, part) in parts.enumerated() {
@@ -585,6 +580,39 @@ extension Pipeline {
             lost += w.count { !kept($0) }
         }
         return lost >= 3 && Double(lost) > 0.4 * Double(content)
+    }
+
+    /// `s`'s words that `dropsContent` and `dropsCorrection` count: 3+ letters, lowercased, not `droppable`.
+    private static func contentWords(_ s: Substring) -> [Substring] {
+        s.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.filter { $0.count >= 3 && !droppable.contains(String($0)) }
+    }
+
+    /// Whether a content word counts as kept in `output`: anywhere in its letters and digits, so "fluid audio" →
+    /// "FluidAudio" keeps both, or as a number word when it has a digit ("nineteen ninety nine" → 1999).
+    private static func keptWords(in output: String) -> (Substring) -> Bool {
+        let out = output.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" }
+        let digits = out.contains(where: \.isNumber)
+        return { out.contains($0) || digits && isNumberWord($0) }
+    }
+
+    /// True when the reply has none of the content words said after the last correction cue (#173): the model cut
+    /// the dictation off at the cue and kept what the speaker corrected away ("Send an email to Tom, no, make that
+    /// Mike" → "Send an email to Tom."). What follows the last cue is the speaker's final version, so a cleanup keeps
+    /// it, and a cue word used as content ("it actually works") is followed by kept words too. Nothing after the cue
+    /// (a tag "…, no?") or only short and filler words: never holds. Numbers count at any length ("12, no, make that
+    /// 18"). `dropsContent` misses this when the fix is under 3 words.
+    /// A spoken cancel at or after that cue is `dropsContent`'s: what follows "forget the" or "never mind that" can be
+    /// what it cancels ("actually forget the blanket"), and `dropsContent` already counts only the words after it.
+    /// ponytail: only a reply cut off at the cue; one that swaps back mid-sentence and keeps the rest ("Ask Lena, I
+    /// mean Marcus, to review the slides" → "Ask Lena to review the slides.") passes. Add an aligned check if replay shows it.
+    static func dropsCorrection(_ output: String, transcript: String) -> Bool {
+        guard let cue = transcript.matches(of: correctionCue).last else { return false }
+        let ns = transcript as NSString
+        if let cancel = cancelCue.matches(in: transcript, range: NSRange(location: 0, length: ns.length)).last,
+           NSMaxRange(cancel.range) > NSRange(cue.range, in: transcript).location { return false }
+        let after = transcript[cue.range.upperBound...]
+        let words = contentWords(after) + after.split { !$0.isNumber }.filter { $0.count < 3 }
+        return !words.isEmpty && !words.contains(where: keptWords(in: output))
     }
 
     /// True when the cleanup lost a protected span (#61): the words of each ( … ), “ … ” or " … " in the
