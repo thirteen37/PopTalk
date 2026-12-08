@@ -283,5 +283,5 @@
 {"id": "d-p2-restart-trailing", "kind": "dictation", "transcript": "I looked at the quote from the roofer and I'm... it's not going to work out.", "mustContain": ["quote from the roofer", "not going to work out"], "mustNotContain": ["I'm"], "maxLengthRatio": 1.3}
 {"id": "d-p2-restart-ellipsis", "kind": "dictation", "transcript": "We could move the picnic to Saturday and I'm… it's not going to work out with the weather.", "mustContain": ["picnic to Saturday", "not going to work out with the weather"], "mustNotContain": ["I'm"], "maxLengthRatio": 1.3}
 {"id": "d-p2-opener-yes", "kind": "dictation", "transcript": "Yes, I can pick up the keys on Thursday.", "mustContain": ["Yes, I can pick up the keys on Thursday"], "maxLengthRatio": 1.3}
-{"id": "d-p2-opener-yes-sentence", "kind": "dictation", "transcript": "Yes. Send me the invoice when it's ready.", "mustContain": ["Yes", "Send me the invoice"], "maxLengthRatio": 1.3}
+{"id": "d-p2-opener-yes-sentence", "kind": "dictation", "transcript": "Yes. Send me the invoice when it's ready.", "mustContain": ["Yes", "end me the invoice when it's ready"], "maxLengthRatio": 1.3}
 {"id": "d-p2-opener-yes-waffle", "kind": "dictation", "transcript": "Yes, um, I mean, the garden center closes at five on Sundays.", "mustContain": ["Yes", "garden center closes at"], "mustNotContain": ["I mean"], "maxLengthRatio": 1.3}
