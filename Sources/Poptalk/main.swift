@@ -5,8 +5,16 @@ import PoptalkCore
 import PoptalkMLX
 import PoptalkSpeech
 
-// Debug entry point: Poptalk --transcribe <file> [boost terms…]
 let args = CommandLine.arguments
+
+// README screenshots: Poptalk --render-overlay <dir> (scripts/overlay-shots.zsh). First, and exits: it draws offscreen
+// and never starts the app (no NSApplication run, status item, hotkey or microphone).
+if args.count >= 3, args[1] == "--render-overlay" {
+    try OverlayShots.render(to: URL(fileURLWithPath: args[2]))
+    exit(0)
+}
+
+// Debug entry point: Poptalk --transcribe <file> [boost terms…]
 if args.count >= 3, args[1] == "--transcribe" {
     let samples = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: args[2]))
     // With the app's aliases (`boostTerms`), so this hears what the app does.
