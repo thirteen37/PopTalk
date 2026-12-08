@@ -62,23 +62,28 @@ Some `d-keep-lead`/mutated rows teach ", no, <imperative clause>" as content to 
 - Cancels: 8 cases, **5 fail.** `d-cancel-never-mind` and `s-fix-scratch-runon` are raw fallbacks (`dropsContent`). In model-only output, `d-cancel-never-mind` is truncated at the cue. `h-d-cancel-2` is truncated at the cue and *accepted*. `d-cancel-forget-it` and `s-fix-never-mind` keep the cancelled part. `spokenCancel` covers only a cancel said as its own sentence.
 - Of the correction cases, 4 use "make that" or ", no,". Only 1 (`s-fix-instead`) is capitalized and punctuated the way Parakeet writes, and none has the double cue.
 
-## A guard for "truncated at the cue" (prototype, not built)
+## A guard for "truncated at the cue": `dropsCorrection` (built, step 2)
 
-Rule: if the transcript has a correction or cancel cue (`Pipeline.correctionCue` plus `cancelCue`), the content words after the **last** cue (3+ letters, not `droppable`) must not all be missing from the reply. A self-correction keeps the final version by definition, so a correct cleanup never drops all of it.
+The owner approved step 2. The prototype (correction and cancel cues) fired on the right replies. But on the held-out fidelity pairs it also rejected one acceptable cancel ("… the blue blanket actually forget the blanket" → the sentence without the blanket): the words after "forget the" name what is cancelled. The built rule therefore leaves cancels to `dropsContent`, which already counts only the words after a cancel. It also counts numbers at any length, so "12, no, make that 18" is covered.
 
-| Data | Replies with a cue | Fires | Of which wrong replies |
-|---|---|---|---|
-| History, recorded replies (all models) | 54 | 1 | 1 (the failure) |
-| v7 replay of main (pick-off pass) | 37 | 0 | — |
-| v7 bench d, model-only | 32 | 1 | 1 (`d-cancel-never-mind`) |
-| v7 bench h, model-only | 25 | 1 | 1 (`h-d-cancel-2`) |
+Rule (`Pipeline.dropsCorrection`, in `Pipeline.rejects` after `dropsContent`): the reply has none of the content words said after the last correction cue (`Pipeline.correctionCue`). Content words are `dropsContent`'s (3+ letters, not `droppable`) plus any number. It never holds when a spoken cancel ends at or after that cue. A self-correction keeps the final version by definition, so a correct cleanup never drops all of it.
 
-It turns the failure into a raw fallback (the transcript with the correction unapplied, which the user can see and fix). It doesn't apply the correction. Cost: one regex and a word scan, about 0 ms.
+Checked with no model, on the built rule:
+
+| Data | Rows | With a cue | Holds | Of which acceptable |
+|---|---|---|---|---|
+| History, recorded replies (all models, all Macs) | 918 | 51 | 1 (the failure) | 0 |
+| v7 bench `d`, saved runs (guards on and model-only, 2026-12-07) | 678 | 174 | 0 | 0 |
+| v7 bench `h`, saved runs (same) | 318 | 138 | 0 | 0 |
+| `training/fidelity_pairs.jsonl` | 86 | 24 | 1 (an answer, already `dropsContent`) | 0 |
+| `training/fidelity_pairs_heldout.jsonl` | 77 | 19 | 1 (an uncorrected "four actually make it six" no other reject caught) | 0 |
+
+The prototype's two bench catches (`d-cancel-never-mind`, `h-d-cancel-2`) are cancels, so the built rule leaves them alone. `dropsContent` already rejects the first. It turns the failure into a raw fallback (the transcript with the correction unapplied, which the user can see and fix). It doesn't apply the correction. Cost: one regex and a word scan, below `dropsContent`'s (`docs/guards.md`, What they cost).
 
 ## New bench cases and test (this branch)
 
 - `bench/cases.jsonl`: 24 `d-selfcorr-*` cases, invented by Claude. 16 corrections (names, numbers, times, days and places, with no / make that / no wait / I mean / sorry / actually / or rather; Parakeet-style punctuated and bare; at the end, mid-sentence, and in a longer dictation) and 8 negatives where the cue is content ("No, I don't think so", "it actually works", "I'd rather walk", "make that a priority", "the answer is no", "no problem", a tag "…, no?", an apology "sorry"). They are in the d set, so `training/bench.zsh` runs them.
-- `Tests/PoptalkCoreTests/SelfCorrectionTests.swift`: `correctedReplyIsInserted` passes (prepass and guards accept a correct reply). `revertedCorrectionIsNotInserted` is marked `withKnownIssue`: a model that truncates at the cue, as v7 did, gets its reply inserted. It passes for real once a fix (an edit stage or a guard plus retry) puts the fix word in and the replaced name out.
+- `Tests/PoptalkCoreTests/SelfCorrectionTests.swift`: `correctedReplyIsInserted` passes (prepass and guards accept a correct reply). `revertedCorrectionFallsBackToRaw` (was a `withKnownIssue` test before step 2): a model that truncates at the cue, as v7 did, now gets a raw fallback with `rejectedBy` `dropsCorrection`. `dropsCorrectionHolds`, `dropsCorrectionPasses` and `truncatedCancelIsDropsContent` cover the rule: corrections cut off, corrections applied, cue words used as content, and cancels, which are `dropsContent`'s.
 - Not run: the model on the new cases. Background benches (#170–#172) held the GPU for the whole investigation. Commands are below.
 
 ## Options for a separate first stage (the owner's staged pipeline)
@@ -97,7 +102,7 @@ Not recommended: a model stage on *every* dictation. At about 1 s each, it would
 ## Recommendation, in order
 
 1. **Measure.** Run the d set on v7 with the new cases, model-only too (commands below). If `d-selfcorr-*` mostly pass and only the double cue fails, it's a training-data gap. Go to steps 2 and 4.
-2. **Ship the truncation guard** (`dropsCorrection` or similar, in `Pipeline.rejects` after `dropsContent`), with a replay back to back with main. It costs about 0 ms and stops the silently wrong name.
+2. **Ship the truncation guard.** Built: `dropsCorrection`, in `Pipeline.rejects` after `dropsContent`. Its bench and replay run back to back with main. It costs less than `dropsContent` and stops the silently wrong name.
 3. **If step 1 shows a wider failure** (several cues or forms), build the gated edit stage: a strong-cue regex, then a base-E2B span pick (or candidate scoring), then the code checks. It runs before cleanup and applies only to Clean and Polished, as `selfCorrections` does today. Bench it against code rules on the same cases before choosing.
 4. **Next retrain:** add Claude-teacher rows for "X, no, make that Y.", end-of-dictation fixes, a lowercase misheard fix, and undelimited cancels ("never mind that part", "actually forget that part"), plus negatives where the cue is content.
 

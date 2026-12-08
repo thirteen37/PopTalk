@@ -68,7 +68,7 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 - Settings → Vocabulary lists your terms, each with optional "heard as" forms. PopTalk never adds one without asking.
 - "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting, and spoken numbers become digits where that's unambiguous.
 
-The full details, including the overlay, the safety net when cleanup drops content, and every setting, are in [How PopTalk works](docs/how-it-works.md).
+The full details, including the overlay, the safety net when cleanup drops content or undoes a spoken self-correction, and every setting, are in [How PopTalk works](docs/how-it-works.md).
 
 ## Limits
 
