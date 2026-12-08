@@ -160,7 +160,7 @@ if args.contains("--record") {
 
 // LoRA cost (#192): the warm-up dictation prompt on the cleanup model, --tokens tokens at temperature 0, --rounds times
 // with its LoRA layers on and off, printing median prefill ms and ms/token, and a hash of the token ids (compare it
-// across POPTALK_LORA_COMPILE=0 and default runs: byte-identical tokens). Seconds per run; run with no other GPU job.
+// across POPTALK_LORA_SPLITK=0 and default runs: same tokens). Seconds per run; run with no other GPU job.
 //   PoptalkBench --lora-speed [--cleanup-model ID] [--tokens 80] [--rounds 5]
 if args.contains("--lora-speed") {
     let model = opt("--cleanup-model") ?? ModelSettings.fineTune

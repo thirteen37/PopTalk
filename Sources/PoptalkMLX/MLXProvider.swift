@@ -34,7 +34,7 @@ public enum MLXProvider {
                     // 28/32 of its own training targets unfused, 3/32 fused).
                     container = try await load(base, progress)
                     let adapter = try LoRAContainer.from(directory: dir)
-                    try await container.perform { try CompiledQLoRALinear.load(adapter, into: $0.model) }
+                    try await container.perform { try FastQLoRALinear.load(adapter, into: $0.model) }
                 } else {
                     container = try await load(id, progress)
                 }
@@ -132,7 +132,7 @@ public enum MLXProvider {
         let start = Date()
         try await container.perform {
             $0.model.unload(adapter: adapter)
-            try CompiledQLoRALinear.load(adapter, into: $0.model)
+            try FastQLoRALinear.load(adapter, into: $0.model)
         }
         prefixes.clear()
         scores.clear()
@@ -303,7 +303,7 @@ public enum MLXProvider {
         func apply(_ model: some LanguageModel) throws -> Double {
             let t = Date()
             if own != nil { try model.update(parameters: format.parameters, verify: [.noUnusedKeys, .shapeMismatch]) }
-            else { try model.load(adapter: format) }
+            else { try FastQLoRALinear.load(format, into: model) }
             return Date().timeIntervalSince(t)
         }
         func restore(_ model: some LanguageModel) -> Double {
