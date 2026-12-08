@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import PoptalkCore
 
-// #117: per-step cost of the dictation string code, on invented text, for docs/guards.md. Opt-in, since it times
+// #117: per-step cost of the dictation string code, on invented text, for docs/guards-evidence.md. Opt-in, since it times
 // (its one check is the skip gate's budget): `POPTALK_GUARD_TIMING=1 swift test --filter guardTiming` (debug). The doc's numbers are
-// -O: this body without the Testing lines, compiled with Sources/PoptalkCore/*.swift (docs/guards.md, Performance).
+// -O: this body without the Testing lines, compiled with Sources/PoptalkCore/*.swift (docs/guards-evidence.md, What they cost).
 @Test(.enabled(if: ProcessInfo.processInfo.environment["POPTALK_GUARD_TIMING"] == "1"))
 func guardTiming() {
     let sentence = "so the quarterly report for Acme Corp is due on Friday and we need twenty five percent more data from the "

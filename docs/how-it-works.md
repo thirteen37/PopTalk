@@ -4,7 +4,7 @@ The detailed reference: what each key does, how a dictation flows through the pi
 
 - [Settings](settings.md): every setting, tab by tab, and the A/B environment variables.
 - [Matching names and terms](matching-terms.md): how misheard names and jargon get their spelling.
-- [Dictation guards](guards.md): the code checks around the cleanup model, with their bench and replay numbers.
+- [Dictation guards](guards.md): the code checks around the cleanup model. Their bench and replay numbers are in [Guard evidence](guards-evidence.md).
 
 ## The hotkey
 
@@ -224,7 +224,7 @@ Two fixes go the other way, keeping the cleanup:
 - One kind of self-correction is applied in code before the cleanup: a unit corrected to another of its kind keeps its number, so "6 days, no, months" is written "6 months" (#182).
 - A word opening the dictation that the cleanup dropped is put back: "So", "And", "But", "Well", "Okay", a short interjection like "Oops," or "By the way,", or an opening "No", "Sorry", "Wait" or "Actually" (#105, #171).
 
-Each check, its order and what it costs and buys are in [Dictation guards](guards.md).
+Each check and its order are in [Dictation guards](guards.md), and what they cost and buy in [Guard evidence](guards-evidence.md).
 
 ## The pipeline
 
