@@ -66,8 +66,47 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 - Double-tap right ⌥ while the overlay is showing (5 s by default) to undo. When it offers something (a word for your vocabulary, a cleanup), a single tap accepts it, once the 0.4 s a second tap could take has passed. PopTalk doesn't catch Esc or Return, so they always reach the app. In terminals (Terminal, iTerm2, Ghostty and apps built on it such as Herdr, and others; to change whether an app counts, Settings → Apps: add a profile for the app and set Terminal) this works only if you haven't typed since and the dictation has no line break.
 - You can also correct the inserted text by typing. About 2 s after you stop, if you replaced a misheard name or term, the overlay offers to add it to your vocabulary; tap right ⌥ to accept.
 - Settings → Vocabulary lists your terms, each with optional "heard as" forms. PopTalk never adds one without asking.
-- "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting. A spoken "question mark", "exclamation mark" or "period" at the end of a sentence becomes the mark ("lunch, question mark" → "lunch?"). Spoken numbers become digits where that's unambiguous.
+- "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting. A spoken "question mark", "exclamation mark" or "period" becomes the mark where it reads as a command ("lunch, question mark" → "lunch?"; "put a question mark after it" stays). Spoken numbers become digits where that's unambiguous.
 - Format for the app (Settings → Models, off for now) lays out each dictation in the style of the app it goes into: chat apps get a lowercase start and no final period, email its greeting, paragraphs, lists and sign-off on their own lines, and terminals and Claude paragraphs and lists. Each style is a prompt you can edit ("Edit Styles…", with Reset to Default), and you can add your own and pick it for an app in Settings → Apps. A style may change casing, punctuation, line breaks, lists, and how numbers, dates and times are written ("Dec" or "December", "6" or "six", "3rd" or "third", "7pm" or "7 pm"), never a word: a code check puts the unformatted text in when the model changes one.
+
+### The overlay
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-live-dark.png">
+  <img src="docs/images/overlay-live-light.png" width="672" alt="Live preview of a long dictation: the top fades, settled sentences are grey, words the cleanup changed are underlined, and the newest words are in full.">
+</picture>
+
+Live preview of a long dictation: the top fades, settled sentences are grey, words the cleanup changed are underlined, and the newest words are in full.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-edit-dark.png">
+  <img src="docs/images/overlay-edit-light.png" width="590" alt="An edit in place: the removed word struck through in red, the new one in blue, the instruction quoted on top.">
+</picture>
+
+An edit in place: the removed word struck through in red, the new one in blue, the instruction quoted on top.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-rewrite-dark.png">
+  <img src="docs/images/overlay-rewrite-light.png" width="660" alt="A rewrite keeps less than half the words, so the old text sits above the new as Before and After.">
+</picture>
+
+A rewrite keeps less than half the words, so the old text sits above the new as Before and After.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-details-dark.png">
+  <img src="docs/images/overlay-details-light.png" width="658" alt="With &quot;Show speech model details&quot; on: a row for each place the recognizers heard differently, those words dotted in the result.">
+</picture>
+
+With "Show speech model details" on: a row for each place the recognizers heard differently, those words dotted in the result.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-offer-dark.png">
+  <img src="docs/images/overlay-offer-light.png" width="573" alt="A dictation that offers a word for your vocabulary: tap right ⌥ to add it, double-tap to undo.">
+</picture>
+
+A dictation that offers a word for your vocabulary: tap right ⌥ to add it, double-tap to undo.
+
+The images are drawn from the overlay's own layout with invented text; `scripts/overlay-shots.zsh` renders them again.
 
 The full details, including the overlay, the safety net when cleanup drops content or undoes a spoken self-correction, and every setting, are in [How PopTalk works](docs/how-it-works.md).
 

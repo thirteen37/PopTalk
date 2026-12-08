@@ -109,13 +109,16 @@ extension Pipeline {
     public static let formatWords = 25
     /// Like cleanup's: a base, plus 30 ms per word (the model re-types the text).
     public static let formatTimeout: TimeInterval = 3
+    /// #182 step 7: with less than this left of the dictation's time budget, the format call is skipped.
+    // ponytail: a fixed floor near the call's usual 0.9 s; scale it by words if long texts time out under it.
+    public static let formatFloor: TimeInterval = 1
 
     /// `text` (a cleanup reply, or a raw transcript when `model` is nil) laid out in `style`. The model (`call` on
     /// `model`) runs over `style.minWords` words (`minWords`, the bench's, overrides it) and its reply is kept only if
     /// it passes `formatKeepsWords`. Otherwise, or on any error, `text` comes back, with Chat's code rules for Chat.
-    /// None (nil) returns no run.
+    /// None (nil) returns no run. `budget` caps the call's timeout (the pipeline's time left).
     public static func format(_ text: String, style: AppFormatStyle?, keep: [String], model: String?, call: Complete?,
-                              minWords: Int? = nil) async -> (text: String, run: FormatRun?) {
+                              minWords: Int? = nil, budget: TimeInterval = .infinity) async -> (text: String, run: FormatRun?) {
         guard let style, style.id != .plain else { return (text, nil) }
         var run = FormatRun(style: style.id)
         let fallback = style.id == .chat ? chatRules(text, keep: keep) : text
@@ -125,7 +128,7 @@ extension Pipeline {
         run.messages = messages
         let start = Date()
         let reply = try? await $replyLimit.withValue(maxCleanupLength(text), operation: {
-            try await call(model, messages, false, formatTimeout + 0.03 * Double(words))
+            try await call(model, messages, false, Swift.min(formatTimeout + 0.03 * Double(words), budget))
         })
         run.seconds = Date().timeIntervalSince(start)
         guard let reply else { return (fallback, run) }

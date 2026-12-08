@@ -483,3 +483,28 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
         #expect(c.input.split(whereSeparator: \.isWhitespace).count > min, "\(c.id)")
     }
 }
+
+// #182 step 7: cleanup and the format call share one time budget.
+@Test func theFormatCallGetsWhatTheBudgetHasLeft() async {
+    final class Timeouts: @unchecked Sendable { var seen: [TimeInterval] = [] }
+    func run(cleanupTimeout: TimeInterval) async -> (PipelineResult, [TimeInterval]) {
+        let t = Timeouts()
+        var p = Pipeline(complete: { _, _, _, _ in longEmail },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "small", editModel: "big", cleanupTimeout: cleanupTimeout)
+        p.formatComplete = { _, _, _, timeout in t.seen.append(timeout); return formattedEmail }
+        return (await p.run(dictate(longEmail.lowercased(), .email)), t.seen)
+    }
+    let words = Double(longEmail.split(separator: " ").count)
+    // Plenty left: the call's own timeout.
+    let (_, usual) = await run(cleanupTimeout: 4)
+    #expect(usual.count == 1 && abs(usual[0] - (Pipeline.formatTimeout + 0.03 * words)) < 0.01)
+    // Less left than its own timeout: what is left.
+    let (_, tight) = await run(cleanupTimeout: 0)
+    #expect(tight.count == 1 && tight[0] <= 0.05 * words && tight[0] >= Pipeline.formatFloor)
+    // Under the floor: no call, the cleaned text goes in unformatted, and the trace says why.
+    let (res, none) = await run(cleanupTimeout: -60)
+    #expect(none.isEmpty)
+    #expect(res.outcome == .insert(longEmail, label: "Dictated"))
+    #expect(res.trace.first { $0.name == "format" } == StageRecord("format", fired: false, note: "budget"))
+}
