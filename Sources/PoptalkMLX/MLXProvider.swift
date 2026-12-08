@@ -13,11 +13,13 @@ import Tokenizers
 /// standard HF cache on first use) or a local directory, loaded once and kept resident.
 public enum MLXProvider {
     actor Models {
-        typealias Load = (task: Task<ModelContainer, Error>, prefixes: PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider)
+        typealias Load = (task: Task<ModelContainer, Error>, prefixes: PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider,
+                          base: PrefixCache)
         /// Each load gets its own prefix caches (#42), so a reload starts empty and a request still running on an
         /// unloaded model only fills a cache nothing reads. `scores`: the yes/no checks' (`yesNoScore`), apart so their
         /// prompts never push a dictation's out of the recent ones its snapshots are found from. `gate`: keeps decisions off
-        /// its generations (#75). `decider`: the decisions' own state, on base weights (#75).
+        /// its generations (#75). `decider`: the decisions' own state, on base weights (#75). `base`: `baseComplete`'s
+        /// (#170), whose KV is the base weights' and must never meet the adapter's.
         var loaded: [String: Load] = [:]
         /// `download` (fraction done) only reaches the first caller for `id`; later callers share its load.
         func get(_ id: String, download: (@Sendable (Double) -> Void)? = nil) -> Load {
@@ -43,14 +45,14 @@ public enum MLXProvider {
                 }
                 return container
             }
-            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8), GenerationGate(), Decider())
+            loaded[id] = (t, PrefixCache(), PrefixCache(minReuse: 64, minGain: 8), GenerationGate(), Decider(), PrefixCache(minReuse: 64, minGain: 8))
             return loaded[id]!
         }
         /// A failed load is forgotten so the next request retries it.
         func container(_ id: String, download: (@Sendable (Double) -> Void)? = nil) async throws
-            -> (ModelContainer, PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider) {
+            -> (ModelContainer, PrefixCache, scores: PrefixCache, gate: GenerationGate, decider: Decider, base: PrefixCache) {
             let l = get(id, download: download)
-            do { return (try await l.task.value, l.prefixes, l.scores, l.gate, l.decider) } catch { loaded[id] = nil; throw error }
+            do { return (try await l.task.value, l.prefixes, l.scores, l.gate, l.decider, l.base) } catch { loaded[id] = nil; throw error }
         }
         func keepOnly(_ ids: Set<String>) {
             for (id, l) in loaded where !ids.contains(id) { l.task.cancel(); loaded[id] = nil }
@@ -125,7 +127,7 @@ public enum MLXProvider {
     /// `dir` is read once and stays resident. Drops `id`'s prefix caches: their KV may come from the other adapter.
     /// Returns the seconds the swap took.
     public static func activateAdapter(_ id: String, dir: URL) async throws -> Double {
-        let (container, prefixes, scores, _, _) = try await models.container(id)
+        let (container, prefixes, scores, _, _, _) = try await models.container(id)
         let adapter = try await adapters.get(dir)
         let start = Date()
         try await container.perform {
@@ -166,7 +168,7 @@ public enum MLXProvider {
     }
 
     static let complete: Pipeline.Complete = { model, messages, _, timeout in
-        let (container, prefixes, _, gate, _) = try await models.container(model)
+        let (container, prefixes, _, gate, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
@@ -222,12 +224,61 @@ public enum MLXProvider {
         }
     }
 
+    /// The format step's call (#170, `Pipeline.formatComplete`): a generation on `model` with its LoRA layers off, so
+    /// an adapter model runs as its base. The whole generation runs inside one `container.perform`, LoRA off, under the
+    /// gate's `exclusive` (#75): no token loop of `complete` overlaps it, and no other model work sees the layers off.
+    /// Its prompt prefix comes from and goes to the load's `base` cache only: KV stored with the adapter on never
+    /// starts a base call, nor the other way round. Stops at `timeout` (throws), at `Pipeline.replyLimit`, or when the
+    /// calling task is cancelled (throws).
+    public static let baseComplete: Pipeline.Complete = { model, messages, _, timeout in
+        let deadline = Date().addingTimeInterval(timeout)
+        let (container, _, _, gate, _, base) = try await models.container(model)
+        let name = (model as NSString).lastPathComponent
+        let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
+        let (plan, entry, shared) = base.plan(tokens, enabled: PrefixCache.enabled, speculative: LivePreview.speculative)
+        ModelCallRecorder.current?.prompt(tokens: tokens.count, shared: shared)
+        let limit = Pipeline.replyLimit
+        let start = Date()
+        let (reply, generated, stop) = try await gate.exclusive {
+            try await container.perform { context in
+                let lora = context.model.namedModules().compactMap { $0.1 as? any LoRALayer }
+                for l in lora { l.loraEnabled = false }
+                defer { for l in lora { l.loraEnabled = true } }
+                let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0)
+                let lm = LMInput(tokens: MLXArray(tokens.map(Int32.init)))
+                let (cache, from) = try prefilled(lm, tokens, plan, entry, base, parameters, context, name)
+                var iterator = try TokenIterator(input: LMInput(text: lm.text[from...]), model: context.model, cache: cache, parameters: parameters)
+                var eos = context.configuration.eosTokenIds
+                for t in [context.tokenizer.eosToken, context.tokenizer.unknownToken].compactMap({ $0 }) + Array(context.configuration.extraEOSTokens) {
+                    if let id = context.tokenizer.convertTokenToId(t) { eos.insert(id) }
+                }
+                var ids: [Int] = [], stop = "eos"
+                while let t = iterator.next() {
+                    if eos.contains(t) { break }
+                    ids.append(t)
+                    if Task.isCancelled { stop = "cancelled"; break }
+                    if Date() > deadline { stop = "timeout"; break }
+                    if let limit, ids.count % 16 == 0, Pipeline.pastReplyLimit(context.tokenizer.decode(tokenIds: ids), limit: limit) {
+                        stop = "limit"; break
+                    }
+                }
+                // As MLXLMCommon's own loop: the iterator evaluates ahead; nothing may still run on MLX after this.
+                Stream.defaultStream.synchronize()
+                return (context.tokenizer.decode(tokenIds: ids, skipSpecialTokens: true), ids.count, stop)
+            }
+        }
+        timing.info("llm \(name, privacy: .public) base format prompt \(tokens.count) tok, \(plan.keep) reused, gen \(generated) tok, \(Int(Date().timeIntervalSince(start) * 1000)) ms, stop \(stop, privacy: .public)")
+        if stop == "timeout" { throw LLMError(description: "mlx: timed out after \(timeout)s") }
+        if stop == "cancelled" { throw CancellationError() }
+        return reply
+    }
+
     /// The hold's prefill (#139): prefills and stores the prefix the chats `a` and `b` share (`Pipeline.dictationPrefix`:
     /// system prompt and screen) while the key is held, so release prefills only the transcript and the tail. Generates
     /// nothing. Wasted on a press whose prompt turns out different (a short dictation, an edit). Call only with
     /// `model` loaded, or it loads it; await it before the request it is for, which plans before it can see the entry.
     public static func prefill(_ model: String, _ a: [ChatMessage], _ b: [ChatMessage]) async throws {
-        let (container, prefixes, _, _, _) = try await models.container(model)
+        let (container, prefixes, _, _, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         let start = Date()
         let la = try await container.prepare(input: input(a)), lb = try await container.prepare(input: input(b))
@@ -257,7 +308,7 @@ public enum MLXProvider {
     /// Its shared head (system message and level text, ~100 tokens) comes from the load's `scores` prefix cache (#42),
     /// stored once a second check repeats it; the term check's is too short to store.
     public static let yesNoScore: Pipeline.YesNoScore = { model, messages in
-        let (container, _, scores, _, _) = try await models.container(model)
+        let (container, _, scores, _, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         let lm = try await container.prepare(input: input(messages))
         let start = Date()
@@ -294,7 +345,7 @@ public enum MLXProvider {
     public static func hypScores(_ model: String, _ chats: [[ChatMessage]], base: Bool = false, splitAt: Int? = nil) async throws
         -> (scores: [Double], reused: Int) {
         let called = Date()
-        let (container, prefixes, _, gate, _) = try await models.container(model)
+        let (container, prefixes, _, gate, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         func tokens(_ chat: [ChatMessage]) async throws -> [Int] { try await container.prepare(input: input(chat)).text.tokens.asArray(Int.self) }
         var each: [[Int]] = []

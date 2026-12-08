@@ -100,6 +100,7 @@ struct SettingsView: View {
     @AppStorage(HypPick.Key.details) private var speechModelDetails = false
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
+    @AppStorage(AppFormat.key) private var formatForApp = false
     @AppStorage(LivePreview.key) private var liveCleanup = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
@@ -259,6 +260,12 @@ struct SettingsView: View {
                 }
             } footer: {
                 Text(cleanupLevel.note + " Apps can set their own." + (cleanupLevel == .polished && !cleanupTakesLevels ? " " + levelsNote : ""))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Format for the app", isOn: $formatForApp)
+            } footer: {
+                Text("Lays out each dictation for the app it goes into, without changing a word: chat apps get a casual lowercase start and no final period; email gets its greeting, paragraphs, lists and sign-off on their own lines; terminals and Claude get paragraphs and lists. Set the style per app in Apps." + (provider == "mlx" ? "" : " Email and prompt layout need an MLX model; other providers get the chat style only."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -541,6 +548,7 @@ private struct AppProfilesView: View {
         let sources = ContextSource.screen.isSubset(of: p.off) ? "Screen not read"
             : off.isEmpty ? "Nothing off" : "Off: " + off.joined(separator: ", ")
         return sources + (p.cleanup.map { " · Cleanup: \($0.displayName)" } ?? "") + (p.terminal.map { " · Terminal: \($0 ? "On" : "Off")" } ?? "")
+            + (p.format.map { " · Format: \($0.displayName)" } ?? "")
     }
 }
 
@@ -553,6 +561,12 @@ private struct ProfileSheet: View {
     private let global = ContextSources(.standard)
     /// What Terminal's Automatic resolves to for the draft's app (#152); nil while `Terminal.detect` runs.
     @State private var automatic: Bool?
+
+    /// What Format's Automatic resolves to for the draft (#170): a terminal (its Terminal setting, else detected) gets Prompt.
+    private var automaticFormat: AppFormat {
+        AppFormat.automatic(bundleID: draft.bundleID, host: AppProfile.host(draft.domain),
+                            terminal: !draft.bundleID.isEmpty && (draft.terminal ?? automatic ?? false))
+    }
 
     /// Terminal applies to app-only profiles (`Terminal.isTerminal`).
     private var appOnly: Bool { !draft.bundleID.isEmpty && AppProfile.host(draft.domain).isEmpty }
@@ -614,6 +628,16 @@ private struct ProfileSheet: View {
                     }
                 } footer: {
                     if !cleanupTakesLevels { Text(levelsNote).font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section {
+                    Picker("Format", selection: $draft.format) {
+                        Text("Automatic (\(automaticFormat.displayName))").tag(AppFormat?.none)
+                        ForEach(AppFormat.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                    }
+                } footer: {
+                    Text(AppFormat.enabled(.standard) ? "How dictations are laid out here. Words never change."
+                         : "Used once Format for the app is on in General.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if appOnly {
                     Section {

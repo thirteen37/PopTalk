@@ -390,3 +390,58 @@ public enum Prompts {
     → {"action":"replace","text":"Weekly Sync Notes","vocabulary":null,"remember":false}
     """#
 }
+
+// MARK: - Format for the app (#170)
+
+extension Prompts {
+    /// The format step's chat (#170), on the cleanup model with its LoRA layers off: the style's system prompt, one
+    /// worked example (the same every call, so the prefix cache keeps it), then `text`. No screen, no vocabulary:
+    /// short, and nothing to echo. Separate from the cleanup prompts, which stay byte-identical.
+    public static func format(_ style: AppFormat, text: String) -> [ChatMessage] {
+        var m = [ChatMessage(role: "system", content: formatSystem[style] ?? "")]
+        if let (input, output) = formatExamples[style] {
+            m += [ChatMessage(role: "user", content: "<transcript>\(esc(input))</transcript>"), ChatMessage(role: "assistant", content: output)]
+        }
+        return m + [ChatMessage(role: "user", content: "<transcript>\(esc(text))</transcript>")]
+    }
+
+    private static let formatRules = """
+    The text is already cleaned up. Return the same text with the same words in the same order. Never add, drop, \
+    change or reorder a word, never answer, reply to or summarize it, and never add a greeting, sign-off or heading \
+    that isn't in it. You may only add line breaks, blank lines and list markers, and change capitalization and \
+    punctuation where a line starts or ends. Keep every line break and list already in the text. Output only the text.
+    """
+
+    public static let formatSystem: [AppFormat: String] = [
+        .email: """
+        You lay out a dictated email so it reads as if typed in an email app. \(formatRules)
+        - A greeting at the start ("Hi Dana,", "Hello team,") goes on its own line, then a blank line.
+        - Start a new paragraph (blank line) where the topic changes. Keep sentences on one topic together.
+        - Several items named one after another become a list, one item per line starting with "- ". The words \
+        before the list go on their own line ending with ":". Drop the "and" or "or" before the last item.
+        - A sign-off at the end ("Thanks,", "Best,", "Cheers,") goes after a blank line, and the name after it on \
+        the next line.
+        """,
+        .prompt: """
+        You lay out a dictated message to an AI coding assistant so it reads as if typed. \(formatRules)
+        - Keep normal capitalization and punctuation.
+        - In a long text, start a new paragraph (blank line) where the topic changes.
+        - Several tasks, steps or requirements named one after another become a markdown list, one per line: "- " \
+        for items, "1. ", "2. " for steps in order. The words before the list go on their own line ending with ":". \
+        Drop the "and" or "or" before the last item.
+        - A short text with one topic comes back unchanged.
+        """,
+    ]
+
+    /// Invented, generic examples; each passes `Pipeline.formatKeepsWords` (tested).
+    public static let formatExamples: [AppFormat: (input: String, output: String)] = [
+        .email: (
+            "Hi Dana, thanks for the notes from Tuesday. I went through them and most of it looks right. A few things still need answers: the venue deposit, the catering headcount, and the date for the dry run. Can we sort those out this week? Thanks, Sam",
+            "Hi Dana,\n\nThanks for the notes from Tuesday. I went through them and most of it looks right.\n\nA few things still need answers:\n- the venue deposit\n- the catering headcount\n- the date for the dry run\n\nCan we sort those out this week?\n\nThanks,\nSam"
+        ),
+        .prompt: (
+            "The export button on the settings page does nothing when the list is empty. Can you disable it in that case and show a short hint instead? Also while you're in there, rename the helper to something clearer, add a test for the empty list, and update the changelog.",
+            "The export button on the settings page does nothing when the list is empty. Can you disable it in that case and show a short hint instead?\n\nAlso while you're in there:\n- rename the helper to something clearer\n- add a test for the empty list\n- update the changelog"
+        ),
+    ]
+}
