@@ -20,6 +20,9 @@ the history folder (asr-cache/picker/tok-*.json) keyed by a hash of the text; fe
   pick_model.py lm base|v7 [--budget 480]   training/.venv/bin/python (mlx-lm); resumable, rerun until "done"
   pick_model.py report [--lm base] [--seeds 10] [--old] [--labels]   --old: the models from before the confidence features;
       --labels: pick_label.py's hand labels (not skips) replace the history clips' silver references
+  pick_model.py boost              #165: words the vocabulary boost fixed and broke on the clips it changed, against the
+      hand labels and the silver reference, by term source; for the stored history and the current code (the last
+      scripts/replay-audio.zsh run). Seconds; label more with pick_label.py --boost-changed
   pick_model.py voices [--lm base]   #166: more recognizers in the shipped pick, on the hand-labelled history clips (silver
       dropped) and the real-voice bench (boosted); the new ones are PICK_RECS's beyond v2,v3,ultra,apple
 
@@ -454,6 +457,87 @@ def voices(title, clips, lm, new):
 
 # ---- selftest ----
 
+# ---- boost (#165) ----
+
+BOOST_REFS = ("label", "silver", "silver, labelled clips")
+
+def term_source(term, r):
+    """saved: in the record's prompt <vocabulary> (the saved vocabulary then); screen: all its words in the prompt's
+    screen text (a learned term on screen too counts here); other: neither (learned, most likely); no prompt: nothing
+    recorded to tell."""
+    users = [m.get("content") for m in r.get("messages") or [] if m.get("role") == "user"]
+    ctx = A.parse_ctx(users[-1]) if users else None
+    if not ctx: return "no prompt"
+    if term.lower() in {v.lower() for v in ctx[1]}: return "saved"
+    return "screen" if set(A.words(term)) <= set(A.words(ctx[0])) else "other"
+
+def boost_sources(r, a, b):
+    """The sources of the record's boost terms in what b changed in a, joined with +; unattributed: no term's words there."""
+    a, b, out = A.words(a), A.words(b), set()
+    for op, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "equal":
+            new = set(b[j1:j2])
+            out |= {term_source(t, r) for t in r.get("boost") or [] if set(A.words(t)) & new} or {"unattributed"}
+    return "+".join(sorted(out))
+
+def fix_break(ref, a, b):
+    """Normalised (`norm`) reference words right in b and not in a (fixed), the reverse (broken), and errors b saves."""
+    ref, a, b = norm(ref), norm(a), norm(b)
+    (ea, ma, _), (eb, mb, _) = A.align(ref, a), A.align(ref, b)
+    return len(mb - ma), len(ma - mb), ea - eb
+
+def boost_tally(rows, labels, v2raw, off, silver):
+    """{view (P.boosts): {"n": clip counts, ref kind (BOOST_REFS): {"all" or source: Counter}}} over the changed clips."""
+    out = {}
+    for r in rows:
+        lab = labels.get(r["id"]) or {}
+        ref = A.words(lab["text"]) if "text" in lab else None
+        for view, pair in P.boosts(r, v2raw.get(r["id"]), off.get(r["id"])).items():
+            if not P.changed(pair): continue
+            v = out.setdefault(view, {"n": Counter()})
+            v["n"].update(["changed", "labelled" if ref is not None else "skipped" if lab else "unlabelled"])
+            src, s = boost_sources(r, *pair), silver.get(r["id"])
+            for kind, x in zip(BOOST_REFS, (ref, s, s if ref is not None else None)):
+                if x is None: continue
+                f, b, saved = fix_break(x, *map(A.words, pair))
+                for k in ("all", src):
+                    v.setdefault(kind, {}).setdefault(k, Counter()).update(clips=1, fixed=f, broken=b, saved=saved, better=int(saved > 0), worse=int(saved < 0))
+    return out
+
+def boost_report():
+    rows, _ = A.history()
+    W, Q, V2 = (A.load(A.CACHE / "hist" / f"{n}.json") for n in ("whisper-large-v3", "qwen3-asr-1.7b", A.stem("v2")))
+    silver = {i: w for i, x in W.items() if (w := A.words(x.get("hyp") or "")) and w == A.words((Q.get(i) or {}).get("hyp") or "")}
+    T = boost_tally(rows, P.load_labels(P.labels_path()), {i: x.get("hyp") for i, x in V2.items()}, P.replay_boosted(), silver)
+    print("Word counts after `norm` (digits spelled out, fillers dropped). fixed/broken: reference words right only after/before "
+          "the boost; saved: errors saved (negative: added); better/worse: clips. Source: of the terms in the changed words.")
+    for view, name in (("stored", "stored history (rawTranscript vs the default recognizer's boosted text)"),
+                       ("current", "current code (v2 cache vs the last replay-audio run, pick off)")):
+        v = T.get(view)
+        if not v: print(f"\n{name}: no changed clips"); continue
+        print(f"\n{name}: " + ", ".join(f"{k} {v['n'][k]}" for k in ("changed", "labelled", "skipped", "unlabelled")))
+        print(f"{'reference':24} {'source':22} {'clips':>5} {'fixed':>5} {'broken':>6} {'saved':>5} {'better':>6} {'worse':>5}")
+        for kind in BOOST_REFS:
+            for src, c in sorted(v.get(kind, {}).items(), key=lambda kv: (kv[0] != "all", kv[0])):
+                print(f"{kind:24} {src:22} " + " ".join(f"{c[k]:{w}}" for k, w in (("clips", 5), ("fixed", 5), ("broken", 6), ("saved", 5), ("better", 6), ("worse", 5))))
+
+def boost_selftest():
+    prompt = '<screen app="A" window="W">\nKestrel notes\n</screen>\n<vocabulary>Zed</vocabulary>\n<transcript>x</transcript>'
+    rec = lambda i, raw, text, **kw: {"id": i, "rawTranscript": raw, "transcript": text, "boost": ["Kestrel", "Zed"],
+                                      "messages": [{"role": "user", "content": prompt}], **kw}
+    rows = [rec("b1", "ping the cat at 3", "Ping Kestrel at 3"), rec("b2", "zen mode", "Zed mode"), rec("b3", "a b", "a b"),
+            rec("b4", "x", "y", messages=[])]
+    assert term_source("Zed", rows[0]) == "saved" and term_source("kestrel", rows[0]) == "screen" and term_source("Quux", rows[0]) == "other"
+    assert boost_sources(rows[3], "x", "y") == "unattributed" and fix_break(("at", "3", "um"), ("at", "three"), ("a", "three")) == (0, 1, -1)
+    labels = {"b1": {"text": "ping Kestrel at three"}, "b2": {"text": "zen mode"}, "b4": {"how": "skip"}}
+    T = boost_tally(rows, labels, {"b3": "a b", "b1": "ping the cat at 3"}, {"b3": "a c", "b1": "ping the cat at 3"}, {"b2": ("zen", "mode")})
+    s = T["stored"]
+    assert s["n"] == Counter(changed=3, labelled=2, skipped=1), s["n"]
+    assert s["label"]["all"] == Counter(clips=2, fixed=1, broken=1, saved=1, better=1, worse=1), s["label"]
+    assert s["label"]["screen"]["fixed"] == 1 and s["label"]["saved"]["broken"] == 1 and set(s["label"]) == {"all", "screen", "saved"}
+    assert s["silver"] == s["silver, labelled clips"] == {"all": Counter(clips=1, broken=1, saved=-1, worse=1), "saved": Counter(clips=1, broken=1, saved=-1, worse=1)}
+    assert T["current"] == {"n": Counter(changed=1, unlabelled=1)}, T["current"]
+
 def selftest():
     """Invented clips: four recognizers garble words at different rates; the fourth is the worst but the fake LM likes
     its mistakes, so the LM argmax over-picks it and recognizer identity is worth learning."""
@@ -520,6 +604,7 @@ def selftest():
     assert (r["v2 alone"], r["apple alone"], r["new alone"]) == ((3, 1), (5, 5), (1, 0)), r
     assert r["shipped v2+v3+ultra, pick"] == r["shipped v2+v3+ultra, perfect"] == (3, 1) and r["+new, pick"] == r["new for v3, pick"] == (2, 0), r
     assert r["+new, perfect"] == (0, 0) and set(r) >= {"new for ultra, perfect"}, r
+    boost_selftest()
     print("selftest ok")
 
 def main():
@@ -540,6 +625,7 @@ def main():
             sets = load_sets()
             if a.labels: print(f"hand labels: {P.apply_labels(sets['history (raw)'])} history clips use one as the reference")
             report(sets, A.load(A.cache_dir("picker") / f"tok-{a.lm}.json"), a.seeds, CONFIGS if a.old else CONF)
+        elif a.cmd == "boost": boost_report()
         elif a.cmd == "voices":
             sets, lm = load_sets(), A.load(A.cache_dir("picker") / f"tok-{a.lm}.json")
             hist, new = sets["history (raw)"], [r for r in RECS if r not in SHIPPED + ["apple"]]
