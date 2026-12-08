@@ -208,7 +208,7 @@ if args.contains("--warmup-probe") {
 if let dir = opt("--format-swap-check") {
     do {
         let model = opt("--cleanup-model") ?? ModelSettings.fineTune
-        let call = dir == "base" ? MLXProvider.baseComplete : MLXProvider.formatComplete(adapter: URL(fileURLWithPath: dir))
+        let call = dir == "base" ? MLXProvider.baseComplete : MLXProvider.formatComplete(adapter: dir)
         let id = opt("--dictation") ?? "d-long-name-before-cursor", fid = opt("--case") ?? "f-e-meeting-notes"
         guard let d = try BenchCase.load(jsonl: String(contentsOfFile: "bench/cases.jsonl", encoding: .utf8)).first(where: { $0.id == id }),
               let f = try FormatCase.load(jsonl: String(contentsOfFile: "bench/format-cases.jsonl", encoding: .utf8)).first(where: { $0.id == fid })
@@ -593,23 +593,26 @@ if args.contains("--pick-selfcheck") {
 
 // Format bench (#170, approach A): runs `Pipeline.format` on bench/format-cases.jsonl, the app's format step on its
 // own, each case in its style (`FormatCase.formatStyle`: built in, edited or own). The model runs where the app's would
-// (`AppFormatStyle.minWords`; --min-words N: over N words in every style, Chat included) with its LoRA layers off
-// (`MLXProvider.baseComplete`): on the cleanup model, or --format-model's (base-e4b: base E4B from its text-only copy;
-// base-e2b: the cleanup model's base, the default; else a model id), or with --format-adapter DIR's LoRA adapter
-// swapped in on the cleanup model for each call, as the app would run a format fine-tune (`MLXProvider.formatComplete`). Scores each run with `FormatCase.score` (word check, then
+// (`AppFormatStyle.minWords`; --min-words N: over N words in every style, Chat included), as the app's default does:
+// the format fine-tune (`ModelSettings.formatFineTune`), or --format-adapter DIR's, swapped in on the cleanup model for
+// each call (`MLXProvider.formatComplete`); or with --format-model, with LoRA layers off (`MLXProvider.baseComplete`):
+// base-e2b the cleanup model's base, base-e4b base E4B from its text-only copy, else a model id. The same goes for
+// --format on in the main bench and --replay. Scores each run with `FormatCase.score` (word check, then
 // layout against `expected`; see its tolerance) and prints passes per style, failures by kind, the format call's
 // seconds (p50, p90) by input length, then every failing case with its input, expected and output (the reply, for a
 // reworded one): the cases are invented, so they can be shown. Writes the runs to --out (default bench/results).
-//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--format-model base-e4b | --format-adapter DIR]
+//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--format-model base-e2b|base-e4b | --format-adapter DIR]
 //     [--runs 1] [--filter 'f-e-*'] [--min-words N] [--out DIR]
-/// --format-model's model: nil for the cleanup model's own base (`base-e2b`, or none given).
+/// --format-model's model: nil for the cleanup model (`base-e2b`, or none given).
 let formatModel: String? = switch opt("--format-model") {
 case nil, "base-e2b": nil
 case "base-e4b": ModelSettings.e4b
 case let id?: id
 }
-/// --format-adapter's call (#170): its adapter swapped in on the cleanup model; else the LoRA-off base call.
-let formatCall = opt("--format-adapter").map { MLXProvider.formatComplete(adapter: URL(fileURLWithPath: $0)) } ?? MLXProvider.baseComplete
+/// The format adapter (#170): --format-adapter's, else the app's default unless --format-model picks a base.
+let formatAdapter = opt("--format-adapter") ?? (opt("--format-model") == nil ? ModelSettings.formatFineTune : nil)
+/// The format call: `formatAdapter` swapped in on the cleanup model; else the LoRA-off base call.
+let formatCall = formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete
 if formatModel != nil, opt("--format-adapter") != nil { fail("--format-model and --format-adapter don't go together") }
 if let path = opt("--format-cases") {
     struct Run: Encodable {
@@ -640,7 +643,7 @@ if let path = opt("--format-cases") {
             }
         }
         func pct(_ xs: [Double], _ p: Double) -> Double { xs.isEmpty ? 0 : xs.sorted()[Int((Double(xs.count) * p).rounded(.up)) - 1] }
-        print("model \(model)\(opt("--format-adapter").map { ", format adapter \($0)" } ?? ""), min words \(minWords.map(String.init) ?? "per style"), \(cases.count) cases, \(runs.count) runs")
+        print("model \(model)\(formatAdapter.map { ", format adapter \($0)" } ?? ""), min words \(minWords.map(String.init) ?? "per style"), \(cases.count) cases, \(runs.count) runs")
         var styles: [AppFormat] = []
         for c in cases where !styles.contains(c.style) { styles.append(c.style) }
         for style in styles {
@@ -668,10 +671,10 @@ if let path = opt("--format-cases") {
         day.dateFormat = BenchReport.dateFormat
         let dir = URL(fileURLWithPath: opt("--out") ?? "bench/results")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("format-\(day.string(from: Date()))-\(((opt("--format-adapter") ?? model) as NSString).lastPathComponent).json")
+        let file = dir.appendingPathComponent("format-\(day.string(from: Date()))-\(((formatAdapter ?? model) as NSString).lastPathComponent).json")
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try enc.encode(Report(meta: ["model": model, "formatAdapter": opt("--format-adapter") ?? "", "minWords": minWords.map(String.init) ?? "per style", "footprintMB": "\(MLXProvider.footprintMB())"], runs: runs))
+        try enc.encode(Report(meta: ["model": model, "formatAdapter": formatAdapter ?? "", "minWords": minWords.map(String.init) ?? "per style", "footprintMB": "\(MLXProvider.footprintMB())"], runs: runs))
             .write(to: file)
         print("\nfootprint \(MLXProvider.footprintMB()) MB\nwrote \(file.path)")
     } catch { fail(error) }
@@ -803,7 +806,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
 //     [--skip-gate on]   (#122: the skip gate on; out also gets skippedLLM, gateStop? and gateSeconds?)
-//     [--format on [--format-model base-e4b]]   (#170: "Format for the app" on: each row gets the automatic style of its
+//     [--format on [--format-model base-e2b|base-e4b | --format-adapter DIR]]   (#170: "Format for the app" on, as the app
+//       by default (the format fine-tune) or with that format model: each row gets the automatic style of its
 //       `bundleID` (no profiles, no domain); out also gets format, formatCalled, formatPassed and formatSeconds)
 //     [--fidelity on|shadow|off]   (#75 step 2: the fidelity probe, `on` by default like the app: rejects below
 //       Pipeline.fidelityProbeThreshold; `shadow` scores without acting; `off` skips it. Out also gets fidelity?,
@@ -977,7 +981,7 @@ if !guardsOff.isEmpty { meta["guards"] = guardsOff.sorted().map { "-" + $0 }.joi
 let levels = args.contains("--levels")
 if levels { meta["levels"] = "on" }
 let formatOn = opt("--format") == "on"
-if formatOn { meta["format"] = "on"; if let formatModel { meta["formatModel"] = formatModel } }
+if formatOn { meta["format"] = "on"; meta["formatModel"] = formatModel; meta["formatAdapter"] = formatAdapter }
 meta["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
 var size = 0
 sysctlbyname("hw.model", nil, &size, nil, 0)

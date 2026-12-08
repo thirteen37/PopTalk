@@ -229,18 +229,20 @@ public enum MLXProvider {
     public static let baseComplete = formatComplete(adapter: nil)
 
     /// The format step's call (#170, `Pipeline.formatComplete`), on `model` (the cleanup model): with `adapter` nil, a
-    /// generation with its LoRA layers off; with a format LoRA adapter's directory, one with that adapter in place of
-    /// `model`'s own (same base, rank, keys and layers: `swapAdapters`), put back after. The whole generation runs
+    /// generation with its LoRA layers off; with a format LoRA adapter's id (`ModelSettings.formatFineTune`, looked up
+    /// like a model id), one with that adapter in place of `model`'s own (same base, rank, keys and layers:
+    /// `swapAdapters`), put back after; with LoRA off, as for nil, when the adapter is missing or doesn't fit `model`
+    /// (logged). The whole generation runs
     /// inside one `container.perform` under the gate's `exclusive` (#75): no token loop of `complete` overlaps it, and no
     /// other model work sees the layers off or swapped, so the cleanup prefix caches stay valid. Its prompt prefix
     /// comes from and goes to its own `side` cache only. Stops at `timeout` (throws), at `Pipeline.replyLimit`, or when
     /// the calling task is cancelled (throws).
-    public static func formatComplete(adapter: URL?) -> Pipeline.Complete {
+    public static func formatComplete(adapter: String?) -> Pipeline.Complete {
         { model, messages, _, timeout in
         let deadline = Date().addingTimeInterval(timeout)
         let (container, _, _, gate, _, side) = try await models.container(model)
-        let swap: AdapterSwap? = if let adapter { try await swapAdapters(model, to: adapter) } else { nil }
-        let base = side(adapter?.path ?? "base")
+        let swap: AdapterSwap? = if let adapter { await swapAdapters(model, to: adapter) } else { nil }
+        let base = side(swap == nil ? "base" : adapter!)
         let name = (model as NSString).lastPathComponent
         let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
         let (plan, entry, shared) = base.plan(tokens, enabled: PrefixCache.enabled, speculative: LivePreview.speculative)
@@ -281,7 +283,7 @@ public enum MLXProvider {
                 return (context.tokenizer.decode(tokenIds: ids, skipSpecialTokens: true), ids.count, stop)
             }
         }
-        timing.info("llm \(name, privacy: .public) \(adapter == nil ? "base" : "adapter", privacy: .public) format prompt \(tokens.count) tok, \(plan.keep) reused, gen \(generated) tok, \(Int(Date().timeIntervalSince(start) * 1000)) ms, stop \(stop, privacy: .public)")
+        timing.info("llm \(name, privacy: .public) \(swap == nil ? "base" : "adapter", privacy: .public) format prompt \(tokens.count) tok, \(plan.keep) reused, gen \(generated) tok, \(Int(Date().timeIntervalSince(start) * 1000)) ms, stop \(stop, privacy: .public)")
         if stop == "timeout" { throw LLMError(description: "mlx: timed out after \(timeout)s") }
         if stop == "cancelled" { throw CancellationError() }
         return reply
@@ -316,26 +318,30 @@ public enum MLXProvider {
         }
     }
 
-    /// The swap for `model` (an adapter model, or a plain base) to the adapter in `dir`; throws unless `dir`'s base is
-    /// `model`'s.
-    static func swapAdapters(_ model: String, to dir: URL) async throws -> AdapterSwap {
-        guard let (formatBase, _) = ModelSettings.adapter(dir.path, roots: roots) else {
-            throw LLMError(description: "mlx: \(dir.path) is not a LoRA adapter")
+    /// The swap for `model` (an adapter model, or a plain base) to the format adapter `id`; nil, logged, when `id`
+    /// isn't an adapter here, its base isn't `model`'s, or (on an adapter model) its layers, rank, scale or keys differ
+    /// from `model`'s adapter: the caller runs `model` with LoRA off instead.
+    static func swapAdapters(_ model: String, to id: String) async -> AdapterSwap? {
+        do {
+            guard let (formatBase, dir) = ModelSettings.adapter(id, roots: roots) else { throw LLMError(description: "not found") }
+            let own = ModelSettings.adapter(model, roots: roots)
+            let base = own?.base ?? model
+            guard (ModelSettings.family(formatBase) ?? formatBase) == (ModelSettings.family(base) ?? base) else {
+                throw LLMError(description: "its base \(formatBase) isn't \(base)")
+            }
+            let format = try await adapters.get(dir)
+            guard let own else { return AdapterSwap(own: nil, format: format) }
+            let ownAdapter = try await adapters.get(own.dir)
+            let (a, b) = (ownAdapter.configuration, format.configuration)
+            guard a.numLayers == b.numLayers, a.fineTuneType == b.fineTuneType, a.loraParameters.rank == b.loraParameters.rank,
+                  a.loraParameters.scale == b.loraParameters.scale, a.loraParameters.keys == b.loraParameters.keys else {
+                throw LLMError(description: "its layers, rank, scale or keys differ")
+            }
+            return AdapterSwap(own: ownAdapter, format: format)
+        } catch {
+            timing.error("llm format adapter \(id, privacy: .public) not used on \(model, privacy: .public): \(String(describing: error), privacy: .public); LoRA off")
+            return nil
         }
-        let own = ModelSettings.adapter(model, roots: roots)
-        let base = own?.base ?? model
-        guard (ModelSettings.family(formatBase) ?? formatBase) == (ModelSettings.family(base) ?? base) else {
-            throw LLMError(description: "mlx: format adapter's base \(formatBase) isn't \(base)")
-        }
-        let format = try await adapters.get(dir)
-        guard let own else { return AdapterSwap(own: nil, format: format) }
-        let ownAdapter = try await adapters.get(own.dir)
-        let (a, b) = (ownAdapter.configuration, format.configuration)
-        guard a.numLayers == b.numLayers, a.fineTuneType == b.fineTuneType, a.loraParameters.rank == b.loraParameters.rank,
-              a.loraParameters.scale == b.loraParameters.scale, a.loraParameters.keys == b.loraParameters.keys else {
-            throw LLMError(description: "mlx: format adapter \(dir.lastPathComponent) isn't shaped like \(model)'s (layers, rank, scale, keys)")
-        }
-        return AdapterSwap(own: ownAdapter, format: format)
     }
 
     /// The hold's prefill (#139): prefills and stores the prefix the chats `a` and `b` share (`Pipeline.dictationPrefix`:
