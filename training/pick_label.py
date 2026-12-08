@@ -7,7 +7,9 @@
 each clip and shows you its candidate transcripts.
 
 Candidates per clip: the app's own (history.jsonl `candidates`, since #164; shown as live-<model>, * on the one it
-picked) and the offline recognizer caches (asr-cache/hist: v2, v3, ultra, apple). Only clips with more than one
+picked; `live` is the stored transcript of a dictation without them, boosted (#165)), `v2-boost` (v2 boosted by the
+current code: asr-cache/replay-audio/out-off.jsonl from scripts/replay-audio.zsh, when there is one) and the offline
+recognizer caches (asr-cache/hist: v2, v3, ultra, apple, unboosted). Only clips with more than one
 distinct word sequence; those where the Parakeets differ (what the shipped pick chooses among) first, then the ones
 only Apple's differs on, newest first within each; words some other candidate lacks are highlighted.
 
@@ -21,6 +23,8 @@ clip: {"id", "text" (absent for a skip), "how": pick|typed|skip, "recs": recogni
 pick_model.py report --labels uses them as the reference.
 
   pick_label.py [--skipped]   label
+  pick_label.py --boost-changed [--relabel]   #165: only the clips the vocabulary boost changed (`boosts`), skipped
+                              ones included; --relabel: labelled ones too (any list), to judge them with the boosted text
   pick_label.py --count       counts only
   pick_label.py selftest      invented data only
 
@@ -39,19 +43,41 @@ HL = ("\033[1;33m", "\033[0m")
 
 def labels_path(): return A.HIST / "pick-labels.jsonl"
 
+def replay_boosted():
+    """{id: v2 boosted by the current code} from the last scripts/replay-audio.zsh run (pick off), or {}."""
+    f = A.CACHE / "replay-audio" / "out-off.jsonl"
+    rows = (json.loads(l) for l in (f.read_text().splitlines() if f.exists() else []) if l.strip())
+    return {o["id"]: o["transcript"] for o in rows if o.get("transcript") is not None and not o.get("vadSkipped")}
+
+def boosts(r, v2raw, off):
+    """#165: (unboosted, boosted) texts per view, None without both. stored: what the app heard (rawTranscript, and the
+    default recognizer's boosted text); current: the offline v2 cache and `replay_boosted`.
+    ponytail: a pick made before history recorded candidates (2026-12-04) passes as a stored boost change."""
+    cands = r.get("candidates") or []
+    b = cands[0]["transcript"] if cands else r.get("transcript")
+    return {"stored": (r["rawTranscript"], b) if r.get("rawTranscript") is not None and b is not None else None,
+            "current": (v2raw, off) if v2raw is not None and off is not None else None}
+
+def changed(pair): return pair is not None and A.words(pair[0]) != A.words(pair[1])
+
 def clips():
-    """Disagreeing history dictations, newest first: {id, audio, dur, groups: [(words, first text, [recognizers])]}."""
+    """Disagreeing history dictations, newest first: {id, audio, dur, boost (`boosts` changed it in either view),
+    groups: [(words, first text, [recognizers])]}."""
     rows, _ = A.history()
     caches = {m: A.load(A.CACHE / "hist" / f"{A.stem(m)}.json") for m in RECS}  # read only: not cache_dir
-    out = []
+    off, out = replay_boosted(), []
     for r in reversed(rows):
         cands = [(f"live-{c['model']}" + "*" * bool(c.get("picked")), c["transcript"]) for c in r.get("candidates") or []]
+        if not r.get("candidates") and r.get("transcript") is not None: cands.append(("live", r["transcript"]))
+        if r["id"] in off: cands.append(("v2-boost", off[r["id"]]))
         cands += [(m, caches[m][r["id"]]["hyp"]) for m in RECS if (caches[m].get(r["id"]) or {}).get("hyp") is not None]
         groups = {}
         for name, text in cands: groups.setdefault(tuple(A.words(text)), (text, []))[1].append(name)
         if len(groups) > 1:
             dur = next((caches[m][r["id"]].get("dur") for m in RECS if r["id"] in caches[m]), None)
-            out.append({"id": r["id"], "audio": A.HIST / r["audio"], "dur": dur, "groups": [(w, t, n) for w, (t, n) in groups.items()]})
+            bv = boosts(r, (caches["v2"].get(r["id"]) or {}).get("hyp"), off.get(r["id"]))
+            out.append({"id": r["id"], "audio": A.HIST / r["audio"], "dur": dur, "boost": any(map(changed, bv.values())),
+                        "groups": [(w, t, n) for w, (t, n) in groups.items()]})
     return sorted(out, key=lambda c: not parakeets_differ(c))  # the shipped pick's disagreements first; stable: newest first within
 
 def parakeets_differ(c): return sum(any("apple" not in n for n in ns) for _, _, ns in c["groups"]) > 1
@@ -80,8 +106,8 @@ def record(c, how, text=None):
     w = tuple(A.words(text)) if text is not None else None
     return r | {"how": how, "recs": [n for v, _, ns in c["groups"] if v == w for n in ns], "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
 
-def todo(cs, labels, skipped=False):
-    return [c for c in cs if c["id"] not in labels or skipped and labels[c["id"]]["how"] == "skip"]
+def todo(cs, labels, skipped=False, relabel=False):
+    return [c for c in cs if c["id"] not in labels or relabel or skipped and labels[c["id"]]["how"] == "skip"]
 
 def apply_labels(clips, path=None):
     """pick_model.py report --labels: a hand label (not a skip) replaces the clip's silver reference. Returns how many."""
@@ -196,6 +222,21 @@ def selftest():
     hist = [{"key": "hist:r1", "ref": None}, {"key": "hist:r3", "ref": ("x",)}, {"key": "hist:r9", "ref": ("y",)}]
     save_labels(path, {"r1": record(cs[1], "typed", "The bat sat."), "r3": record(cs[0], "skip")})
     assert apply_labels(hist) == 1 and [c["ref"] for c in hist] == [("the", "bat", "sat"), ("x",), ("y",)]
+    # #165: r6 boosted at the time (live), r7 only by the current code (v2-boost); r2's replay equals its v2
+    lines += [req("r6", 6, rawTranscript="ping the cat", transcript="Ping Kestrel."), req("r7", 7, rawTranscript="a b", transcript="A b.")]
+    (d / "history.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    for i in ("r6", "r7"): (d / f"{i}.m4a").write_bytes(b"")
+    hyp["v2"] |= {"r6": "ping the cat", "r7": "a b"}
+    A.save(A.cache_dir("hist") / "parakeet-v2.json", {i: {"hyp": t, "dur": 2.5} for i, t in hyp["v2"].items()})
+    (A.cache_dir("replay-audio") / "out-off.jsonl").write_text("".join(json.dumps(o) + "\n" for o in [
+        {"id": "r7", "transcript": "A bee."}, {"id": "r2", "transcript": "OK"}, {"id": "r1", "transcript": "", "vadSkipped": True}]))
+    cs = clips()
+    assert [(c["id"], c["boost"]) for c in cs] == [("r7", True), ("r6", True), ("r3", False), ("r1", False)], cs
+    assert [g[2] for g in cs[0]["groups"]] == [["live", "v2"], ["v2-boost"]] and [g[2] for g in cs[1]["groups"]] == [["live"], ["v2"]]
+    assert boosts({"rawTranscript": "x", "transcript": "y", "candidates": [{"transcript": "X."}]}, None, "x") == {"stored": ("x", "X."), "current": None}
+    L = {"r6": record(cs[1], "skip"), "r7": record(cs[0], "pick", "a b")}
+    assert [c["id"] for c in todo([c for c in cs if c["boost"]], L, True)] == ["r6"]
+    assert [c["id"] for c in todo([c for c in cs if c["boost"]], L, True, True)] == ["r7", "r6"]
     print("selftest ok")
 
 def main():
@@ -203,17 +244,22 @@ def main():
     p.add_argument("cmd", nargs="?", choices=["selftest"])
     p.add_argument("--count", action="store_true", help="print counts only")
     p.add_argument("--skipped", action="store_true", help="also show the clips skipped before")
+    p.add_argument("--boost-changed", action="store_true", help="#165: only clips the vocabulary boost changed, skipped ones included")
+    p.add_argument("--relabel", action="store_true", help="also show the clips labelled before")
     a = p.parse_args()
     if a.cmd == "selftest": return selftest()
     os.umask(0o077)
     try:
         path, cs = labels_path(), clips()
         labels = load_labels(path)
+        if a.boost_changed: cs = [c for c in cs if c["boost"]]
+        skipped = a.skipped or a.boost_changed
         if a.count:
             hows = [r["how"] for r in labels.values()]
-            print(f"clips {len(cs)} (Parakeets differ {sum(map(parakeets_differ, cs))}), left {len(todo(cs, labels))}, labelled {sum(h != 'skip' for h in hows)} (typed {hows.count('typed')}), skipped {hows.count('skip')}")
+            print(f"clips {len(cs)} (Parakeets differ {sum(map(parakeets_differ, cs))}, boost changed {sum(c['boost'] for c in cs)}), "
+                  f"left {len(todo(cs, labels, skipped, a.relabel))}, labelled {sum(h != 'skip' for h in hows)} (typed {hows.count('typed')}), skipped {hows.count('skip')}")
             return
-        run(todo(cs, labels, a.skipped), labels, path)
+        run(todo(cs, labels, skipped, a.relabel), labels, path)
         hows = [r["how"] for r in labels.values()]
         print(f"\nlabelled {sum(h != 'skip' for h in hows)}, skipped {hows.count('skip')}, left {len(todo(cs, labels))} of {len(cs)}")
     except KeyboardInterrupt: print()
