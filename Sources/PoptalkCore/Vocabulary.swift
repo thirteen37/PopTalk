@@ -3,10 +3,16 @@ import Foundation
 public struct VocabTerm: Codable, Hashable, Sendable {
     public var text: String
     public var aliases: [String]
+    /// A boost term read off the screen (or learned from it), not saved by the user: `applyBoosts` holds it back
+    /// harder (#169). Set by `boostTerms`; never stored.
+    public var fromScreen = false
 
-    public init(text: String, aliases: [String] = []) {
+    private enum CodingKeys: String, CodingKey { case text, aliases }
+
+    public init(text: String, aliases: [String] = [], fromScreen: Bool = false) {
         self.text = text
         self.aliases = aliases
+        self.fromScreen = fromScreen
     }
 
     public init(from decoder: Decoder) throws {

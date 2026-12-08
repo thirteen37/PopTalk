@@ -564,10 +564,12 @@ if let i = args.firstIndex(of: "--replay") {
             var transcript = r.transcript, asrSeconds: Double?, picked: HypPicked?, vadSkipped: Bool?
             if let transcriber, let audioDir {
                 guard let name = r.audio, let samples = try? Speech.load(audioDir.appendingPathComponent(name)) else { noAudio += 1; try? FileManager.default.removeItem(at: dir); continue }
-                // History keeps the boost terms' texts; aliases as `boostTerms` adds them, and today's saved ones.
+                // History keeps the boost terms' texts; aliases as `boostTerms` adds them, and today's saved ones. A term
+                // not in the request's saved vocabulary came from the screen or the learned list (#169).
                 let boost = (r.boost ?? []).map { b in
                     let known = saved.terms.first { $0.text == b }?.aliases ?? []
-                    return VocabTerm(text: b, aliases: known + Pipeline.boostAliases(b).filter { a in !known.contains { $0.lowercased() == a } })
+                    return VocabTerm(text: b, aliases: known + Pipeline.boostAliases(b).filter { a in !known.contains { $0.lowercased() == a } },
+                                     fromScreen: !r.vocabulary.contains { $0.lowercased() == b.lowercased() })
                 }
                 t = Date()
                 vadSkipped = skipSilent ? await transcriber.isSilent(samples) : nil
