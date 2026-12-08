@@ -215,3 +215,23 @@ private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
     #expect(Pipeline.spanQuestion("render", text: cancel, span: cancel.range(of: "scratch that")!, act: .cancel).messages[0].content
         .contains("A: Book it for Friday\nB: Book it"))
 }
+
+// Step 4, shadow: a cancel phrase the prepass leaves as words; the trace says how it reads and what the model did.
+@Test func cancelPhrasesAreTracedNotExecuted() async {
+    func run(_ said: String, reply: String) async -> [StageRecord] {
+        let p = Pipeline(complete: { _, _, _, _ in reply },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "s", editModel: "b")
+        return await p.run(Request(transcript: said, selection: nil, context: ScreenSnapshot())).trace
+    }
+    let said = "Let's meet at the station, never mind, let's meet at the cafe on Mill Street."
+    let dropped = await run(said, reply: "Let's meet at the cafe on Mill Street.")
+    #expect(dropped.first { $0.name == "commandCue" }?.note == "cancel:command")
+    #expect(dropped.first { $0.name == "cancelShadow" } == StageRecord("cancelShadow", fired: true, note: "dropped"))
+    let kept = await run("Never mind, I found the charger in my bag.", reply: "Never mind, I found the charger in my bag.")
+    #expect(kept.first { $0.name == "commandCue" }?.note == "cancel:mention")
+    #expect(kept.first { $0.name == "cancelShadow" } == StageRecord("cancelShadow", fired: false, note: "kept"))
+    // An executed cancel and a plain dictation have no shadow record.
+    #expect(!(await run("Book it for Tuesday. Scratch that. Book it for Friday.", reply: "Book it for Friday.")).contains { $0.name == "cancelShadow" })
+    #expect(!(await run("The report is done and ready.", reply: "The report is done and ready.")).contains { $0.name == "cancelShadow" })
+}

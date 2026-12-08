@@ -64,6 +64,7 @@ extension Pipeline {
         Rule("dropsCorrection", .check, .reject, 173),
         Rule("dropsProtected", .check, .reject, 61),
         Rule("fidelityProbe", .check, .model, 75),
+        Rule("cancelShadow", .check, .parse, 182),
         Rule("format", .fit, .fit, 170),
         Rule("fitToCursor", .fit, .fit, 140),
         Rule("literally", .edit, .parse),
