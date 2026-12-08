@@ -65,8 +65,23 @@ import Testing
     #expect(same("The call is at seven thirty pm.", "The call is at 7:30 pm."))
     #expect(same("Order 05", "Order 5"))
     #expect(same("see you at seven pm", "see you at 7pm", .chat))
+    // Minutes added to a whole hour, cents to whole dollars (#191); "6 00" reads as "6:00", punctuation not being words.
+    #expect(same("at 6 PM", "at 6:00 pm"))
+    #expect(same("at 6 PM", "at 6:00pm"))
+    #expect(same("$5", "$5.00"))
+    #expect(same("at 6", "at 6 00"))
+    // A day after a month may drop its ordinal mark; "second" after a tens word is part of the ordinal.
+    #expect(same("on February 28th", "on Feb 28"))
+    #expect(same("on December 24th", "on Dec. 24"))
+    #expect(same("on December twenty fourth", "on Dec 24"))
+    #expect(same("on the 22nd", "on the twenty-second"))
+    #expect(same("on December twenty-second", "on Dec 22"))
+    #expect(same("a thirty second clip", "a 30-second clip"))
     #expect(same("It's about five percent of it.", "It's about 5% of it."))
     #expect(same("The joint is 280 dollars.", "The joint is $280."))
+    #expect(same("The fee is five dollars.", "The fee is $5.00."))  // #170's sign with #191's zeros
+    #expect(same("It's 280 dollars.", "It's 280.00 dollars."))
+    #expect(same("Up five percent.", "Up 5.00%."))
     // Everything else stays strict: another number, date or day, an ordinal for a cardinal, a dropped or added word.
     #expect(!same("We need six chairs.", "We need 7 chairs."))
     #expect(!same("We need six chairs.", "We need several chairs."))
@@ -77,8 +92,21 @@ import Testing
     #expect(!same("Dinner at seven pm.", "Dinner at seven."))
     #expect(!same("Dinner at seven.", "Dinner at 7 pm."))
     #expect(!same("Twenty one people came.", "20 people came."))
+    // #191's nearest false positives: another hour, an added digit, an ordinal outside a date, "a second" (the unit).
+    #expect(!same("at 6 PM", "at 7:00 pm"))
+    #expect(!same("$5", "$500"))
+    #expect(!same("at 6 PM", "at 6:30 pm"))
+    #expect(!same("came 3rd", "came 3"))
+    #expect(!same("the third of December", "the 3 of December"))
+    #expect(!same("on December third", "on Dec 4"))
+    #expect(!same("wait a second", "wait a 2nd"))
+    #expect(!same("wait thirty seconds", "wait 32nd"))
+    #expect(!same("a thirty second clip", "a 32nd clip"))
+    #expect(!same("on the 22nd", "on the twenty"))
     #expect(!same("It's five percent.", "It's 6%."))
     #expect(!same("Percent of what?", "Of what?"))  // only after a number
+    #expect(!same("The fee is five dollars.", "The fee is $500."))
+    #expect(!same("Up five percent.", "Up 5.5%."))
 }
 
 // MARK: Chat code rules (§5.2)
