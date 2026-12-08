@@ -58,7 +58,8 @@ public enum LivePreview {
     /// different hearing on purpose, so only an exact match counts. (The pick runs for dictations only, not edits.)
     public static func sameInput(_ ran: Request, _ final: Request, heard: Int? = nil, of samples: [Float] = [],
                                  picked: Bool = false) -> Bool {
-        guard ran.selection == final.selection, ran.context == final.context, ran.cleanup == final.cleanup else { return false }
+        guard ran.selection == final.selection, ran.context == final.context, ran.cleanup == final.cleanup,
+              ran.format == final.format else { return false }
         if ran.transcript == final.transcript { return true }
         guard !picked, let heard, heard <= samples.count else { return false }
         let floor = max(0.003, 0.25 * rms(samples[...]))
@@ -68,7 +69,8 @@ public enum LivePreview {
     /// A finished speculative result fit to insert as is; nil (cancelled), errors, "remember" edits (only the final run
     /// saves vocabulary) and raw inserts without a reject run again.
     public static func reusable(_ r: PipelineResult?) -> PipelineResult? {
-        guard let r, !r.degraded, r.remembered == nil else { return nil }
+        // #170: like a failed cleanup, a failed format call may succeed on a second try.
+        guard let r, !r.degraded, r.remembered == nil, r.format?.failed != true else { return nil }
         switch r.outcome {
         case .error: return nil
         // A failed or timed-out cleanup (e.g. while the GPU was busy) may succeed on a second try. A guard's reject

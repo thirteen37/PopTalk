@@ -58,4 +58,18 @@ c.jsonl 4 4 3 1 2 1 1 1 1 200 300
 EOF
 # --fidelity takes on (the default, like the app), shadow or off; checked before the build.
 [[ $(zsh ./replay.zsh --fidelity maybe 2>&1) == "--fidelity takes on, shadow or off" ]]
+
+# The format table (#170): only for outputs with a style; None ("plain") rows don't count.
+ff() { jq -nc --arg id $1 --arg st $2 --argjson c $3 --argjson p $4 --argjson s $5 \
+  '{id: $id, label: "Dictated", output: "", reply: "x", seconds: 1, repaired: [], format: $st, formatCalled: $c,
+    formatPassed: $p, formatSeconds: $s}' }
+{ ff 1 chat false null null; ff 5 email true true 1.2; ff 6 email true false 0.8; ff 7 email true null 3.5
+  ff 8 prompt false null null; ff 9 plain false null null } > $dir/d.jsonl
+diff =(zsh ./replay.zsh counts $dir/in.jsonl $dir/d.jsonl | sed '1,/^$/d' | awk '{$1=$1; print}') - <<'EOF'
+config style n called passed rejected error p50ms p90ms
+d.jsonl chat 1 0 0 0 0 0 0
+d.jsonl email 3 3 1 1 1 1200 3500
+d.jsonl prompt 1 0 0 0 0 0 0
+EOF
+[[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on or off" ]]
 print "replay: ok"

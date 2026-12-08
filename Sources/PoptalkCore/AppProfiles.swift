@@ -58,10 +58,13 @@ public struct AppProfile: Codable, Identifiable, Equatable, Sendable {
     public var cleanup: CleanupLevel?
     /// Treat the app as a terminal (#152); nil: automatic (`Terminal.isTerminal`). App-only profiles only.
     public var terminal: Bool?
+    /// "Format for the app" (#170); nil: automatic (`AppFormat.automatic`). Optional, so older profiles decode.
+    public var format: AppFormat?
 
     public init(bundleID: String = "", domain: String = "", off: Set<ContextSource> = [], cleanup: CleanupLevel? = nil,
-                terminal: Bool? = nil) {
+                terminal: Bool? = nil, format: AppFormat? = nil) {
         (self.bundleID, self.domain, self.off, self.cleanup, self.terminal) = (bundleID, domain, off, cleanup, terminal)
+        self.format = format
     }
 
     /// The host part of what a user typed: "https://Mail.Example.com/inbox" → "mail.example.com", "*.example.com" →
@@ -95,9 +98,12 @@ public struct ResolvedProfile: Sendable, Equatable {
     public var custom = false
     /// The sources the profile turned off that Settings → Context had on, for the status strip (#127).
     public var appOff: Set<ContextSource> = []
+    /// The app's format style (#170): its profile's, else automatic. Applied only with the global switch on.
+    public var format: AppFormat
 
-    public init(sources: ContextSources, cleanup: CleanupLevel = .clean, custom: Bool = false, appOff: Set<ContextSource> = []) {
-        (self.sources, self.cleanup, self.custom, self.appOff) = (sources, cleanup, custom, appOff)
+    public init(sources: ContextSources, cleanup: CleanupLevel = .clean, custom: Bool = false, appOff: Set<ContextSource> = [],
+                format: AppFormat = .plain) {
+        (self.sources, self.cleanup, self.custom, self.appOff, self.format) = (sources, cleanup, custom, appOff, format)
     }
 }
 
@@ -114,16 +120,20 @@ public enum AppProfiles {
     }
 
     /// The most specific profile matching the app and page (`AppProfile.rank`) turns its sources off `defaults`, and
-    /// its level, if set, replaces the global `cleanup`.
+    /// its level, if set, replaces the global `cleanup`; its format, if set, the automatic one (#170, `terminal`: the
+    /// app is one, as `Terminal.isTerminal` resolves it).
     /// Hard exclusions win over any profile: a password field or manager (`isSensitive`, or a listed bundle ID)
     /// reads nothing; a private window ignores domain profiles and reads no nearby text, OCR or domain.
     public static func resolve(bundleID: String?, domain: String?, isPrivate: Bool, isSensitive: Bool = false,
-                               profiles: [AppProfile], defaults: ContextSources, cleanup: CleanupLevel = .clean) -> ResolvedProfile {
-        var r = ResolvedProfile(sources: defaults, cleanup: cleanup)
+                               profiles: [AppProfile], defaults: ContextSources, cleanup: CleanupLevel = .clean,
+                               terminal: Bool = false) -> ResolvedProfile {
+        var r = ResolvedProfile(sources: defaults, cleanup: cleanup,
+                                format: AppFormat.automatic(bundleID: bundleID, host: isPrivate ? nil : domain, terminal: terminal))
         if let match = profiles.filter({ $0.matches(bundleID: bundleID, host: isPrivate ? nil : domain) })
             .max(by: { $0.rank < $1.rank }) {
             r.custom = true
             r.cleanup = match.cleanup ?? cleanup
+            r.format = match.format ?? r.format
             r.appOff = match.off.filter { defaults[$0] }
             for s in match.off { r.sources[s] = false }
         }
@@ -134,12 +144,14 @@ public enum AppProfiles {
         return r
     }
 
-    /// Whether capture should look up the page's host: the app's own resolution lets the domain into the prompt, or a
-    /// website profile for this app (or any app) could still match. Never in a private window or a password manager.
-    public static func needsDomain(bundleID: String?, isPrivate: Bool, profiles: [AppProfile], defaults: ContextSources) -> Bool {
+    /// Whether capture should look up the page's host: the app's own resolution lets the domain into the prompt, a
+    /// website profile for this app (or any app) could still match, or `format` (the switch, #170) could pick Email by
+    /// it. Never in a private window or a password manager.
+    public static func needsDomain(bundleID: String?, isPrivate: Bool, profiles: [AppProfile], defaults: ContextSources,
+                                   format: Bool = false) -> Bool {
         guard !isPrivate, !CapturePolicy.isSensitive(subrole: nil, bundleID: bundleID) else { return false }
         let b = bundleID?.lowercased()
-        return resolve(bundleID: bundleID, domain: nil, isPrivate: false, profiles: profiles, defaults: defaults).sources.webDomain
+        return format || resolve(bundleID: bundleID, domain: nil, isPrivate: false, profiles: profiles, defaults: defaults).sources.webDomain
             || profiles.contains { !$0.domain.isEmpty && ($0.bundleID.isEmpty || $0.bundleID.lowercased() == b) }
     }
 
@@ -156,14 +168,14 @@ public enum AppProfiles {
     }
 
     /// Turns every screen source off (or back on) in `bundleID`'s app-only profile, adding it, or dropping it once it
-    /// turns nothing off and sets no level or terminal.
+    /// turns nothing off and sets no level, terminal or format.
     public static func setScreenOff(_ on: Bool, bundleID: String, in profiles: inout [AppProfile]) {
         guard let i = profiles.firstIndex(where: { $0.matchesAppOnly(bundleID) }) else {
             if on { profiles.append(AppProfile(bundleID: bundleID, off: ContextSource.screen)) }
             return
         }
         if on { profiles[i].off.formUnion(ContextSource.screen) } else { profiles[i].off.subtract(ContextSource.screen) }
-        if profiles[i].off.isEmpty, profiles[i].cleanup == nil, profiles[i].terminal == nil { profiles.remove(at: i) }
+        if profiles[i].off.isEmpty, profiles[i].cleanup == nil, profiles[i].terminal == nil, profiles[i].format == nil { profiles.remove(at: i) }
     }
 }
 

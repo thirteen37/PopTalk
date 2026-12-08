@@ -165,7 +165,7 @@ extension MLXProvider {
                        hook: (@Sendable (Int) throws -> Void)? = nil) async throws -> [DecisionResult] {
         guard !questions.isEmpty else { return [] }
         let dir = try dir ?? DecisionHeads.directory(for: model, roots: roots)
-        let (container, _, _, gate, decider) = try await models.container(model)
+        let (container, _, _, gate, decider, _) = try await models.container(model)
         let start = Date()
         // Tokenised before the gate, so the exclusive part is model work only.
         let prompts = try await container.perform { ctx in

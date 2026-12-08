@@ -282,8 +282,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-"
             Timing.log.info("press: capture start, app \(app, privacy: .public)")
             profile = nil
+            let terminal = NSWorkspace.shared.frontmostApplication.map { isTerminal($0) } ?? false
             contextTask = Task {
-                let c = await ScreenContext.capture()
+                let c = await ScreenContext.capture(terminal: terminal)
                 profile = c.profile
                 return c
             }
@@ -421,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             overlay.showWorking(heard: heard.text)
             var request = Request(transcript: heard.text, selection: selection, context: snapshot, cleanup: profile.cleanup)
             request.terms = terms
+            request.format = formatStyle(profile)
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
             // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
             // showed, as heard then. Not when Best-of picked another recognizer's hearing (#164), on purpose.
@@ -461,7 +463,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pipeline = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: learnedTerms(sources),
                                 cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
-        if models.provider == "mlx" { (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore) }
+        if models.provider == "mlx" {
+            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+            // #170: other providers get Chat's code rules only
+            (pipeline.formatComplete, pipeline.formatModel) = (MLXProvider.baseComplete, models.formatModel)
+        }
         let id = UUID()
         // Before apply, which moves lastInsert to this request.
         let focused = history.isEnabled && cleanup == nil ? TextIO.focusedElement() : nil
@@ -479,6 +485,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 .offer(known: store.terms, isWord: TypingWatch.isWord)
         }
         Timing.mark("release: pipeline done", since: t0)
+        if let f = result.format {  // #170: no text
+            let check = f.passed.map { $0 ? "pass" : "fail" } ?? (f.failed ? "error" : "none")
+            Timing.log.info("format \(f.style.rawValue, privacy: .public) \(Int((f.seconds ?? 0) * 1000)) ms, check \(check, privacy: .public)")
+        }
         let shown = if let cleanup { await replaceRaw(cleanup, with: result, id: id) }
             else if let editing { await editInsert(editing, with: result, transcript: request.transcript, id: id) } else {
             await apply(result, cursorKnown: request.context.cursorOffset != nil, id: id,
@@ -501,6 +511,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         entry.speechModel = transcriberModel
         entry.cleanup = request.cleanup.rawValue
         entry.candidates = candidates.isEmpty ? nil : candidates
+        if let f = result.format {
+            (entry.format, entry.formatMessages, entry.formatReply, entry.formatPassed) = (f.style.rawValue, f.messages, f.reply, f.passed)
+        }
         (entry.kind, entry.promptTokens, entry.sharedPrefix) = (call?.kind, call?.promptTokens, call?.sharedPrefix)
         history.append(entry)
         if let corrects { history.append(HistoryEvent(.correction, id: corrects, by: id)) }
@@ -523,7 +536,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let app = NSWorkspace.shared.frontmostApplication
             Task {
                 defer { self.busy = false }
-                await self.process(raw.request, raw: raw.rawTranscript, boost: raw.boost, sources: raw.sources, samples: nil,
+                var request = raw.request
+                request.format = nil  // #170: the offer's replacement isn't formatted (v1)
+                await self.process(request, raw: raw.rawTranscript, boost: raw.boost, sources: raw.sources, samples: nil,
                                    started: Date(), app: app, cleanup: raw, since: .now)
             }
         }
@@ -740,6 +755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                     paused: LivePreview.paused(samples), edit: fixed.selection != nil) {
                     var request = Request(transcript: text, selection: fixed.selection, context: fixed.context, cleanup: fixed.cleanup)
                     request.terms = fixed.terms
+                    request.format = fixed.format
                     speculate(request, fixed, heard: samples.count, since: tick)
                 }
                 showLive()
@@ -770,6 +786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// and boost terms the final pass also uses (`pressTerms`), and the model settings.
     private struct LiveInput {
         let context: ScreenSnapshot, selection: String?, cleanup: CleanupLevel, terms: [VocabTerm], boost: [VocabTerm], learned: [VocabTerm]
+        let format: AppFormatStyle?
         let complete: Pipeline.Complete, models: ModelSettings.Selection, features: DictationFeatures
     }
 
@@ -791,7 +808,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let learned = learnedTerms(sources)
         let (terms, boost) = pressTerms(context, sources, learned: learned)
         return LiveInput(context: context, selection: selection, cleanup: profile.cleanup, terms: terms, boost: boost, learned: learned,
-                         complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
+                         format: formatStyle(profile), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
+    }
+
+    /// The press's format style (#170): its profile's, with "Format for the app" on; nil (None) when off, or when the
+    /// profile names a style since deleted.
+    private func formatStyle(_ profile: ResolvedProfile) -> AppFormatStyle? {
+        AppFormat.enabled(.standard) ? AppFormatStyle.find(profile.format, in: AppFormatStyle.all(.standard)) : nil
     }
 
     /// The latest speculative run of this press (#43), the samples it heard, and its model call; the task returns nil
@@ -810,7 +833,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
-        if fixed.models.provider == "mlx" { (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore) }
+        if fixed.models.provider == "mlx" {
+            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+            // #170: the preview shows the formatted text
+            (pipeline.formatComplete, pipeline.formatModel) = (MLXProvider.baseComplete, fixed.models.formatModel)
+        }
         let task = Task { [weak self] () -> PipelineResult? in
             let r = await LivePreview.$speculative.withValue(true) { await pipeline.run(request) }
             guard !Task.isCancelled else { return nil }

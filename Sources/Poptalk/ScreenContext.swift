@@ -11,7 +11,8 @@ enum ScreenContext {
     typealias Captured = (snapshot: ScreenSnapshot, profile: ResolvedProfile)
 
     /// Resolves the press's app profile (#96) before any source is read, and returns it with what was read.
-    static func capture() async -> Captured {
+    /// `terminal`: the frontmost app is one (`Terminal.isTerminal`), for its automatic format (#170).
+    static func capture(terminal: Bool = false) async -> Captured {
         let start = ContinuousClock.now
         defer { Timing.mark("context total", since: start) }
         let (profiles, defaults, cleanup) = (AppProfiles.load(.standard), ContextSources(.standard), CleanupLevel(.standard))
@@ -20,7 +21,7 @@ enum ScreenContext {
         }
         let resolve = { (domain: String?, isPrivate: Bool, isSensitive: Bool) in
             AppProfiles.resolve(bundleID: app.bundleIdentifier, domain: domain, isPrivate: isPrivate, isSensitive: isSensitive,
-                                profiles: profiles, defaults: defaults, cleanup: cleanup)
+                                profiles: profiles, defaults: defaults, cleanup: cleanup, terminal: terminal)
         }
         var snap = ScreenSnapshot(appName: app.localizedName ?? "")
         guard !isSensitive() else { return (snap, resolve(nil, false, true)) }
@@ -36,14 +37,14 @@ enum ScreenContext {
             addressField: app.bundleIdentifier == "com.apple.Safari" ? window.flatMap(addressFieldDescription) : nil)
         // The page's host, for matching and (if the profile allows) the prompt; not looked up when neither can use it.
         let wantsDomain = AppProfiles.needsDomain(bundleID: app.bundleIdentifier, isPrivate: isPrivate,
-                                                  profiles: profiles, defaults: defaults)
+                                                  profiles: profiles, defaults: defaults, format: AppFormat.enabled(.standard))
         let domain = wantsDomain ? focused.flatMap(webDomain) : nil
         let profile = resolve(domain, isPrivate, false)
         let sources = profile.sources  // #40, #96: a disabled source is never read
         let off = ContextSource.allCases.filter { defaults[$0] && !sources[$0] }.map(\.rawValue)
         Timing.log.info("""
             context profile \(profile.custom ? "custom" : "default", privacy: .public), off: \(off.joined(separator: ","), privacy: .public), \
-            cleanup \(profile.cleanup.rawValue, privacy: .public)
+            cleanup \(profile.cleanup.rawValue, privacy: .public), format \(profile.format.rawValue, privacy: .public)
             """)
         if sources.webDomain, let domain { snap.webDomain = domain }
         if let focused, sources.focusedText {

@@ -44,6 +44,12 @@ public struct HistoryRequest: Codable, Equatable, Sendable {
     /// The hypothesis pick's recognizers (#164), the default first, when their transcripts differed in words; absent
     /// otherwise and in older lines. `transcript` is the picked one's.
     public var candidates: [HypCandidate]?
+    /// The format step (#170): the style (`AppFormat` raw value), its model call's messages and reply, and the word
+    /// check on that reply; absent for None, in older lines, and (messages, reply, passed) when no model was called.
+    public var format: String?
+    public var formatMessages: [ChatMessage]?
+    public var formatReply: String?
+    public var formatPassed: Bool?
 
     public init(id: UUID, at: Date, app: String, bundleID: String? = nil, rawTranscript: String, transcript: String,
                 boost: [String] = [], selection: String? = nil, provider: String, model: String? = nil,

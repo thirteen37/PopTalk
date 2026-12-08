@@ -10,6 +10,9 @@ public struct Request: Sendable {
     /// The press's `boostTerms` over `context` (with screen terms), worked out once by the app (#149); nil: `run`
     /// works them out.
     public var terms: [VocabTerm]?
+    /// How a dictation is laid out for its app (#170, `AppFormatStyle`); nil (None) unless the "Format for the app"
+    /// switch is on. Edits ignore it.
+    public var format: AppFormatStyle?
 
     public init(transcript: String, selection: String?, context: ScreenSnapshot, cleanup: CleanupLevel = .clean) {
         self.transcript = transcript
@@ -54,6 +57,8 @@ public struct PipelineResult: Equatable, Sendable {
     /// The fidelity probe's score of the repaired reply and its own seconds (#75 step 2), when it ran; replay counts.
     public var fidelityScore: Double?
     public var fidelitySeconds: Double?
+    /// The format step (#170) for a dictation with a style other than None; nil otherwise.
+    public var format: FormatRun?
 
     public init(outcome: Outcome, vocabularyOffer: VocabTerm? = nil, remembered: VocabTerm? = nil, degraded: Bool = false,
                 modelAction: String? = nil, skippedLLM: Bool = false) {
@@ -90,6 +95,12 @@ public struct Pipeline: Sendable {
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
     /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
+    /// The format step's model call (#170): the cleanup model with its LoRA layers off (MLX only); nil gives
+    /// Email and Prompt nothing to call, so only Chat's code rules run. Not wrapped by a `ModelCallRecorder`, so
+    /// history's cleanup call stays the cleanup call.
+    public var formatComplete: Complete?
+    /// The model `formatComplete` runs (#170); nil: the cleanup model.
+    public var formatModel: String?
 
     public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], cleanupModel: String, editModel: String,
                 cleanupTimeout: TimeInterval = 4, editTimeout: TimeInterval = 20, features: DictationFeatures = DictationFeatures()) {
@@ -145,13 +156,22 @@ public struct Pipeline: Sendable {
             let gate = !features.skipGate || verbatim ? nil
                 : (stop: Self.skipGateStop(said: r.transcript, transcript: transcript, terms: Self.recaseCandidates(terms)),
                    seconds: Date().timeIntervalSince(gateStart))
-            func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false) -> PipelineResult {
+            // #170: after cleanup and its guards, before `fit`. Only a used cleanup reply reaches the model (`model`);
+            // raw, Verbatim and skip-gate inserts get the code rules only.
+            func layout(_ s: String, model: Bool) async -> (String, FormatRun?) {
+                await Self.format(s, style: r.format, keep: terms, model: model ? formatModel ?? cleanupModel : nil, call: formatComplete)
+            }
+            func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
                 var res = PipelineResult(outcome: outcome, degraded: degraded, skippedLLM: skippedLLM)
                 res.recased = fixed
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
+                res.format = format
                 return res
             }
-            if verbatim || gate.map({ $0.stop == nil }) == true { return result(.insert(fit(transcript), label: "Dictated"), skippedLLM: true) }
+            if verbatim || gate.map({ $0.stop == nil }) == true {
+                let (text, run) = await layout(transcript, model: false)
+                return result(.insert(fit(text), label: "Dictated"), skippedLLM: true, format: run)
+            }
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
@@ -166,10 +186,14 @@ public struct Pipeline: Sendable {
                 }
             }
             catch is ModelLoading {
-                return result(.insert(fit(transcript), label: "Dictated (raw) · model loading"), degraded: true)
+                let (text, run) = await layout(transcript, model: false)
+                return result(.insert(fit(text), label: "Dictated (raw) · model loading"), degraded: true, format: run)
             }
             catch { reply = nil }
-            guard let reply else { return result(.insert(fit(transcript), label: "Dictated (raw)")) }
+            guard let reply else {
+                let (text, run) = await layout(transcript, model: false)
+                return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
+            }
             var repaired: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
                 let next = step.run(out, transcript)
@@ -190,7 +214,8 @@ public struct Pipeline: Sendable {
                 fidelity = (score, Date().timeIntervalSince(start))
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
             }
-            var res = result(rejectedBy == nil ? .insert(fit(cleaned), label: "Dictated") : .insert(fit(transcript), label: "Dictated (raw)"))
+            let (text, run) = await layout(rejectedBy == nil ? cleaned : transcript, model: rejectedBy == nil)
+            var res = result(.insert(fit(text), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
             res.rejectedBy = rejectedBy
             res.repaired = repaired
             (res.fidelityScore, res.fidelitySeconds) = (fidelity?.score, fidelity?.seconds)
@@ -737,7 +762,7 @@ extension Pipeline {
     }
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
-    nonisolated(unsafe) private static let listMarker = /^\h*(?:[-*•–]|\d{1,2}[.)])\h+/
+    nonisolated(unsafe) static let listMarker = /^\h*(?:[-*•–]|\d{1,2}[.)])\h+/
 
     /// A word, then a line break (and anything but words around it), then the next word (looked ahead, so it
     /// can also start the next break).

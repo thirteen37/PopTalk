@@ -107,18 +107,28 @@ public enum ModelSettings {
 
     public struct Selection: Equatable, Sendable {
         public var provider: String, cleanupModel: String, editModel: String
+        /// The format step's model (#170, MLX only): nil, the cleanup model with its LoRA layers off.
+        public var formatModel: String?
         /// MLX models to load and keep warm, each once.
         public var mlxModels: [String] {
-            provider == "mlx" ? (cleanupModel == editModel ? [cleanupModel] : [cleanupModel, editModel]) : []
+            guard provider == "mlx" else { return [] }
+            var ids: [String] = []
+            for id in [cleanupModel, editModel, formatModel].compactMap({ $0 }) where !ids.contains(id) { ids.append(id) }
+            return ids
         }
     }
+
+    /// The format model setting (#170): empty for the cleanup model's own base, else a model id (base E4B). Used only
+    /// with "Format for the app" on, so it loads nothing otherwise.
+    public static let formatModelKey = "mlxFormatModel"
 
     public static func selection(_ d: UserDefaults) -> Selection {
         let p = d.string(forKey: "provider") ?? "mlx"
         guard p != "apple" else { return Selection(provider: p, cleanupModel: "apple", editModel: "apple") }
         let prefix = p == "lmstudio" ? "lmstudio" : "mlx"
+        let format = d.string(forKey: formatModelKey).flatMap { p == "mlx" && AppFormat.enabled(d) && !$0.isEmpty ? $0 : nil }
         return Selection(provider: prefix, cleanupModel: d.string(forKey: prefix + "CleanupModel") ?? "",
-                         editModel: d.string(forKey: prefix + "EditModel") ?? "")
+                         editModel: d.string(forKey: prefix + "EditModel") ?? "", formatModel: format)
     }
 }
 
