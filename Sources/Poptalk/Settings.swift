@@ -101,6 +101,8 @@ struct SettingsView: View {
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
     @AppStorage(AppFormat.key) private var formatForApp = false
+    @AppStorage(ModelSettings.formatModelKey) private var formatModel = ""
+    @State private var editingStyles = false
     @AppStorage(LivePreview.key) private var liveCleanup = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
@@ -249,7 +251,8 @@ struct SettingsView: View {
                     }
                     let sel = Settings.selection
                     ForEach(sel.mlxModels, id: \.self) { id in
-                        let role = sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
+                        let role = ![sel.cleanupModel, sel.editModel].contains(id) ? "Format model"
+                            : sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
                         modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
                     }
                 }
@@ -264,13 +267,15 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Format for the app", isOn: $formatForApp)
+                LabeledContent("Styles") { Button("Edit Styles…") { editingStyles = true } }
             } footer: {
-                Text("Lays out each dictation for the app it goes into, without changing a word: chat apps get a casual lowercase start and no final period; email gets its greeting, paragraphs, lists and sign-off on their own lines; terminals and Claude get paragraphs and lists. Set the style per app in Apps." + (provider == "mlx" ? "" : " Email and prompt layout need an MLX model; other providers get the chat style only."))
+                Text("Lays out each dictation in the style of the app it goes into, without changing a word: chat apps get a lowercase start and no final period; email gets its greeting, paragraphs, lists and sign-off on their own lines; terminals and Claude get paragraphs and lists. A style can also set casing, punctuation, and how numbers, dates and times are written. Edit the styles or add your own here, and pick one per app in Apps." + (provider == "mlx" ? "" : " Styles need an MLX model; other providers get Chat's lowercase start only."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .fitted()
+        .sheet(isPresented: $editingStyles) { FormatStylesView() }
     }
 
     /// Tuning details and experimental features (#113), on their own tab so the others stay short.
@@ -290,6 +295,14 @@ struct SettingsView: View {
                     modelStatusRow("Status", Settings.selection.cleanupModel)
                     MLXModelPicker(label: "Edit model", id: $mlxEditModel)
                     modelStatusRow("Status", Settings.selection.editModel)
+                    // #170: the cleanup model with its LoRA layers off (base E2B for the fine-tune), or base E4B.
+                    Picker("Format model", selection: $formatModel) {
+                        Text("Cleanup model's base").tag("")
+                        Text("Gemma 4 E4B").tag(ModelSettings.e4b)
+                    }
+                    if let id = Settings.selection.formatModel { modelStatusRow("Status", id) }
+                    Text("Lays out dictations when Format for the app is on. Gemma 4 E4B may follow a style better, but is slower and uses about 3 GB more memory.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             Section("Features") {
@@ -548,7 +561,7 @@ private struct AppProfilesView: View {
         let sources = ContextSource.screen.isSubset(of: p.off) ? "Screen not read"
             : off.isEmpty ? "Nothing off" : "Off: " + off.joined(separator: ", ")
         return sources + (p.cleanup.map { " · Cleanup: \($0.displayName)" } ?? "") + (p.terminal.map { " · Terminal: \($0 ? "On" : "Off")" } ?? "")
-            + (p.format.map { " · Format: \($0.displayName)" } ?? "")
+            + (p.format.map { " · Format: \(formatName($0))" } ?? "")
     }
 }
 
@@ -631,12 +644,13 @@ private struct ProfileSheet: View {
                 }
                 Section {
                     Picker("Format", selection: $draft.format) {
-                        Text("Automatic (\(automaticFormat.displayName))").tag(AppFormat?.none)
-                        ForEach(AppFormat.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                        Text("Automatic (\(formatName(automaticFormat)))").tag(AppFormat?.none)
+                        Text("None").tag(Optional(AppFormat.plain))
+                        ForEach(AppFormatStyle.all(.standard)) { Text($0.name).tag(Optional($0.id)) }
                     }
                 } footer: {
-                    Text(AppFormat.enabled(.standard) ? "How dictations are laid out here. Words never change."
-                         : "Used once Format for the app is on in General.")
+                    Text(AppFormat.enabled(.standard) ? "How dictations are laid out here. Words never change. Edit styles in Models."
+                         : "Used once Format for the app is on in Models.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if appOnly {
@@ -683,6 +697,109 @@ private struct ProfileSheet: View {
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         if panel.runModal() == .OK, let id = panel.url.flatMap({ Bundle(url: $0)?.bundleIdentifier }) { draft.bundleID = id }
+    }
+}
+
+/// A format style's name (#170); None, or a style since deleted (which formats nothing).
+private func formatName(_ id: AppFormat) -> String {
+    id == .plain ? "None" : AppFormatStyle.find(id, in: AppFormatStyle.all(.standard))?.name ?? "None (style deleted)"
+}
+
+/// The format styles (#170): the built-ins, whose prompts can be edited and reset, and the owner's own, to add, edit or
+/// delete. Stored in local `UserDefaults` (`AppFormatStyle.key`).
+private struct FormatStylesView: View {
+    @AppStorage(AppFormatStyle.key) private var data = Data()
+    @State private var editing: AppFormatStyle?
+    @Environment(\.dismiss) private var dismiss
+
+    private var styles: [AppFormatStyle] {
+        _ = data  // re-reads on every save
+        return AppFormatStyle.all(.standard)
+    }
+
+    /// A new style's prompt until the owner writes theirs.
+    private static let template = """
+        Style: say what it's for.
+        - How to lay it out: one line, paragraphs, or lists.
+        - How to write casing and punctuation, and numbers, dates and times ("Dec 3rd" or "December third", "7pm" or "7 pm").
+        """
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            List {
+                ForEach(styles) { s in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(s.name)
+                            Text(s.isBuiltIn ? s.isEdited ? "Built in, edited" : "Built in" : "Yours")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button { editing = s } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).help("Edit")
+                        if !s.isBuiltIn {
+                            Button { save(styles.filter { $0.id != s.id }) } label: { Image(systemName: "trash") }
+                                .buttonStyle(.borderless).help("Delete")
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { editing = s }
+                }
+            }
+            Text("A style's prompt tells the model how to lay out a dictation, and how to write casing, punctuation, numbers, dates and times. Words never change. Shipped Chat runs without the model; an edited or added style asks the model on every dictation, which takes a moment longer.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Add Style…") { editing = .new(name: "", prompt: Self.template) }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(width: 440, height: 360)
+        .sheet(item: $editing) { s in
+            StyleSheet(draft: s, isNew: !styles.contains { $0.id == s.id }) { new in
+                save(styles.contains { $0.id == new.id } ? styles.map { $0.id == new.id ? new : $0 } : styles + [new])
+            }
+        }
+    }
+
+    private func save(_ styles: [AppFormatStyle]) { AppFormatStyle.save(styles, to: .standard) }
+}
+
+/// One format style's name (the owner's own only) and prompt, with Reset to Default for a built-in.
+private struct StyleSheet: View {
+    @State var draft: AppFormatStyle
+    let isNew: Bool
+    let save: (AppFormatStyle) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .trailing) {
+            Form {
+                if draft.isBuiltIn { LabeledContent("Name", value: draft.name) }
+                else { TextField("Name", text: $draft.name, prompt: Text("Casual email")) }
+                Section {
+                    TextEditor(text: $draft.prompt).font(.body.monospaced()).frame(minHeight: 280)
+                } header: {
+                    Text("Prompt")
+                } footer: {
+                    Text("Comes after PopTalk's own rules, which keep every word. Worked examples help the model most.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            HStack {
+                if draft.isBuiltIn { Button("Reset to Default") { draft = draft.reset }.disabled(!draft.isEdited) }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isNew ? "Add" : "Save") { save(draft); dismiss() }
+                    .disabled(blank(draft.name) || blank(draft.prompt))
+            }
+            .padding([.horizontal, .bottom])
+        }
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -10,9 +10,9 @@ public struct Request: Sendable {
     /// The press's `boostTerms` over `context` (with screen terms), worked out once by the app (#149); nil: `run`
     /// works them out.
     public var terms: [VocabTerm]?
-    /// How a dictation is laid out for its app (#170, `AppFormat`); None unless the "Format for the app" switch
-    /// is on. Edits ignore it.
-    public var format: AppFormat = .plain
+    /// How a dictation is laid out for its app (#170, `AppFormatStyle`); nil (None) unless the "Format for the app"
+    /// switch is on. Edits ignore it.
+    public var format: AppFormatStyle?
 
     public init(transcript: String, selection: String?, context: ScreenSnapshot, cleanup: CleanupLevel = .clean) {
         self.transcript = transcript
@@ -99,6 +99,8 @@ public struct Pipeline: Sendable {
     /// Email and Prompt nothing to call, so only Chat's code rules run. Not wrapped by a `ModelCallRecorder`, so
     /// history's cleanup call stays the cleanup call.
     public var formatComplete: Complete?
+    /// The model `formatComplete` runs (#170); nil: the cleanup model.
+    public var formatModel: String?
 
     public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], cleanupModel: String, editModel: String,
                 cleanupTimeout: TimeInterval = 4, editTimeout: TimeInterval = 20, features: DictationFeatures = DictationFeatures()) {
@@ -157,7 +159,7 @@ public struct Pipeline: Sendable {
             // #170: after cleanup and its guards, before `fit`. Only a used cleanup reply reaches the model (`model`);
             // raw, Verbatim and skip-gate inserts get the code rules only.
             func layout(_ s: String, model: Bool) async -> (String, FormatRun?) {
-                await Self.format(s, style: r.format, keep: terms, model: model ? cleanupModel : nil, call: formatComplete)
+                await Self.format(s, style: r.format, keep: terms, model: model ? formatModel ?? cleanupModel : nil, call: formatComplete)
             }
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
                 var res = PipelineResult(outcome: outcome, degraded: degraded, skippedLLM: skippedLLM)

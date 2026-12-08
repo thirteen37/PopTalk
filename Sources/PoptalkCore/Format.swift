@@ -1,17 +1,19 @@
 import Foundation
 
 /// How a dictation is laid out for the app it goes into (#170, "Format for the app"): a step after cleanup that may
-/// change only casing, punctuation, line breaks and list markers. None ("plain") leaves the cleanup output as it is;
-/// Chat is code rules only (`Pipeline.chatRules`); Email and Prompt ask the cleanup model with its LoRA layers off
-/// (`Pipeline.formatComplete`), checked by `Pipeline.formatKeepsWords`.
-public enum AppFormat: String, Codable, CaseIterable, Sendable {
-    case plain, chat, email, prompt
+/// change only casing, punctuation, line breaks, list markers, and how numbers, dates and times are written. A style's
+/// id: None ("plain") leaves the cleanup output as it is; Chat, Email and Prompt are built in (`AppFormatStyle.builtIn`),
+/// and any other id is one of the owner's own styles. Checked by `Pipeline.formatKeepsWords`.
+public struct AppFormat: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public static let plain = AppFormat(rawValue: "plain"), chat = AppFormat(rawValue: "chat"),
+                      email = AppFormat(rawValue: "email"), prompt = AppFormat(rawValue: "prompt")
 
     /// The global "Format for the app" switch, in local `UserDefaults`: off by default until benched and replayed.
     public static let key = "formatForApp"
     public static func enabled(_ d: UserDefaults) -> Bool { d.bool(forKey: key) }
-
-    public var displayName: String { self == .plain ? "None" : rawValue.capitalized }
 
     /// The Claude desktop app; every terminal gets Prompt too (the owner dictates there only to coding agents).
     static let promptApps: Set<String> = ["com.anthropic.claudefordesktop"]
@@ -32,6 +34,57 @@ public enum AppFormat: String, Codable, CaseIterable, Sendable {
         let h = host?.lowercased() ?? ""
         return emailHosts.contains { h == $0 || h.hasSuffix("." + $0) } ? .email : .plain
     }
+}
+
+/// A format style: its id, its name in Settings, and the prompt the model gets after `Prompts.formatRules`. Chat,
+/// Email and Prompt are built in with default prompts the owner can edit (a built-in keeps its id and name); the owner
+/// can add styles of their own. Edited and own styles are stored in `UserDefaults` under `key`; an unedited built-in
+/// isn't, so a new default reaches it.
+public struct AppFormatStyle: Codable, Equatable, Identifiable, Sendable {
+    public var id: AppFormat
+    public var name: String
+    public var prompt: String
+
+    public init(id: AppFormat, name: String, prompt: String) { (self.id, self.name, self.prompt) = (id, name, prompt) }
+
+    /// One of the owner's own, with a new id.
+    public static func new(name: String, prompt: String) -> AppFormatStyle {
+        AppFormatStyle(id: AppFormat(rawValue: UUID().uuidString), name: name, prompt: prompt)
+    }
+
+    public static let key = "formatStyles"
+
+    public static let builtIn: [AppFormatStyle] = zip([AppFormat.chat, .email, .prompt], zip(Prompts.formatStyleRules, Prompts.formatExamples))
+        .map { id, p in AppFormatStyle(id: id, name: id.rawValue.capitalized, prompt: Prompts.stylePrompt(p.0, examples: p.1)) }
+
+    var original: AppFormatStyle? { Self.builtIn.first { $0.id == id } }
+    public var isBuiltIn: Bool { original != nil }
+    /// An own style, or a built-in whose prompt differs from its default.
+    public var isEdited: Bool { original?.prompt != prompt }
+    /// A built-in with its default prompt back.
+    public var reset: AppFormatStyle { original ?? self }
+
+    /// The words a dictation needs before the model lays it out: Email and Prompt as shipped, `Pipeline.formatWords`
+    /// (shorter, there's nothing to lay out); Chat as shipped, nil: code rules only (`Pipeline.chatRules`). An edited
+    /// or own style, 0: its prompt may change any text, a number or a capital in one line included.
+    public var minWords: Int? {
+        guard !isEdited else { return 0 }
+        return id == .chat ? nil : Pipeline.formatWords
+    }
+
+    /// The built-ins, edited where `d` says so, then the owner's own styles.
+    public static func all(_ d: UserDefaults) -> [AppFormatStyle] {
+        let saved = d.data(forKey: key).flatMap { try? JSONDecoder().decode([AppFormatStyle].self, from: $0) } ?? []
+        return builtIn.map { b in saved.first { $0.id == b.id }.map { AppFormatStyle(id: b.id, name: b.name, prompt: $0.prompt) } ?? b }
+            + saved.filter { !$0.isBuiltIn }
+    }
+
+    public static func save(_ styles: [AppFormatStyle], to d: UserDefaults) {
+        d.set(try? JSONEncoder().encode(styles.filter(\.isEdited)), forKey: key)
+    }
+
+    /// `id`'s style in `styles`; nil for None or a style since deleted (which then formats nothing).
+    public static func find(_ id: AppFormat, in styles: [AppFormatStyle]) -> AppFormatStyle? { styles.first { $0.id == id } }
 }
 
 /// What the format step did for one dictation (#170), for history, the timing log and the bench. `messages` is set
@@ -57,31 +110,29 @@ extension Pipeline {
     /// Like cleanup's: a base, plus 30 ms per word (the model re-types the text).
     public static let formatTimeout: TimeInterval = 3
 
-    /// `text` (a cleanup reply, or a raw transcript when `model` is nil) laid out in `style`. Chat runs code rules
-    /// only. Email and Prompt call `call` on `model` over `minWords` words and keep the reply only if it passes
-    /// `formatKeepsWords`; otherwise, or on any error, `text` comes back unchanged. None returns no run.
-    public static func format(_ text: String, style: AppFormat, keep: [String], model: String?, call: Complete?,
-                              minWords: Int = formatWords) async -> (text: String, run: FormatRun?) {
-        switch style {
-        case .plain: return (text, nil)
-        case .chat: return (chatRules(text, keep: keep), FormatRun(style: .chat))
-        case .email, .prompt:
-            var run = FormatRun(style: style)
-            let words = text.split(whereSeparator: \.isWhitespace).count
-            guard let model, let call, words > minWords else { return (text, run) }
-            let messages = Prompts.format(style, text: text)
-            run.messages = messages
-            let start = Date()
-            let reply = try? await $replyLimit.withValue(maxCleanupLength(text), operation: {
-                try await call(model, messages, false, formatTimeout + 0.03 * Double(words))
-            })
-            run.seconds = Date().timeIntervalSince(start)
-            guard let reply else { return (text, run) }
-            run.reply = reply
-            let out = stripChatter(reply)
-            run.passed = formatKeepsWords(text, out, style: style)
-            return (run.passed! ? out : text, run)
-        }
+    /// `text` (a cleanup reply, or a raw transcript when `model` is nil) laid out in `style`. The model (`call` on
+    /// `model`) runs over `style.minWords` words (`minWords`, the bench's, overrides it) and its reply is kept only if
+    /// it passes `formatKeepsWords`. Otherwise, or on any error, `text` comes back, with Chat's code rules for Chat.
+    /// None (nil) returns no run.
+    public static func format(_ text: String, style: AppFormatStyle?, keep: [String], model: String?, call: Complete?,
+                              minWords: Int? = nil) async -> (text: String, run: FormatRun?) {
+        guard let style, style.id != .plain else { return (text, nil) }
+        var run = FormatRun(style: style.id)
+        let fallback = style.id == .chat ? chatRules(text, keep: keep) : text
+        let words = text.split(whereSeparator: \.isWhitespace).count
+        guard let min = minWords ?? style.minWords, let model, let call, words > min else { return (fallback, run) }
+        let messages = Prompts.format(style, text: text)
+        run.messages = messages
+        let start = Date()
+        let reply = try? await $replyLimit.withValue(maxCleanupLength(text), operation: {
+            try await call(model, messages, false, formatTimeout + 0.03 * Double(words))
+        })
+        run.seconds = Date().timeIntervalSince(start)
+        guard let reply else { return (fallback, run) }
+        run.reply = reply
+        let out = stripChatter(reply)
+        run.passed = formatKeepsWords(text, out, style: style.id)
+        return (run.passed! ? out : fallback, run)
     }
 
     /// Chat (#170): the first word lowercased if it's a dictionary word, not "I" or an "I'" contraction, not all
@@ -98,12 +149,12 @@ extension Pipeline {
     }
 
     /// The word check (#170, design §5.3): `output` has `input`'s words (letters and digits, lowercased, list markers
-    /// at line starts left out) in the same order, every line break `input` has at the same word (a paragraph break
+    /// at line starts left out, and spellings of one number, date or time as one: `canonical`) in the same order, every line break `input` has at the same word (a paragraph break
     /// stays one), and every list item `input` has. One exception: an "and" or "or" joining the last item of an
     /// inline enumeration may go where `output` starts a list item there ("a, b and c" → "- a\n- b\n- c").
     /// Chat may add no line break or list item at all. Also the bench's and a formatting LoRA's row filter.
     public static func formatKeepsWords(_ input: String, _ output: String, style: AppFormat) -> Bool {
-        let a = laidOut(input), b = laidOut(output), chat = style == .chat
+        let a = canonical(laidOut(input)), b = canonical(laidOut(output)), chat = style == .chat
         var i = 0, j = 0
         while i < a.count || j < b.count {
             guard i < a.count, j < b.count else { return false }
@@ -117,6 +168,52 @@ extension Pipeline {
         }
         return true
     }
+
+    /// `ws` with the spellings a style may choose between ("tone", #170) made one: a number in words or digits ("six",
+    /// "6"; "twenty one", "21"; "05", "5"), an ordinal ("third", "3rd" → "3th"), a month or weekday and its short form
+    /// ("Dec", "Tues" → "december", "tuesday"), and am/pm however written ("7pm", "7 p.m." → "7", "pm"). Number words
+    /// that aren't one number ("seven thirty") count word by word, so "7:30" matches. A merged word keeps the first
+    /// one's breaks. "second" reads as "2nd"; "mar", "sat", "sun" and "wed" as the month and days.
+    static func canonical(_ ws: [LaidWord]) -> [LaidWord] {
+        var out: [LaidWord] = [], i = 0
+        func joins(_ k: Int) -> Bool { k < ws.count && ws[k].breaks == 0 && !ws[k].item }
+        func emit(_ w: String, from k: Int) { var x = ws[k]; x.word = w; out.append(x) }
+        while i < ws.count {
+            let w = ws[i].word
+            if let m = w.wholeMatch(of: /(\d+)(st|nd|rd|th|am|pm)?/), let n = Int(m.1) {
+                let suffix = m.2.map(String.init)
+                emit(suffix.map { ["am", "pm"].contains($0) ? "\(n)" : "\(n)th" } ?? "\(n)", from: i)
+                if let suffix, ["am", "pm"].contains(suffix) { emit(suffix, from: i) }
+                i += 1
+            } else if isNumberWord(w) {
+                var j = i + 1
+                while joins(j), isNumberWord(ws[j].word) { j += 1 }
+                let run = ws[i..<j].map(\.word)
+                if let (n, ordinal) = parse(run) { emit(ordinal ? "\(n)th" : "\(n)", from: i) }
+                else { for k in i..<j { let (n, ordinal) = number[ws[k].word].map { ($0.value, $0.ordinal) }!; emit(ordinal ? "\(n)th" : "\(n)", from: k) } }
+                i = j
+            } else if ["a", "p"].contains(w), joins(i + 1), ws[i + 1].word == "m", out.last?.word.first?.isNumber == true {
+                emit(w + "m", from: i)
+                i += 2
+            } else {
+                emit(calendar[w] ?? w, from: i)
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Months and weekdays by their full and short names, lowercased.
+    static let calendar: [String: String] = {
+        var d: [String: String] = [:]
+        let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+        for m in months { d[m] = m; d[String(m.prefix(3))] = m }
+        d["sept"] = "september"
+        d["second"] = "2th"  // the ordinal; `number` leaves it out, being a unit of time too
+        for day in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] { d[day] = day; d[String(day.prefix(3))] = day }
+        for (short, day) in ["tues": "tuesday", "weds": "wednesday", "thur": "thursday", "thurs": "thursday"] { d[short] = day }
+        return d
+    }()
 
     /// A word of laid-out text: lowercased letters and digits; the line breaks right before it (2: a paragraph or
     /// more); whether it starts a list item; whether it follows a sentence end (. ? ! …).
@@ -146,13 +243,25 @@ extension Pipeline {
 }
 
 /// A format bench case (#170, `bench/format-cases.jsonl`): cleanup-style `input`, a style, the `expected` layout,
-/// and terms Chat keeps capitalized. Written by Claude, invented and generic.
+/// and terms Chat keeps capitalized. `prompt` replaces the style's (an edited built-in, where "{default}" stands for
+/// its default prompt, or an own style, whose id is then its name). `rejects`: a reply that rewords a word, which
+/// the word check must reject (a unit test checks it). Written by Claude, invented and generic.
 public struct FormatCase: Codable, Sendable {
     public var id: String
     public var style: AppFormat
     public var input: String
     public var expected: String
     public var keep: [String]?
+    public var prompt: String?
+    public var rejects: String?
+
+    /// The style the case runs; nil for an unknown style with no prompt.
+    public var formatStyle: AppFormatStyle? {
+        let base = AppFormatStyle.find(style, in: AppFormatStyle.builtIn)
+        guard let prompt else { return base }
+        return AppFormatStyle(id: style, name: base?.name ?? style.rawValue,
+                           prompt: prompt.replacingOccurrences(of: "{default}", with: base?.prompt ?? ""))
+    }
 
     public static func load(jsonl: String) throws -> [FormatCase] {
         try jsonl.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }
@@ -161,15 +270,16 @@ public struct FormatCase: Codable, Sendable {
 
     /// The first thing wrong with `output`, the format step's text for `input`, against `expected`; nil: a pass.
     /// Chat is exact (`mismatch`). Email and Prompt: the model failed (`timeout`), its reply failed the word check
-    /// (`reworded`), list items differ (`wrongList`), or line breaks do (`missedBreak`, `extraBreak`). Tolerance:
-    /// a paragraph break at a sentence end, where the other text has none, is allowed when the paragraph counts
-    /// differ by at most one; every other break, greeting and sign-off lines included, must match (line or paragraph
-    /// alike).
+    /// (`reworded`), list items differ (`wrongList`), line breaks do (`missedBreak`, `extraBreak`), or a word is
+    /// written differently (`tone`: its casing, or how a number, date or time is spelled). Tolerance: a paragraph
+    /// break at a sentence end, where the other text has none, is allowed when the paragraph counts differ by at most
+    /// one; every other break, greeting and sign-off lines included, must match (line or paragraph alike).
+    /// Punctuation isn't scored, nor the case of a list item's first letter.
     public static func score(input: String, expected: String, output: String, style: AppFormat, run: FormatRun?) -> FormatFailure? {
         if style == .chat || style == .plain { return output == expected ? nil : .mismatch }
         if run?.failed == true { return .timeout }
         if run?.passed == false { return .reworded }
-        let (e, o) = (Pipeline.laidOut(expected), Pipeline.laidOut(output))
+        let (e, o) = (Pipeline.canonical(Pipeline.laidOut(expected)), Pipeline.canonical(Pipeline.laidOut(output)))
         guard e.map(\.word) == o.map(\.word) else { return .reworded }
         for (x, y) in zip(e, o) where x.item != y.item { return .wrongList }
         for (x, y) in zip(e, o) where (x.breaks > 0) != (y.breaks > 0) {
@@ -178,10 +288,22 @@ public struct FormatCase: Codable, Sendable {
             return x.breaks > 0 ? .missedBreak : .extraBreak
         }
         let (pe, po) = (e.count { $0.breaks == 2 }, o.count { $0.breaks == 2 })
-        return abs(pe - po) <= 1 ? nil : pe > po ? .missedBreak : .extraBreak
+        if abs(pe - po) > 1 { return pe > po ? .missedBreak : .extraBreak }
+        return written(expected) == written(output) ? nil : .tone
+    }
+
+    /// Each whitespace-separated word as written, its leading and trailing punctuation off, list markers left out, a
+    /// list item's first word lowercased.
+    static func written(_ s: String) -> [String] {
+        s.split(separator: "\n").flatMap { line -> [String] in
+            let m = line.prefixMatch(of: Pipeline.listMarker)
+            let words = line[(m?.range.upperBound ?? line.startIndex)...].split(whereSeparator: \.isWhitespace)
+                .map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
+            return m == nil || words.isEmpty ? words : [words[0].lowercased()] + words.dropFirst()
+        }
     }
 }
 
 public enum FormatFailure: String, Codable, Sendable, CaseIterable {
-    case reworded, missedBreak, extraBreak, wrongList, timeout, mismatch
+    case reworded, missedBreak, extraBreak, wrongList, tone, timeout, mismatch
 }

@@ -556,32 +556,42 @@ if args.contains("--pick-selfcheck") {
 }
 
 // Format bench (#170, approach A): runs `Pipeline.format` on bench/format-cases.jsonl, the app's format step on its
-// own: Email and Prompt cases above --min-words (default Pipeline.formatWords) call the model with its LoRA layers off
-// (`MLXProvider.baseComplete`), Chat runs its code rules. Scores each run with `FormatCase.score` (word check, then
+// own, each case in its style (`FormatCase.formatStyle`: built in, edited or own). The model runs where the app's would
+// (`AppFormatStyle.minWords`; --min-words N: over N words in every style, Chat included) with its LoRA layers off
+// (`MLXProvider.baseComplete`): on the cleanup model, or --format-model's (base-e4b: base E4B from its text-only copy;
+// base-e2b: the cleanup model's base, the default; else a model id). Scores each run with `FormatCase.score` (word check, then
 // layout against `expected`; see its tolerance) and prints passes per style, failures by kind, the format call's
 // seconds (p50, p90) by input length, then every failing case with its input, expected and output (the reply, for a
 // reworded one): the cases are invented, so they can be shown. Writes the runs to --out (default bench/results).
-//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--runs 1] [--filter 'f-e-*'] [--min-words 25] [--out DIR]
+//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--format-model base-e4b] [--runs 1]
+//     [--filter 'f-e-*'] [--min-words N] [--out DIR]
+/// --format-model's model: nil for the cleanup model's own base (`base-e2b`, or none given).
+let formatModel: String? = switch opt("--format-model") {
+case nil, "base-e2b": nil
+case "base-e4b": ModelSettings.e4b
+case let id?: id
+}
 if let path = opt("--format-cases") {
     struct Run: Encodable {
         var id: String, style: AppFormat, words: Int, output: String, reply: String?, passed: Bool?
         var failure: FormatFailure?, seconds: Double?
     }
     struct Report: Encodable { var meta: [String: String]; var runs: [Run] }
-    let model = opt("--cleanup-model") ?? ModelSettings.fineTune
-    let minWords = opt("--min-words").flatMap(Int.init) ?? Pipeline.formatWords
+    let model = formatModel ?? opt("--cleanup-model") ?? ModelSettings.fineTune
+    let minWords = opt("--min-words").flatMap(Int.init)
     do {
         let cases = try FormatCase.load(jsonl: String(contentsOfFile: path, encoding: .utf8))
             .filter { fnmatch(opt("--filter") ?? "*", $0.id, 0) == 0 }
+        if let c = cases.first(where: { $0.formatStyle == nil }) { fail("\(c.id): style \(c.style.rawValue) isn't built in and has no prompt") }
         _ = try await MLXProvider.make(preload: [model])
-        // Untimed: the base path's first prefill and the styles' prompt prefixes.
-        for style in [AppFormat.email, .prompt] {
-            _ = await Pipeline.format(Prompts.formatExamples[style]!.input, style: style, keep: [], model: model, call: MLXProvider.baseComplete, minWords: 0)
+        // Untimed: the base path's first prefill and the built-in styles' prompt prefixes.
+        for (style, examples) in zip(AppFormatStyle.builtIn, Prompts.formatExamples) {
+            _ = await Pipeline.format(examples[0].input, style: style, keep: [], model: model, call: MLXProvider.baseComplete, minWords: 0)
         }
         var runs: [Run] = []
         for c in cases {
             for _ in 0..<(Int(opt("--runs") ?? "1") ?? 1) {
-                let (text, run) = await Pipeline.format(c.input, style: c.style, keep: c.keep ?? [], model: model,
+                let (text, run) = await Pipeline.format(c.input, style: c.formatStyle, keep: c.keep ?? [], model: model,
                                                         call: MLXProvider.baseComplete, minWords: minWords)
                 runs.append(Run(id: c.id, style: c.style, words: c.input.split(whereSeparator: \.isWhitespace).count, output: text,
                                 reply: run?.reply, passed: run?.passed,
@@ -590,8 +600,10 @@ if let path = opt("--format-cases") {
             }
         }
         func pct(_ xs: [Double], _ p: Double) -> Double { xs.isEmpty ? 0 : xs.sorted()[Int((Double(xs.count) * p).rounded(.up)) - 1] }
-        print("model \(model), min words \(minWords), \(cases.count) cases, \(runs.count) runs")
-        for style in [AppFormat.chat, .email, .prompt] {
+        print("model \(model), min words \(minWords.map(String.init) ?? "per style"), \(cases.count) cases, \(runs.count) runs")
+        var styles: [AppFormat] = []
+        for c in cases where !styles.contains(c.style) { styles.append(c.style) }
+        for style in styles {
             let r = runs.filter { $0.style == style }
             guard !r.isEmpty else { continue }
             let ids = Set(r.map(\.id)), ok = ids.filter { id in r.allSatisfy { $0.id != id || $0.failure == nil } }
@@ -599,7 +611,7 @@ if let path = opt("--format-cases") {
             print("\(style.rawValue): \(ok.count)/\(ids.count) cases, \(r.filter { $0.failure == nil }.count)/\(r.count) runs"
                   + (kinds.isEmpty ? "" : "; failures: " + kinds.joined(separator: ", ")))
         }
-        for (name, range) in [("26-50 words", 26...50), ("51-100 words", 51...100), ("101+ words", 101...Int.max)] {
+        for (name, range) in [("1-25 words", 1...25), ("26-50 words", 26...50), ("51-100 words", 51...100), ("101+ words", 101...Int.max)] {
             let s = runs.filter { range.contains($0.words) }.compactMap(\.seconds)
             if !s.isEmpty { print(String(format: "format call %@: n %d, p50 %.2fs, p90 %.2fs", name, s.count, pct(s, 0.5), pct(s, 0.9))) }
         }
@@ -619,7 +631,7 @@ if let path = opt("--format-cases") {
         let file = dir.appendingPathComponent("format-\(day.string(from: Date()))-\((model as NSString).lastPathComponent).json")
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try enc.encode(Report(meta: ["model": model, "minWords": "\(minWords)", "footprintMB": "\(MLXProvider.footprintMB())"], runs: runs))
+        try enc.encode(Report(meta: ["model": model, "minWords": minWords.map(String.init) ?? "per style", "footprintMB": "\(MLXProvider.footprintMB())"], runs: runs))
             .write(to: file)
         print("\nwrote \(file.path)")
     } catch { fail(error) }
@@ -630,8 +642,8 @@ if let path = opt("--format-cases") {
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
 //     [--skip-gate on]   (#122: the skip gate on; out also gets skippedLLM, gateStop? and gateSeconds?)
-//     [--format on]   (#170: "Format for the app" on: each row gets the automatic style of its `bundleID` (no profiles, no
-//       domain); out also gets format, formatCalled, formatPassed and formatSeconds)
+//     [--format on [--format-model base-e4b]]   (#170: "Format for the app" on: each row gets the automatic style of its
+//       `bundleID` (no profiles, no domain); out also gets format, formatCalled, formatPassed and formatSeconds)
 //     [--fidelity on|shadow|off]   (#75 step 2: the fidelity probe, `on` by default like the app: rejects below
 //       Pipeline.fidelityProbeThreshold; `shadow` scores without acting; `off` skips it. Out also gets fidelity?,
 //       fidelityRejects? and fidelitySeconds?)
@@ -661,7 +673,7 @@ if let i = args.firstIndex(of: "--replay") {
     guard i + 2 < args.count, let model = opt("--cleanup-model") else { fail("usage: PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
-        let complete = try await MLXProvider.make(preload: [model]).0
+        let complete = try await MLXProvider.make(preload: [model] + (formatOn ? [formatModel].compactMap { $0 } : [])).0
         for w in Prompts.warmup { _ = try? await complete(model, w, false, 60) }
         let audioDir = opt("--from-audio").map { URL(fileURLWithPath: $0) }
         var transcriber: Transcriber?, noAudio = 0, silent = 0
@@ -689,7 +701,7 @@ if let i = args.firstIndex(of: "--replay") {
             var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
-            if formatOn { p.formatComplete = MLXProvider.baseComplete }
+            if formatOn { (p.formatComplete, p.formatModel) = (MLXProvider.baseComplete, formatModel) }
             let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr)
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
             let (a, b) = p.dictationPrefix(context: context, cleanup: .clean)
@@ -721,7 +733,10 @@ if let i = args.firstIndex(of: "--replay") {
             }
             let pipelineStart = Date()
             var request = Request(transcript: transcript, selection: nil, context: context)
-            if formatOn { request.format = AppFormat.automatic(bundleID: r.bundleID, host: nil, terminal: Terminal.contains(r.bundleID)) }
+            if formatOn {
+                request.format = AppFormatStyle.find(AppFormat.automatic(bundleID: r.bundleID, host: nil, terminal: Terminal.contains(r.bundleID)),
+                                                  in: AppFormatStyle.builtIn)
+            }
             let res = await p.run(request)
             let pipelineSeconds = Date().timeIntervalSince(pipelineStart)
             try? FileManager.default.removeItem(at: dir)
@@ -770,7 +785,7 @@ let complete: Pipeline.Complete
 do {
     // mlx: cleanup/edit models are Hugging Face ids or local MLX directories, loaded in-process.
     (complete, meta) = provider == "raw" ? ({ _, _, _, _ in throw LLMError(description: "raw: no LLM") }, [:])
-        : provider == "mlx" ? try await MLXProvider.make(preload: [cleanupModel, editModel])
+        : provider == "mlx" ? try await MLXProvider.make(preload: [cleanupModel, editModel] + (opt("--format") == "on" ? [formatModel].compactMap { $0 } : []))
         : try Providers.make(provider, baseURL: baseURL, appleVariant: appleVariant)
 } catch { fail(error) }
 meta["provider"] = provider
@@ -795,7 +810,7 @@ if !guardsOff.isEmpty { meta["guards"] = guardsOff.sorted().map { "-" + $0 }.joi
 let levels = args.contains("--levels")
 if levels { meta["levels"] = "on" }
 let formatOn = opt("--format") == "on"
-if formatOn { meta["format"] = "on" }
+if formatOn { meta["format"] = "on"; if let formatModel { meta["formatModel"] = formatModel } }
 meta["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
 var size = 0
 sysctlbyname("hw.model", nil, &size, nil, 0)
@@ -865,7 +880,7 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
     var p = Pipeline(complete: calls?.wrap(complete) ?? complete, vocabulary: store,
                      cleanupModel: cleanupModel, editModel: editModel, features: features)
     if provider == "mlx" { p.termScore = MLXProvider.termScore }
-    if provider == "mlx", formatOn { p.formatComplete = MLXProvider.baseComplete }
+    if provider == "mlx", formatOn { (p.formatComplete, p.formatModel) = (MLXProvider.baseComplete, formatModel) }
     if levels { p.levels = true }
     return p
 }
@@ -892,7 +907,10 @@ for c in cases {
         if contextOff.contains("ocr") { request.context.ocrText = "" }
         if contextOff.contains("title") { request.context.windowTitle = "" }
         // #170: what the app resolves for a case's app with no profiles; cases carry no bundle ID or domain.
-        if formatOn { request.format = AppProfiles.resolve(bundleID: nil, domain: nil, isPrivate: false, profiles: [], defaults: ContextSources()).format }
+        if formatOn {
+            request.format = AppFormatStyle.find(AppProfiles.resolve(bundleID: nil, domain: nil, isPrivate: false, profiles: [], defaults: ContextSources()).format,
+                                              in: AppFormatStyle.builtIn)
+        }
         var heard: Transcription?
         var pick: PickRun?
         var boost: [VocabTerm] = []

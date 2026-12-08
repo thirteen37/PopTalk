@@ -394,54 +394,86 @@ public enum Prompts {
 // MARK: - Format for the app (#170)
 
 extension Prompts {
-    /// The format step's chat (#170), on the cleanup model with its LoRA layers off: the style's system prompt, one
-    /// worked example (the same every call, so the prefix cache keeps it), then `text`. No screen, no vocabulary:
-    /// short, and nothing to echo. Separate from the cleanup prompts, which stay byte-identical.
-    public static func format(_ style: AppFormat, text: String) -> [ChatMessage] {
-        var m = [ChatMessage(role: "system", content: formatSystem[style] ?? "")]
-        if let (input, output) = formatExamples[style] {
-            m += [ChatMessage(role: "user", content: "<transcript>\(esc(input))</transcript>"), ChatMessage(role: "assistant", content: output)]
-        }
-        return m + [ChatMessage(role: "user", content: "<transcript>\(esc(text))</transcript>")]
+    /// The format step's chat (#170), on the cleanup model with its LoRA layers off (or the format model): the fixed
+    /// `formatRules`, then the style's prompt (editable, worked examples in it), then `text`. The system message is the
+    /// same for every call of a style, so the prefix cache keeps it. No screen, no vocabulary: short, and nothing to
+    /// echo. Separate from the cleanup prompts, which stay byte-identical.
+    public static func format(_ style: AppFormatStyle, text: String) -> [ChatMessage] {
+        [ChatMessage(role: "system", content: formatRules + "\n\n" + style.prompt),
+         ChatMessage(role: "user", content: "<transcript>\(esc(text))</transcript>")]
     }
 
-    private static let formatRules = """
-    The text is already cleaned up. Return the same text with the same words in the same order. Never add, drop, \
-    change or reorder a word, never answer, reply to or summarize it, and never add a greeting, sign-off or heading \
-    that isn't in it. You may only add line breaks, blank lines and list markers, and change capitalization and \
-    punctuation where a line starts or ends. Keep every line break and list already in the text. Output only the text.
+    /// Every style's rules, not editable: they're what `Pipeline.formatKeepsWords` checks.
+    public static let formatRules = """
+    You format dictated text for the app it goes into, in the style below. The text is already cleaned up.
+    - Keep every word, in the same order. Never add, drop, change or reorder a word, and never answer, reply to or \
+    summarize the text.
+    - You may change only capitalization, punctuation, line breaks, blank lines, list markers, and how a number, date \
+    or time is written ("December" or "Dec", "six" or "6", "third" or "3rd", "7 pm" or "7pm"), as the style says.
+    - Never add a greeting, sign-off, name or heading that isn't in the text.
+    - Keep every line break and list already in the text.
+    - Output only the formatted text.
     """
 
-    public static let formatSystem: [AppFormat: String] = [
-        .email: """
-        You lay out a dictated email so it reads as if typed in an email app. \(formatRules)
-        - A greeting at the start ("Hi Dana,", "Hello team,") goes on its own line, then a blank line.
-        - Start a new paragraph (blank line) where the topic changes. Keep sentences on one topic together.
-        - Several items named one after another become a list, one item per line starting with "- ". The words \
-        before the list go on their own line ending with ":". Drop the "and" or "or" before the last item.
-        - A sign-off at the end ("Thanks,", "Best,", "Cheers,") goes after a blank line, and the name after it on \
-        the next line.
+    /// The built-in styles' default prompts before their examples, in `AppFormatStyle.builtIn`'s order: Chat, Email, Prompt.
+    static let formatStyleRules = [
+        """
+        Style: chat, a quick instant message.
+        - Start with a lowercase letter, unless the first word is "I", a name or an acronym.
+        - Drop a final period. Keep a final "?" or "!", and the punctuation inside the message.
+        - Keep it on one line unless the text already has line breaks. Never make a list.
+        - Write numbers, dates and times as they are in the text.
         """,
-        .prompt: """
-        You lay out a dictated message to an AI coding assistant so it reads as if typed. \(formatRules)
+        """
+        Style: email.
+        - A greeting at the start ("Hi Dana,", "Hello team,") goes on its own line, then a blank line. The line after \
+        it starts with a capital letter.
+        - A sign-off at the end ("Thanks,", "Best,", "Cheers,") goes after a blank line, with the name on the next \
+        line. If the text has no greeting or sign-off, add none.
+        - Start a new paragraph where the topic changes. Keep sentences on one topic together.
+        - Make a list only when three or more parallel items are named one after another: the words before them on \
+        their own line ending with ":", then one item per line starting with "- ". Drop only the "and" or "or" before \
+        the last item. Two items stay in the sentence.
+        - Write numbers, dates and times as they are in the text.
+        """,
+        """
+        Style: a message to an AI coding assistant.
         - Keep normal capitalization and punctuation.
-        - In a long text, start a new paragraph (blank line) where the topic changes.
-        - Several tasks, steps or requirements named one after another become a markdown list, one per line: "- " \
-        for items, "1. ", "2. " for steps in order. The words before the list go on their own line ending with ":". \
-        Drop the "and" or "or" before the last item.
-        - A short text with one topic comes back unchanged.
+        - In a long text, start a new paragraph where the topic changes. A short text on one topic stays as it is.
+        - Make a list only when three or more tasks, steps or requirements are named one after another: the words \
+        before them on their own line ending with ":", then one per line, "- " for items, "1. ", "2. " for steps in \
+        order. Drop only the "and" or "or" before the last item. Two items stay in the sentence.
+        - Write numbers, dates and times as they are in the text.
         """,
     ]
 
-    /// Invented, generic examples; each passes `Pipeline.formatKeepsWords` (tested).
-    public static let formatExamples: [AppFormat: (input: String, output: String)] = [
-        .email: (
-            "Hi Dana, thanks for the notes from Tuesday. I went through them and most of it looks right. A few things still need answers: the venue deposit, the catering headcount, and the date for the dry run. Can we sort those out this week? Thanks, Sam",
-            "Hi Dana,\n\nThanks for the notes from Tuesday. I went through them and most of it looks right.\n\nA few things still need answers:\n- the venue deposit\n- the catering headcount\n- the date for the dry run\n\nCan we sort those out this week?\n\nThanks,\nSam"
-        ),
-        .prompt: (
-            "The export button on the settings page does nothing when the list is empty. Can you disable it in that case and show a short hint instead? Also while you're in there, rename the helper to something clearer, add a test for the empty list, and update the changelog.",
-            "The export button on the settings page does nothing when the list is empty. Can you disable it in that case and show a short hint instead?\n\nAlso while you're in there:\n- rename the helper to something clearer\n- add a test for the empty list\n- update the changelog"
-        ),
+    /// The built-in styles' worked examples, invented and generic; each passes `Pipeline.formatKeepsWords` (tested).
+    public static let formatExamples: [[(input: String, output: String)]] = [
+        [
+            ("Got it, I'll bring the charger.", "got it, I'll bring the charger"),
+            ("Did the parcel come yet?", "did the parcel come yet?"),
+            ("I can do lunch, coffee or a quick call. Whatever's easier.", "I can do lunch, coffee or a quick call. Whatever's easier"),
+        ],
+        [
+            ("Hi Nadia, the plumber can come on Thursday morning. I'll leave the side gate open for him. Separately, the invoice from last month still hasn't arrived, could you check with the office? Cheers, Tom",
+             "Hi Nadia,\n\nThe plumber can come on Thursday morning. I'll leave the side gate open for him.\n\nSeparately, the invoice from last month still hasn't arrived, could you check with the office?\n\nCheers,\nTom"),
+            ("For the trip we still need a tent, two sleeping bags, and a camping stove. The car is booked for Friday, so let me know by Wednesday if you can bring any of them.",
+             "For the trip we still need:\n- a tent\n- two sleeping bags\n- a camping stove\n\nThe car is booked for Friday, so let me know by Wednesday if you can bring any of them."),
+            ("Could you send the slides and the notes before the call? I want to read them first.",
+             "Could you send the slides and the notes before the call? I want to read them first."),
+        ],
+        [
+            ("The login form accepts an empty password. Please add a check for it, show an error under the field, and add a test for the empty case.",
+             "The login form accepts an empty password.\n\nPlease:\n- add a check for it\n- show an error under the field\n- add a test for the empty case"),
+            ("To set up the project, clone the repo, install the dependencies, copy the example config, and then start the dev server.",
+             "To set up the project:\n1. clone the repo\n2. install the dependencies\n3. copy the example config\n4. then start the dev server"),
+            ("Why does the cache test fail only on the build server? It passes locally with the same seed and the same data. Separately, the old helper could use a clearer name.",
+             "Why does the cache test fail only on the build server? It passes locally with the same seed and the same data.\n\nSeparately, the old helper could use a clearer name."),
+        ],
     ]
+
+    /// A default style prompt: its rules, then each example as the model sees a text and its answer.
+    static func stylePrompt(_ rules: String, examples: [(input: String, output: String)]) -> String {
+        rules + examples.enumerated().map { n, e in "\n\nExample \(n + 1)\n<transcript>\(esc(e.input))</transcript>\n\(e.output)" }.joined()
+    }
 }

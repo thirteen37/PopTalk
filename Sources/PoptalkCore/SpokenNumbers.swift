@@ -158,9 +158,9 @@ extension Pipeline {
     /// A number word `spokenNumbers` reads ("twelve", "ninety", "thousand", "third"), lowercased.
     static func isNumberWord(_ w: some StringProtocol) -> Bool { number[String(w)] != nil }
 
-    private enum NumberKind { case unit, teen, tens, hundred, scale }
+    enum NumberKind { case unit, teen, tens, hundred, scale }
 
-    private static let number: [String: (value: Int, kind: NumberKind, ordinal: Bool)] = {
+    static let number: [String: (value: Int, kind: NumberKind, ordinal: Bool)] = {
         var d: [String: (Int, NumberKind, Bool)] = [:]
         let units = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
         let teens = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
@@ -200,7 +200,7 @@ extension Pipeline {
     }()
 
     /// One number from its words, or nil when they aren't a single number ("twelve fifty", "one two").
-    private static func parse(_ ws: [String]) -> (value: Int, ordinal: Bool)? {
+    static func parse(_ ws: [String]) -> (value: Int, ordinal: Bool)? {
         var total = 0, current = 0, last: NumberKind?, lastScale = Int.max, ordinal = false
         for w in ws {
             if w == "and" { continue }  // extend() only lets "and" through after hundred/thousand.
