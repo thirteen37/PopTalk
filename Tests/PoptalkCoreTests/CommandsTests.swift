@@ -215,3 +215,74 @@ private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
     #expect(Pipeline.spanQuestion("render", text: cancel, span: cancel.range(of: "scratch that")!, act: .cancel).messages[0].content
         .contains("A: Book it for Friday\nB: Book it"))
 }
+
+// Step 4, shadow: a cancel phrase the prepass leaves as words; the trace says how it reads and what the model did.
+@Test func cancelPhrasesAreTracedNotExecuted() async {
+    func run(_ said: String, reply: String) async -> [StageRecord] {
+        let p = Pipeline(complete: { _, _, _, _ in reply },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "s", editModel: "b")
+        return await p.run(Request(transcript: said, selection: nil, context: ScreenSnapshot())).trace
+    }
+    let said = "Let's meet at the station, never mind, let's meet at the cafe on Mill Street."
+    let dropped = await run(said, reply: "Let's meet at the cafe on Mill Street.")
+    #expect(dropped.first { $0.name == "commandCue" }?.note == "cancel:command")
+    #expect(dropped.first { $0.name == "cancelShadow" } == StageRecord("cancelShadow", fired: true, note: "dropped"))
+    let kept = await run("Never mind, I found the charger in my bag.", reply: "Never mind, I found the charger in my bag.")
+    #expect(kept.first { $0.name == "commandCue" }?.note == "cancel:mention")
+    #expect(kept.first { $0.name == "cancelShadow" } == StageRecord("cancelShadow", fired: false, note: "kept"))
+    // An executed cancel and a plain dictation have no shadow record.
+    #expect(!(await run("Book it for Tuesday. Scratch that. Book it for Friday.", reply: "Book it for Friday.")).contains { $0.name == "cancelShadow" })
+    #expect(!(await run("The report is done and ready.", reply: "The report is done and ready.")).contains { $0.name == "cancelShadow" })
+}
+
+// Step 5, shadow: how an utterance over a selection reads without the edit model, new text or an instruction.
+@Test func editIntentReadsNewTextOrAnInstruction() {
+    for said in ["The kitchen will be cleaned on Thursday.", "parking is free after six", "we should revisit this after the holidays",
+                 "Thanks again for hosting us last weekend.", "I'll bring the folding chairs and a cooler."] {
+        #expect(Pipeline.editIntent(said) == .dictation, "\(said)")
+    }
+    for said in ["make this more formal", "can you bulletize this", "keep it short", "less wordy please", "translate to Japanese",
+                 "Change Tuesday to Wednesday.", "Eight should be nine.", "add this at the end: see you Thursday", "fix the company name please",
+                 "no, it's Chidi, spelled C-H-I-D-I", "This is Todoist, capital T-O-D-O-I-S-T", "the name is wrong, fix it",
+                 "Please shorten the second paragraph.", "could you remove the last sentence"] {
+        #expect(Pipeline.editIntent(said) == .instruction, "\(said)")
+    }
+    // Too short to tell a new title from a bare correction: the edit model still decides.
+    for said in ["Quarterly Review", "whether", "Vendor Shortlist"] { #expect(Pipeline.editIntent(said) == .unclear, "\(said)") }
+}
+
+/// Over every edit case in the bench and the held-out set: none whose expected action is an instruction reads as new
+/// text, which is the error step 5b could not undo (the instruction pasted over the selection).
+@Test func editIntentNeverReadsABenchInstructionAsNewText() throws {
+    struct Line: Decodable { var kind: String?, transcript: String?, expectAction: String? }
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    var (instructions, caught) = (0, 0)
+    for file in ["bench/cases.jsonl", "training/heldout.jsonl"] {
+        for line in try String(contentsOf: repo.appendingPathComponent(file), encoding: .utf8).split(separator: "\n") {
+            let c = try JSONDecoder().decode(Line.self, from: Data(line.utf8))
+            guard c.kind == "edit", let said = c.transcript, let action = c.expectAction, action != "replace", action != "nothing" else { continue }
+            instructions += 1
+            let intent = Pipeline.editIntent(said)
+            #expect(intent != .dictation, "\(said)")
+            if intent == .instruction { caught += 1 }
+        }
+    }
+    #expect(instructions > 50)
+    #expect(caught * 10 >= instructions * 9)  // "unclear" for under a tenth
+}
+
+@Test func editTraceComparesTheIntentWithTheModelsAction() async {
+    func run(_ said: String, reply: String) async -> StageRecord? {
+        let p = Pipeline(complete: { _, _, _, _ in reply },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "s", editModel: "b")
+        return await p.run(Request(transcript: said, selection: "The bakery closes early on Sundays.", context: ScreenSnapshot())).trace.first { $0.name == "targetShadow" }
+    }
+    #expect(await run("parking is free after six", reply: #"{"action":"replace","text":"Parking is free after six.","vocabulary":null,"remember":false}"#)
+        == StageRecord("targetShadow", fired: true, note: "dictation:replace"))
+    #expect(await run("make this more formal", reply: #"{"action":"edit","text":"The bakery closes early each Sunday.","vocabulary":null,"remember":false}"#)
+        == StageRecord("targetShadow", fired: false, note: "instruction:edit"))
+    // No record when a shortcut answered before the model.
+    #expect(await run("literally hello", reply: "") == nil)
+}

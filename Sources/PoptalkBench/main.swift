@@ -748,7 +748,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
             case .error: ("error", "Error", "")
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
-                        fired: res.trace.filter(\.fired).map(\.name), seconds: Date().timeIntervalSince(t))
+                        fired: res.trace.filter { $0.fired || $0.name == "targetShadow" }.map { $0.name == "targetShadow" ? "targetShadow:" + ($0.note ?? "") : $0.name },
+                        seconds: Date().timeIntervalSince(t))
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }
@@ -879,7 +880,8 @@ if let i = args.firstIndex(of: "--replay") {
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
-                        fired: res.trace.filter(\.fired).map(\.name), cues: res.trace.first { $0.name == "commandCue" }?.note)
+                        fired: res.trace.filter { $0.fired || $0.name == "cancelShadow" }.map { $0.name == "cancelShadow" ? "cancelShadow:" + ($0.note ?? "") : $0.name },
+                        cues: res.trace.first { $0.name == "commandCue" }?.note)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

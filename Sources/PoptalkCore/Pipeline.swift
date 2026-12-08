@@ -163,9 +163,9 @@ public struct Pipeline: Sendable {
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
             let verbatim = r.cleanup == .verbatim
             let level = levels || verbatim ? r.cleanup : .clean
-            // #182 step 3: how each layout phrase said reads (`Commands.cue`), whether or not a step executes it.
-            let cues = Commands.found(in: recased).filter { $0.command.kind == .layout }
-                .map { ($0.command.act, Commands.cue(in: recased, at: $0.range, kind: .layout)) }
+            // #182 steps 3 and 4: how each layout or cancel phrase said reads (`Commands.cue`), whether or not a step executes it.
+            let cues = Commands.found(in: recased).filter { $0.command.kind != .correction }
+                .map { ($0.command.act, Commands.cue(in: recased, at: $0.range, kind: $0.command.kind)) }
             if !cues.isEmpty {
                 mark("commandCue", cues.contains { $0.1 == .command }, note: cues.map { "\($0.0.rawValue):\($0.1.rawValue)" }.joined(separator: ","))
             }
@@ -259,6 +259,12 @@ public struct Pipeline: Sendable {
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
                 mark("fidelityProbe", rejectedBy == "fidelityProbe", seconds: fidelity?.seconds, note: score == nil ? "failed" : nil)
             }
+            // #182 step 4, shadow: what the model did with a cancel phrase the prepass left as words ("never mind").
+            let cancels = heard.tags.filter { $0.kind == .cancel && !$0.executed }.compactMap(\.range).map { transcript[$0].lowercased() }
+            if !cancels.isEmpty {
+                let dropped = !cancels.contains { cleaned.lowercased().contains($0) }
+                mark("cancelShadow", dropped, note: dropped ? "dropped" : "kept")
+            }
             let (text, run) = await layout(rejectedBy == nil ? cleaned : transcript, model: rejectedBy == nil)
             var res = result(.insert(fit(text), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
             res.rejectedBy = rejectedBy
@@ -317,6 +323,9 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
         mark("editModel", true, seconds: Date().timeIntervalSince(called), note: edit.action.rawValue)
+        // #182 step 5, shadow: would the words have been read as new text for the selection without the model?
+        let intent = Self.editIntent(transcript)
+        mark("targetShadow", intent == .dictation, note: "\(intent.rawValue):\(edit.action.rawValue)")
         edit.text = Self.unescape(edit.text)  // #145: the selection went in escaped
 
         // A bare phrase over a selection replaces it; models sometimes pick insert anyway.

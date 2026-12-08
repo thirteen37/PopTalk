@@ -323,3 +323,33 @@ extension Pipeline {
         return out
     }
 }
+
+// #182 step 5, shadow: the selection as a target. Whether the words said over it are its new text or an instruction
+// about it, read without the edit model; the trace compares the reading with the model's action.
+public enum EditIntent: String, Sendable { case dictation, instruction, unclear }
+
+extension Pipeline {
+    // ponytail: a verb list and a word count, fitted on the bench's edit cases. The edit replay's targetShadow counts
+    // say how it holds on real edits; a wrong "dictation" would paste an instruction, so anything doubtful is not one.
+    private static let instructionCue = try! NSRegularExpression(
+        pattern: #"^(?:(?:please|can\s+you|could\s+you|would\s+you|just|now|and|no|okay|ok)[\s,]+)*"#
+            + #"(?:fix|correct|change|make|replace|swap|rewrite|rephrase|reword|shorten|lengthen|expand|summari[sz]e|translate"#
+            + #"|remove|delete|drop|cut|capitali[sz]e|uppercase|lowercase|bulleti[sz]e|format|turn|convert|spell|put|move"#
+            + #"|add|append|prepend|insert|keep\s+(?:it|this|that)"#
+            + #"|(?:it|that|this|the\s+\w+)\s+(?:should|is\s+wrong|is\s+misspell?ed)|(?:it|that|this)(?:'s|\s+is))\b"#
+            // Anywhere: a closing "please", a spelling, or an edit verb on the selection ("…, fix it").
+            + #"|\bplease[.!?]?$|\b(?:spelled|spelt|capital|lowercase)\b|\b[a-z](?:[\s-][a-z]\b){2,}"#
+            + #"|\b(?:fix|correct|change|rewrite|shorten)\s+(?:it|this|that)\b"#,
+        options: .caseInsensitive)
+
+    /// How an utterance over a selection reads (step 5): `.instruction` when it opens with an edit verb ("make this
+    /// …", "can you fix …"), names a change ("X should be Y", `changeParts`), spells a word, or ends in "please";
+    /// `.dictation` when it has none of those and four words or more; `.unclear` for anything shorter, which may be
+    /// a new title or a bare correction.
+    static func editIntent(_ utterance: String) -> EditIntent {
+        let said = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        if changeParts(said) != nil
+            || instructionCue.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) != nil { return .instruction }
+        return SpeechMetrics.words(said).count >= 4 ? .dictation : .unclear
+    }
+}

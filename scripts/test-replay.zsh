@@ -95,6 +95,10 @@ config n shortcut model replaced corrected edited inserted nothing error overrid
 f.jsonl 3 1 2 1 1 1 0 0 0 0 1 0 0 2 2 4
 g.jsonl 3 0 2 1 0 0 0 1 1 1 0 1 2 2 2 3
 EOF
+# #182 step 5: the fired table counts each reading of the utterance against the edit model's action.
+{ eo 2 replace Replaced 'a' editModel,targetShadow:dictation:replace 1; eo 6 replace Edited 'b' editModel,targetShadow:instruction:edit 1
+  eo 7 replace Replaced 'c' editModel,targetShadow:dictation:replace 1 } > $dir/t.jsonl
+[[ "$(zsh ./replay.zsh counts-edits $dir/t.jsonl | awk '$1 == "targetShadow:dictation:replace" {print $2}')" == 2 ]]
 # No option variable may shadow a zsh special (#182: `commands` is the command hash, never empty, so --commands always ran).
 ! rg -n -- '-[a-z-]+[:+]*=(commands|functions|aliases|options|parameters|path|status|argv|history|jobs)\b' replay.zsh
 # --fidelity takes on (the default, like the app), shadow or off; checked before the build.
