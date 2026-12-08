@@ -47,6 +47,12 @@ if args.count >= 3, args[1] == "--pipeline" {
     exit(0)
 }
 
+// README screenshots: Poptalk --render-overlay <dir> (scripts/overlay-shots.zsh)
+if args.count >= 3, args[1] == "--render-overlay" {
+    try OverlayShots.render(to: URL(fileURLWithPath: args[2]))
+    exit(0)
+}
+
 // A second copy (another path, `open -n`) would add a second menu bar icon and hotkey: it reopens the running one,
 // which opens Settings (#154), and quits. Before the delegate, so it can't clear the running one's busy marker. A
 // failed reopen (a stale or quitting instance, #107) launches as usual.
