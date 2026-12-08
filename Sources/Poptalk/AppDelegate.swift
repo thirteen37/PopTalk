@@ -558,8 +558,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .replaceSelection(let s, let l), .insert(let s, let l): (edited, label) = (s, l)
         case .insertBefore(let s): (edited, label) = (s + core, "Inserted")
         case .insertAfter(let s): (edited, label) = (core + s, "Inserted")
-        case .nothing: nothing(result); return "Nothing"
-        case .error(let msg): overlay.showError(msg); return msg
+        case .nothing: nothing(result, heard: transcript, retry: Self.retryLast); return "Nothing"
+        case .error(let msg): overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg
         }
         let lead = String(last.text.prefix(while: \.isWhitespace))
         let trail = String(last.text.reversed().prefix(while: \.isWhitespace).reversed())
@@ -577,16 +577,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let undo: (() async -> Bool)? = undoable(now) ? { [weak self] in
             await self?.undo(now, previous: last.prefix + last.text, id: id) ?? false
         } : nil
-        return showOutcome(result, label: label, heard: transcript, text: edited, edit: true, undo: undo, id: id)
+        return showOutcome(result, label: label, heard: transcript, text: edited, before: core, edit: true, undo: undo, id: id)
     }
 
     static let editFailed = "Couldn't edit the last dictation"
     static let noChange = "No change — say it another way"
+    /// How to try a failed edit again (#184): over the selection, or of the last insert.
+    static let retrySelection = "hold to try again", retryLast = "tap, then hold to try again"
+    static let noTerminalUndo = "no undo after a line break in a terminal"
 
     /// A `.nothing` outcome: silent when nothing was said, but an edit whose reply the pipeline rejected (an echo of
-    /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175).
-    private func nothing(_ result: PipelineResult) {
-        if result.modelAction != nil { overlay.showNotice(Self.noChange) } else { overlay.hide() }
+    /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175), as an error quoting
+    /// what was heard (#184).
+    private func nothing(_ result: PipelineResult, heard: String, retry: String?) {
+        if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) } else { overlay.hide() }
     }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
@@ -897,9 +901,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert,
                        candidates: [HypCandidate] = []) async -> String {
         let text: String
+        // An edit of the selection: an error quotes the instruction and says how to retry (#184).
+        let edit = (raw.request.selection ?? "").isEmpty ? nil : (heard: raw.request.transcript, retry: Self.retrySelection)
         switch result.outcome {
-        case .nothing: nothing(result); return "Nothing"
-        case .error(let msg): overlay.showError(msg); return msg
+        case .nothing: nothing(result, heard: raw.request.transcript, retry: edit?.retry); return "Nothing"
+        case .error(let msg): overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
         case .insert(let s, _), .replaceSelection(let s, _), .insertBefore(let s), .insertAfter(let s): text = s
         }
         // Focus moved while we worked: don't paste into the wrong app; leave the result on the clipboard.
@@ -952,12 +958,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let undo: (() async -> Bool)? = pasted && undoable(inserted) ? { [weak self, replaced, wrote] in
             await self?.undo(inserted, previous: replaced, id: id, unlearn: wrote) ?? false
         } : nil
-        return showOutcome(result, label: label, heard: raw.request.transcript, text: text,
-                           edit: { if case .insert = result.outcome { false } else { true } }(), candidates: candidates, undo: undo, id: id)
+        // An edit shows the selection and what became of it (#184).
+        let sel = raw.request.selection ?? ""
+        let (before, after): (String?, String) = switch result.outcome {
+        case .replaceSelection: (sel, text)
+        case .insertBefore: (sel, text + sel)
+        case .insertAfter: (sel, sel + text)
+        default: (nil, text)
+        }
+        return showOutcome(result, label: label, heard: raw.request.transcript, text: after, before: before,
+                           edit: before != nil, candidates: candidates, undo: undo, id: id)
     }
 
     /// Shows a request's outcome with its undo and vocabulary offer; returns the label shown, for history.
-    private func showOutcome(_ result: PipelineResult, label: String, heard: String, text: String, edit: Bool,
+    private func showOutcome(_ result: PipelineResult, label: String, heard: String, text: String, before: String? = nil, edit: Bool,
                              candidates: [HypCandidate] = [], undo: (() async -> Bool)?, id: UUID) -> String {
         // #172: what each recognizer heard only with "Show speech model details" on; history keeps them either way.
         let candidates = UserDefaults.standard.bool(forKey: HypPick.Key.details) ? candidates : []
@@ -971,7 +985,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.resolveOffer(id, .vocabularyDeclined)
             }
         }
-        overlay.showOutcome(shown, heard: heard, result: text, edit: edit, candidates: candidates,
+        // No undo in a terminal (#79) means the insert had a line break: say so rather than drop the keycap (#184).
+        let note = undo == nil ? lastInsert.flatMap { $0.terminal != nil && backspaces($0) == nil ? Self.noTerminalUndo : nil } : nil
+        overlay.showOutcome(shown, heard: heard, result: text, before: before, edit: edit, candidates: candidates, note: note,
                             undo: undo, vocabularyOffer: result.vocabularyOffer) { [weak self] in
             guard let term = result.vocabularyOffer else { return }
             self?.resolveOffer(id, .vocabularyAccepted)

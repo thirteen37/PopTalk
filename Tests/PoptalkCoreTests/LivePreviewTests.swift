@@ -55,7 +55,7 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
     #expect(s.act == nil)
     #expect(s.text == "So the FluidAudio build.")
     #expect(words(s.text, s.marks) == ["FluidAudio"])
-    #expect(words("um so the fluid audio build", s.rawMarks) == ["um", "fluid", "audio"])
+    #expect(s.struck.isEmpty)
 }
 
 @Test func shownEditNamesThePlannedAction() {
@@ -63,14 +63,16 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
     let s = LivePreview.shown(r, input: "correct to todoist", selection: "todo list")!
     #expect(s.act == "Correct →")
     #expect(s.text == "Todoist")
-    #expect(s.marks.isEmpty)  // nothing kept from the selection: no highlight
-    #expect(s.rawMarks.isEmpty)
+    #expect(s.marks.isEmpty && s.struck.isEmpty)  // nothing kept from the selection: no marks
+    // Most words kept (#184): the old words struck through in place, the new ones marked.
     let e = LivePreview.shown(PipelineResult(outcome: .replaceSelection("Ship it on Friday.", label: "Edited")),
                               input: "make it friday", selection: "Ship it on Monday.")!
     #expect(e.act == "Edit →")
-    #expect(words(e.text, e.marks) == ["Friday."])
-    #expect(LivePreview.shown(PipelineResult(outcome: .insertAfter(" Thanks.")), input: "add thanks", selection: "Hi.")?.act
-            == "Insert after →")
+    #expect(e.text == "Ship it on Monday. Friday.")
+    #expect(words(e.text, e.struck) == ["Monday."] && words(e.text, e.marks) == ["Friday."])
+    let a = LivePreview.shown(PipelineResult(outcome: .insertAfter(" Thanks.")), input: "add thanks", selection: "Hi there.")!
+    #expect(a.act == "Insert after →")
+    #expect(a.text == "Hi there. Thanks." && words(a.text, a.marks) == ["Thanks."] && a.struck.isEmpty)
     #expect(LivePreview.shown(PipelineResult(outcome: .nothing), input: "hmm", selection: "Hi.")?.act == "No change")
     #expect(LivePreview.shown(PipelineResult(outcome: .error("Model took too long")), input: "x", selection: "Hi.") == nil)
 }
@@ -202,4 +204,35 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
     let spec = await LivePreview.$speculative.withValue(true) { await p.run(request) }
     #expect(spec.rejectedBy == "length" && spec.outcome == .insert("send the notes to the team today", label: "Dictated (raw)"))
     #expect(LivePreview.reusable(spec) == (await p.run(request)))
+}
+
+// #184: an edit's outcome shows the old words struck through next to the new ones.
+@Test func inlineDiffPutsRemovedWordsBeforeAddedOnes() {
+    let d = WordDiff.inline("Let's meet at the cafe on Tuesday at ten.", "Let's meet at the cafe on Thursday at ten.")
+    #expect(d.text == "Let's meet at the cafe on Tuesday Thursday at ten.")
+    #expect(words(d.text, d.removed) == ["Tuesday"] && words(d.text, d.added) == ["Thursday"])
+    #expect(d.mostlyKept)
+    // A run of changes is one mark each way; punctuation and a sentence capital alone are no change.
+    let r = WordDiff.inline("send it on the first of may", "Send it on May 1.")
+    #expect(r.text == "Send it on the first of may May 1.")
+    #expect(words(r.text, r.removed) == ["the first of may"] && words(r.text, r.added) == ["May 1."])
+    #expect(WordDiff.inline("hello there", "Hello there.") == InlineDiff(text: "Hello there.", removed: [], added: [], mostlyKept: true))
+    // Line breaks between words survive.
+    let n = WordDiff.inline("one\ntwo three", "one\ntwo four")
+    #expect(n.text == "one\ntwo three four")
+}
+
+@Test func inlineDiffOfARewriteIsNotMostlyKept() {
+    let old = "Hey, just checking in to see if you had a chance to look at the draft I sent over last week."
+    #expect(!WordDiff.inline(old, "Could you review the draft I sent last week?").mostlyKept)
+    #expect(WordDiff.inline("", "New text.").mostlyKept == false)
+}
+
+@Test func carryMapsWordsIntoTheCleanedText() {
+    let heard = "um ping the sync channel once the build passes"
+    let clean = "Ping the sync channel once the build passes."
+    let carried = WordDiff.carry([heard.range(of: "sync")!, heard.range(of: "build passes")!], from: heard, to: clean)
+    #expect(words(clean, carried) == ["sync", "build", "passes."])
+    // A word the cleanup changed isn't carried.
+    #expect(WordDiff.carry([heard.range(of: "um")!], from: heard, to: clean).isEmpty)
 }

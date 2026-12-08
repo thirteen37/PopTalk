@@ -113,7 +113,10 @@ final class Overlay {
         defer { preview = nil }
         show(Self.workingHUD(heard ?? preview), for: nil)
     }
-    func showError(_ msg: String) { show(Self.errorHUD(msg), for: 3) }
+    /// `heard` and `retry` (#184): an edit that did nothing quotes the instruction as heard and how to try again.
+    func showError(_ msg: String, heard: String? = nil, retry: String? = nil) {
+        show(Self.errorHUD(msg, heard: heard, retry: retry), for: heard == nil ? 3 : 4)
+    }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
 
     /// "Clean up now" after a raw insert. A right-⌥ tap (`tapAccept`) runs `onAccept` if `isValid()` still holds;
@@ -168,14 +171,16 @@ final class Overlay {
         outcomeSeconds * (HypPick.groups(candidates).isEmpty ? 1 : 1.5)
     }
 
-    /// `heard`/`result`: the transcript and the text applied, shown above the label (#56); `edit` puts the label
-    /// in front of the result as its action. `candidates`: the hypothesis pick's recognizers (#164); when their
-    /// transcripts differ, a line each replaces `heard`.
-    func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, edit: Bool = false, candidates: [HypCandidate] = [],
+    /// `text`: the label; `heard`/`result`: the transcript and the text applied (#56, #184: a dictation shows the
+    /// result alone, an edit quotes `heard`, its instruction, and marks what changed from `before`). `candidates`: the
+    /// hypothesis pick's recognizers (#164); where their transcripts differ, a row each (`HypPick.differences`).
+    /// `note`: after the label, e.g. why there's no undo.
+    func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, before: String? = nil, edit: Bool = false,
+                     candidates: [HypCandidate] = [], note: String? = nil,
                      undo: (() async -> Bool)?, vocabularyOffer: VocabTerm?, onAccept: @escaping () -> Void) {
         let seconds = Self.outcomeSeconds(candidates)
-        show(Self.outcomeHUD(text, heard: heard, result: result, edit: edit, candidates: HypPick.groups(candidates), undo: undo != nil,
-                             vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds),
+        show(Self.outcomeHUD(text, heard: heard, result: result, before: before, edit: edit, candidates: HypPick.groups(candidates),
+                             note: note, undo: undo != nil, vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds),
              for: seconds)
         // False: it couldn't be undone safely and has said so (#79).
         tapUndo = undo.map { undo in
@@ -209,29 +214,31 @@ final class Overlay {
 
     // MARK: - States
 
-    /// With a cleaned preview (#43): the raw transcript small on top, words the cleanup dropped struck through; the
-    /// cleaned text below, the words it changed underlined in the accent colour (an edit: "Correct →" Todoist).
+    /// Live text (#43, #184): one block, its newest words at the bottom. A dictation's cleaned text so far, the words
+    /// the cleanup changed underlined, then any words heard since; what came before the sentence being spoken is
+    /// grey. An edit: the instruction small on top, the planned change below ("Correct →"), old words struck through.
     static func recordingHUD(preview: String?, cleaned: LivePreview.Shown? = nil, input: String? = nil, note: String?,
                              hint: Bool = false, strip: [StatusBadge]) -> HUD {
         var h = HUD(glyph: .levels, tint: .systemRed, note: note, strip: strip)
         if hint { h.keys = [("⇧", "hold for raw")] }
-        if let preview, let cleaned {
-            let stale = input != preview
-            // Marks index `input`, which is `preview` when not stale.
-            (h.heard, h.heardMarks) = stale ? tail(preview, []) : tail(input!, cleaned.rawMarks)
-            h.heardTail = true
-            h.act = cleaned.act
-            h.actTint = .systemIndigo
-            if cleaned.act == nil {
-                (h.main, h.mainMarks) = tail(cleaned.text, cleaned.marks)
-                h.tail = true
-            } else {
-                (h.main, h.mainMarks) = (cleaned.text, cleaned.marks.map { NSRange($0, in: cleaned.text) })
-            }
-            if stale { h.mainColor = .secondaryLabelColor }
+        if let preview, let cleaned, let act = cleaned.act {
+            (h.heard, h.heardTail) = (PreviewText.tail(preview, limit: previewLimit), true)
+            (h.act, h.actTint, h.editMarks) = (act, .systemIndigo, true)
+            let ns = { (r: [Range<String.Index>]) in r.map { NSRange($0, in: cleaned.text) } }
+            (h.main, h.mainMarks, h.struck) = (cleaned.text, ns(cleaned.marks), ns(cleaned.struck))
+            if input != preview { h.mainColor = .secondaryLabelColor }
         } else if let preview {
-            h.main = PreviewText.tail(preview, limit: previewLimit)
-            h.tail = true
+            var (text, marks, settled) = (preview, [NSRange](), settledLength(preview))
+            if let cleaned, let input, preview.hasPrefix(input) {
+                // The words heard since the cleanup ran follow its text; all of that text has settled.
+                let rest = preview.dropFirst(input.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                text = rest.isEmpty ? cleaned.text : cleaned.text + " " + rest
+                marks = cleaned.marks.map { NSRange($0, in: cleaned.text) }  // its text leads `text`
+                settled = rest.isEmpty ? settledLength(cleaned.text) : cleaned.text.utf16.count
+            }
+            let cut = tail(text, marks)
+            (h.main, h.mainMarks, h.tail) = (cut.text, cut.marks, true)
+            h.settled = max(0, settled - cut.shift)
         } else {
             h.glyph = .symbol("mic")
             h.main = "Listening…"
@@ -240,16 +247,21 @@ final class Overlay {
         return h
     }
 
-    /// Characters of live text kept: well over `Capsule.maxLines` at the max width, so a cut never shortens the block.
-    private static let previewLimit = 600
+    /// UTF-16 length of `text` before its last sentence.
+    private static func settledLength(_ text: String) -> Int {
+        OutcomeText.sentences(text).last.map { text[..<$0.lowerBound].utf16.count } ?? 0
+    }
 
-    /// `PreviewText.tail` of `text`, with `marks` (ranges in `text`) moved into the cut string.
-    private static func tail(_ text: String, _ marks: [Range<String.Index>]) -> (String, [NSRange]) {
+    /// Characters of live text kept: well over `Capsule.maxLines` at the max width, so a cut never shortens the block.
+    private static let previewLimit = 1200
+
+    /// `PreviewText.tail` of `text`, with `ns` (ranges in `text`) moved into the cut string; `shift`: subtract it
+    /// from an offset in `text` for the same place in the cut one.
+    private static func tail(_ text: String, _ ns: [NSRange]) -> (text: String, marks: [NSRange], shift: Int) {
         let cut = PreviewText.tail(text, limit: previewLimit)
-        let ns = marks.map { NSRange($0, in: text) }
-        guard cut != text else { return (cut, ns) }
+        guard cut != text else { return (cut, ns, 0) }
         let dropped = text.utf16.count - (cut.utf16.count - 1)  // "…" is one UTF-16 unit
-        return (cut, ns.filter { $0.location >= dropped }.map { NSRange(location: $0.location - dropped + 1, length: $0.length) })
+        return (cut, ns.filter { $0.location >= dropped }.map { NSRange(location: $0.location - dropped + 1, length: $0.length) }, dropped - 1)
     }
 
     static func workingHUD(_ text: String?) -> HUD {
@@ -260,8 +272,11 @@ final class Overlay {
                    tail: true, label: "Working…")
     }
 
-    static func errorHUD(_ msg: String) -> HUD {
-        HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg)
+    static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil) -> HUD {
+        var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg)
+        if let heard = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty { h.heard = "“\(heard)”" }
+        if let retry { (h.label, h.keys) = ("Nothing changed", [("right ⌥", retry)]) }
+        return h
     }
 
     static func noticeHUD(_ msg: String) -> HUD { HUD(glyph: .symbol("arrow.down.to.line"), main: msg) }
@@ -278,24 +293,34 @@ final class Overlay {
             act: "Typed", main: term.text, keys: [("right ⌥", "tap to add to vocabulary")], timer: seconds)
     }
 
-    /// A dictation (result, not `edit`), an edit (`edit`: "Corrected Todoist") or a raw insert's cleanup (no result:
-    /// "Cleaned up").
-    static func outcomeHUD(_ text: String, heard: String?, result: String?, edit: Bool, candidates: [PickGroup] = [], undo: Bool,
-                           vocabulary: String?, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
-        let lines = OutcomeText.lines(heard: heard, result: result, label: text, edit: false)
-        var h = HUD(glyph: .symbol("checkmark"), tint: .systemBlue, heard: lines.heard, strip: strip)
-        // The picked candidate's line is the heard line.
-        if lines.result != nil, !candidates.isEmpty { (h.heard, h.candidates) = (nil, candidates.map { g in
-            var g = g
-            g.text = OutcomeText.middle(g.text.trimmingCharacters(in: .whitespacesAndNewlines), limit: OutcomeText.limit)
-            return g
-        }) }
-        if let r = lines.result, edit {
-            (h.glyph, h.tint, h.act, h.main) = (.symbol("pencil"), .systemIndigo, text, r)
-        } else if let r = lines.result {
-            (h.main, h.label) = (r, text)
+    /// A dictation (result, not `edit`): the result alone, the words the cleanup changed underlined, and the pick's
+    /// disagreements (`candidates`, #164) in rows below. An edit (`edit`, #184): the instruction quoted on top, then the
+    /// new text with the old words struck through in place when it keeps most of them, else before and after. No
+    /// result: a raw insert's cleanup ("Cleaned up").
+    static func outcomeHUD(_ text: String, heard: String?, result: String?, before: String? = nil, edit: Bool, candidates: [PickGroup] = [],
+                           note: String? = nil, undo: Bool, vocabulary: String?, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
+        let r = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let said = heard?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var h = HUD(glyph: .symbol("checkmark"), tint: .systemBlue, label: note.map { "\(text) · \($0)" } ?? text, strip: strip)
+        if r.isEmpty {
+            (h.glyph, h.tint, h.act, h.label) = (.symbol("arrow.uturn.backward"), .systemTeal, text, note)
+        } else if edit {
+            (h.glyph, h.tint, h.editMarks) = (.symbol("pencil"), .systemIndigo, true)
+            if !said.isEmpty { h.heard = "“\(said)”" }
+            let old = before?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let d = WordDiff.inline(old, r)
+            if old.isEmpty { h.main = r }
+            else if d.mostlyKept {
+                h.main = d.text
+                (h.mainMarks, h.struck) = (d.added.map { NSRange($0, in: d.text) }, d.removed.map { NSRange($0, in: d.text) })
+            } else { (h.before, h.main) = (old, r) }
         } else {
-            (h.glyph, h.tint, h.act) = (.symbol("arrow.uturn.backward"), .systemTeal, text)
+            h.main = r
+            h.mainMarks = said.isEmpty ? [] : WordDiff.changes(said, r).added.map { NSRange($0, in: r) }
+            h.rows = HypPick.differences(candidates)
+            if let picked = candidates.first(where: \.picked)?.text {
+                h.dotted = WordDiff.carry(h.rows.compactMap(\.span), from: picked, to: r).map { NSRange($0, in: r) }
+            }
         }
         if undo { h.keys.append(("right ⌥", "double-tap to undo")) }
         if let v = vocabulary { h.keys.append(("right ⌥", "tap to add “\(v)” to vocabulary")) }
@@ -359,23 +384,32 @@ struct HUD {
     var glyph: Glyph
     /// `.secondaryLabelColor` means neutral: a grey tile (working, notices, confirmations).
     var tint: NSColor = .secondaryLabelColor
+    /// Small, above the rest: an edit's instruction, a typed fix's alias.
     var heard: String?
-    /// Live preview (#43): `heard` kept to its end like `tail`, with the words the cleanup dropped struck through.
+    /// Live preview (#43): `heard` kept to its end like `tail`.
     var heardTail = false
-    var heardMarks: [NSRange] = []
-    /// In place of `heard`: the hypothesis pick's differing transcripts (#164), a line each, the picked one's checked.
-    var candidates: [PickGroup] = []
-    /// The action verb in the tint (or `actTint`), in front of `main` ("Corrected" Todoist).
+    /// An edit that changed most words (#184): its old text, small, above `main`, which is then labelled "After".
+    var before: String?
+    /// The action verb in the tint (or `actTint`), in front of `main` ("Correct →" Todoist).
     var act: String?
     var actTint: NSColor?
     var main = ""
-    /// Words of `main` the cleanup changed, underlined (#43).
+    /// Words of `main` the cleanup changed, underlined (#43); with `editMarks`, an edit's new words, highlighted (#184).
     var mainMarks: [NSRange] = []
+    var editMarks = false
+    /// An edit's old words in `main`, struck through (#184).
+    var struck: [NSRange] = []
+    /// Words of `main` the speech models heard differently (`rows`), dotted (#184).
+    var dotted: [NSRange] = []
+    /// UTF-16 length of `main`'s start that has settled, in grey (live text, #184).
+    var settled = 0
+    /// The hypothesis pick's disagreements (#164, #184), a row each below `main`.
+    var rows: [PickDiff] = []
     /// Of `mainMarks`, those whose shimmer is due, and when it starts (`CACurrentMediaTime`, `LivePreview.Sparkles`).
     var sparkles: [(range: NSRange, start: Double)] = []
     var mainColor: NSColor = .labelColor
     /// Live preview: wrapped up to `Capsule.maxLines`, newest words at the bottom, the top fades (#82). Otherwise
-    /// the text is cut in the middle to the same cap (`OutcomeText.fit`).
+    /// whole sentences are left out to the same cap (`OutcomeText.fold`), or the text is cut in the middle (`fit`).
     var tail = false
     /// Footer text in the tint ("raw — model loading").
     var note: String?
@@ -397,12 +431,24 @@ enum Capsule {
     private static let corrected = NSColor(name: nil) { a in
         a.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? NSColor.controlAccentColor.blended(withFraction: 0.3, of: .black)! : .controlAccentColor
     }
+    /// An edit's diff (#184): added words blue, removed ones red and struck through, so the strike carries it without
+    /// colour; the speech models' other hearings orange. Each a text and a fill, for light and dark.
+    private static func shade(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        func rgb(_ c: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat(c >> 16 & 0xFF) / 255, green: CGFloat(c >> 8 & 0xFF) / 255, blue: CGFloat(c & 0xFF) / 255, alpha: 1)
+        }
+        return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? rgb(light) : rgb(dark) }
+    }
+    private static let insertedText = shade(0x0753A8, 0xA8D1FF), insertedFill = shade(0xDCE8FC, 0x1D3A5C)
+    private static let removedText = shade(0x9F1F14, 0xFFA39C), removedFill = shade(0xFDE3E1, 0x4D2422)
+    private static let otherText = shade(0x8A3B00, 0xFFC266), otherFill = shade(0xFCE7D2, 0x4A3316)
 
     static func view(_ hud: HUD) -> NSView {
         let root = Flipped()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var y: CGFloat = 15, bodyW: CGFloat = 0
         var placed: [(NSView, CGSize)] = []
+        var hairline: NSView?
         func place(_ p: (NSView, CGSize), gap: CGFloat = 3) {
             let (v, size) = p
             if !placed.isEmpty { y += gap }
@@ -413,51 +459,85 @@ enum Capsule {
             bodyW = max(bodyW, size.width)
         }
 
-        // Marks index the whole text, so they're dropped once `fitted` cuts it.
         if let h = hud.heard {
-            func heard(_ t: String) -> NSAttributedString {
-                let s = NSMutableAttributedString(attributedString: attr(t, 11.5, .regular, .secondaryLabelColor))
-                for r in t == h ? hud.heardMarks : [] {
-                    s.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.tertiaryLabelColor], range: r)
+            let heard = { (t: String) in attr(t, 11.5, .regular, .secondaryLabelColor) }
+            place(hud.heardTail ? block(heard(h), lines: 3) : fitted(h, heard, lines: 3))
+        }
+        if let b = hud.before {
+            place(fitted(b, { tagged("Before", attr($0, 12.5, .regular, .secondaryLabelColor), .secondaryLabelColor) }, lines: 3))
+        }
+        // `main`'s text with its marks; they index the whole text, so they're dropped once `fitted` cuts it.
+        func body(_ s: String) -> NSMutableAttributedString {
+            let b = NSMutableAttributedString(attributedString: attr(s, 14, .medium, hud.mainColor, spacing: 3))
+            guard s == hud.main else { return b }
+            let len = b.length
+            func add(_ r: NSRange, _ a: [NSAttributedString.Key: Any]) { if NSMaxRange(r) <= len { b.addAttributes(a, range: r) } }
+            if hud.settled > 0 { add(NSRange(location: 0, length: min(hud.settled, len)), [.foregroundColor: NSColor.secondaryLabelColor]) }
+            for r in hud.mainMarks {
+                add(r, hud.editMarks ? [.backgroundColor: insertedFill, .foregroundColor: insertedText]
+                    : [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor,
+                       .foregroundColor: hud.mainColor == .labelColor ? corrected : hud.mainColor])
+            }
+            for r in hud.struck {
+                add(r, [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: removedText,
+                        .foregroundColor: removedText, .backgroundColor: removedFill])
+            }
+            for r in hud.dotted {
+                add(r, [.underlineStyle: NSUnderlineStyle.single.union(.patternDot).rawValue, .underlineColor: NSColor.secondaryLabelColor])
+            }
+            return b
+        }
+        // The verb (or "After") in front of the text.
+        func main(_ b: NSAttributedString) -> NSAttributedString {
+            if hud.before != nil { return tagged("After", b, hud.tint) }
+            guard let a = hud.act else { return b }
+            let m = NSMutableAttributedString(attributedString: attr(a, 14, .semibold, hud.actTint ?? hud.tint, spacing: 3))
+            if b.length > 0 { m.append(attr(" ", 14, .medium, hud.mainColor, spacing: 3)); m.append(b) }
+            return m
+        }
+        let full = main(body(hud.main))
+        let text: (NSView, CGSize)
+        if hud.tail { text = block(full) } else {
+            let limit = cap(full), whole = wrapping(full)
+            // Over the cap: whole sentences left out (#184), an edit's changed ones kept, else the middle cut.
+            let marked = hud.editMarks ? (hud.struck + hud.mainMarks).compactMap { Range($0, in: hud.main) } : []
+            let parts = { (pieces: [Range<String.Index>?]) -> NSAttributedString in
+                let all = body(hud.main), out = NSMutableAttributedString()
+                for (i, p) in pieces.enumerated() {
+                    if i > 0 { out.append(attr(" ", 14, .medium, hud.mainColor, spacing: 3)) }
+                    out.append(p.map { all.attributedSubstring(from: NSRange($0, in: hud.main)) } ?? attr("···", 14, .medium, .tertiaryLabelColor, spacing: 3))
                 }
-                return s
+                return main(out)
             }
-            place(hud.heardTail ? block(heard(h)) : fitted(h, heard))
+            if whole.1.height <= limit { text = whole }
+            else if let pieces = OutcomeText.fold(hud.main, keeping: marked, fits: { wrapping(parts($0)).1.height <= limit }) {
+                text = wrapping(parts(pieces))
+            } else if !marked.isEmpty {
+                // ponytail: the end of a too-long edit, faded at the top, rather than a cut that loses the marks.
+                text = block(full)
+            } else { text = fitted(hud.main) { main(body($0)) } }
         }
-        // Together at most `maxLines`, as `heard` alone (more than `maxLines` candidates: a line each).
-        // ponytail: the middle cut can hide the words that differ in a long transcript; cut around them if it matters.
-        for g in hud.candidates {
-            func line(_ t: String) -> NSAttributedString {
-                let s = NSMutableAttributedString(attributedString: attr((g.picked ? "✓ " : "") + g.label + "  ", 11.5, .semibold,
-                                                                         g.picked ? hud.tint : .secondaryLabelColor))
-                s.append(attr(t, 11.5, .regular, g.picked ? .labelColor : .secondaryLabelColor))
-                return s
-            }
-            place(fitted(g.text, line, lines: max(1, maxLines / hud.candidates.count)))
-        }
-        func main(_ body: String) -> NSAttributedString {
-            let main = NSMutableAttributedString()
-            if let a = hud.act { main.append(attr(a, 13, .semibold, hud.actTint ?? hud.tint)) }
-            guard !body.isEmpty else { return main }
-            let at = main.length + (hud.act == nil ? 0 : 1)
-            main.append(attr((hud.act == nil ? "" : " ") + body, 13, .medium, hud.mainColor))
-            for r in body == hud.main ? hud.mainMarks : [] {
-                main.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor,
-                                    .foregroundColor: hud.mainColor == .labelColor ? corrected : hud.mainColor],
-                                   range: NSRange(location: r.location + at, length: r.length))
-            }
-            return main
-        }
-        let full = main(hud.main)
-        let text = hud.tail ? block(full) : fitted(hud.main, main)
         place(text)
+        // The speech models' disagreements under a hairline, at most 4 rows.
+        if !hud.rows.isEmpty {
+            y += 6
+            let line = Box(NSRect(x: bodyX, y: y, width: 0, height: 0.5), .separatorColor, radius: 0)
+            root.addSubview(line)
+            hairline = line
+            y += 3
+            let shown = hud.rows.count > 4 ? Array(hud.rows.prefix(3)) : hud.rows
+            for (i, r) in shown.enumerated() { place(wrapping(row(r)), gap: i == 0 ? 2 : 3) }
+            if shown.count < hud.rows.count {
+                place(wrapping(attr("+\(hud.rows.count - shown.count) more", 11.5, .regular, .secondaryLabelColor)))
+            }
+        }
         // Only over the whole text: a cut one has no marks.
         if !reduceMotion, !hud.sparkles.isEmpty,
            ((text.0 as? TailText)?.text.string ?? (text.0 as? NSTextField)?.stringValue) == full.string {
             // Both lay the text out 2 pt in, `TailText` bottom-anchored.
             let w = text.1.width - 4
             let h = ceil(full.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin).height)
-            let origin = CGPoint(x: text.0.frame.minX + 2, y: text.0.frame.minY + (hud.tail ? text.1.height - h : 0))
+            let origin = CGPoint(x: text.0.frame.minX + 2, y: text.0.frame.minY + (text.0 is TailText ? text.1.height - h : 0))
             let at = full.length - hud.main.utf16.count
             let storage = NSTextStorage(attributedString: full), layout = NSLayoutManager()
             let box = NSTextContainer(size: CGSize(width: w, height: .greatestFiniteMagnitude))
@@ -514,6 +594,7 @@ enum Capsule {
             place((row, CGSize(width: footW, height: h)), gap: 6)
         }
 
+        hairline?.frame.size.width = bodyW
         let width = max(160, bodyX + bodyW + 14)
         let height = max(48, y + 10)
         root.frame = NSRect(x: 0, y: 0, width: width, height: height)
@@ -575,18 +656,40 @@ enum Capsule {
         return root
     }
 
-    private static func attr(_ s: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
+    /// `text` after a small `tag` ("Before", "After") in `color`.
+    private static func tagged(_ tag: String, _ text: NSAttributedString, _ color: NSColor) -> NSAttributedString {
+        let s = NSMutableAttributedString(attributedString: attr(tag + "  ", 11, .semibold, color))
+        s.append(text)
+        return s
+    }
+
+    /// A `HypPick.differences` row: "…ping the  sync v3, Ultra   sink v2   channel…", the picked words first, in blue.
+    private static func row(_ r: PickDiff) -> NSAttributedString {
+        let s = NSMutableAttributedString()
+        if !r.before.isEmpty { s.append(attr(r.before + "  ", 12, .regular, .secondaryLabelColor)) }
+        for (i, v) in r.variants.enumerated() {
+            if i > 0 { s.append(attr("    ", 12, .regular, .secondaryLabelColor)) }
+            let words = NSMutableAttributedString(attributedString: attr(v.text.isEmpty ? "—" : v.text, 12, .semibold, v.picked ? insertedText : otherText))
+            words.addAttribute(.backgroundColor, value: v.picked ? insertedFill : otherFill, range: NSRange(location: 0, length: words.length))
+            s.append(words)
+            s.append(attr(" " + (v.picked ? "✓ " : "") + v.label, 11, .regular, .secondaryLabelColor))
+        }
+        if !r.after.isEmpty { s.append(attr("    " + r.after, 12, .regular, .tertiaryLabelColor)) }
+        return s
+    }
+
+    private static func attr(_ s: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, spacing: CGFloat = 1.5) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
-        p.lineSpacing = 1.5
+        p.lineSpacing = spacing
         return NSAttributedString(string: s, attributes: [
             .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: p])
     }
 
     /// Wrapped text keeping its end in view, at most `maxLines` tall (`TailText`, #82). The height follows the line
     /// count, so it only changes when a line is added, not on every partial.
-    private static func block(_ s: NSAttributedString) -> (NSView, CGSize) {
+    private static func block(_ s: NSAttributedString, lines: Int = maxLines) -> (NSView, CGSize) {
         let fit = s.boundingRect(with: CGSize(width: maxBody - 4, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin)
-        return (TailText(s), CGSize(width: min(ceil(fit.width) + 4, maxBody), height: min(ceil(fit.height), cap(s))))
+        return (TailText(s), CGSize(width: min(ceil(fit.width) + 4, maxBody), height: min(ceil(fit.height), cap(s, lines: lines))))
     }
 
     /// `text` built by `build`, wrapped, cut in the middle to `maxLines` so its start and end stay readable (#82).
@@ -595,7 +698,8 @@ enum Capsule {
         return wrapping(build(OutcomeText.fit(text) { wrapping(build($0)).1.height <= limit }))
     }
 
-    static let maxLines = 4
+    /// 8 since #184: one block of text instead of a heard line and a result of 4 each.
+    static let maxLines = 8
 
     /// Height of `count` lines in `s`'s font and paragraph style.
     private static func cap(_ s: NSAttributedString, lines count: Int = maxLines) -> CGFloat {
@@ -706,7 +810,7 @@ private final class Glint: NSView {
     init(_ s: NSAttributedString, _ range: NSRange, frame: NSRect, text: NSRect, start: Double) {
         let g = NSMutableAttributedString(attributedString: s)
         let all = NSRange(location: 0, length: g.length)
-        g.removeAttribute(.underlineStyle, range: all)
+        for k in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .backgroundColor] { g.removeAttribute(k, range: all) }
         g.addAttribute(.foregroundColor, value: NSColor.clear, range: all)
         g.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.5), range: range)
         (glyphs, textRect, self.start) = (g, text, start)

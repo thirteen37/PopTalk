@@ -78,34 +78,32 @@ public enum LivePreview {
         }
     }
 
-    /// What the overlay shows of a speculative result: an edit's planned action ("Correct →"), the text, and the
-    /// changed words in it (`marks`) and in the raw transcript (`rawMarks`, dictation only).
+    /// What the overlay shows of a speculative result: an edit's planned action ("Correct →"), the text, and in it the
+    /// new or changed words (`marks`) and, for an edit that keeps most words, the old words struck through (`struck`).
     public struct Shown: Equatable, Sendable {
         public var act: String?
         public var text: String
         public var marks: [Range<String.Index>]
-        public var rawMarks: [Range<String.Index>]
+        public var struck: [Range<String.Index>] = []
     }
 
     /// Nil for an error: the overlay keeps the raw transcript alone.
     public static func shown(_ r: PipelineResult, input: String, selection: String?) -> Shown? {
         func edit(_ act: String, _ text: String) -> Shown {
-            let d = WordDiff.changes(selection ?? "", text)
-            // Nothing kept from the selection (a rewrite, a translation): highlighting all of it says nothing.
-            let kept = d.added.count < text.split(whereSeparator: \.isWhitespace).count
-            return Shown(act: act, text: text, marks: kept ? d.added : [], rawMarks: [])
+            let d = WordDiff.inline(selection ?? "", text)
+            // A rewrite, a translation: striking most of it through says nothing.
+            return d.mostlyKept ? Shown(act: act, text: d.text, marks: d.added, struck: d.removed) : Shown(act: act, text: text, marks: [])
         }
         switch r.outcome {
         case .insert(let s, _):
             let text = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            let d = WordDiff.changes(input, text)
-            return Shown(act: nil, text: text, marks: d.added, rawMarks: d.removed)
+            return Shown(act: nil, text: text, marks: WordDiff.changes(input, text).added)
         case .replaceSelection(let s, let label):
             let verb = ["Corrected": "Correct", "Replaced": "Replace", "Edited": "Edit"][label] ?? label
             return edit(verb + " →", s)
-        case .insertBefore(let s): return edit("Insert before →", s.trimmingCharacters(in: .whitespaces))
-        case .insertAfter(let s): return edit("Insert after →", s.trimmingCharacters(in: .whitespaces))
-        case .nothing: return Shown(act: "No change", text: "", marks: [], rawMarks: [])
+        case .insertBefore(let s): return edit("Insert before →", s + (selection ?? ""))
+        case .insertAfter(let s): return edit("Insert after →", (selection ?? "") + s)
+        case .nothing: return Shown(act: "No change", text: "", marks: [])
         case .error: return nil
         }
     }
@@ -132,43 +130,107 @@ public enum LivePreview {
     }
 }
 
+/// `WordDiff.inline`: the old and new words of an edit in one text.
+public struct InlineDiff: Equatable, Sendable {
+    public var text: String
+    public var removed: [Range<String.Index>]
+    public var added: [Range<String.Index>]
+    public var mostlyKept: Bool
+}
+
 /// Word-level diff for the live preview (#43): what a cleanup changed, ignoring punctuation and a sentence's capital.
 public enum WordDiff {
     /// Ranges of the words in `old` the new text dropped or changed, and of the words in `new` that are new or changed.
-    /// ponytail: O(n·m) LCS; fine for a dictation's few hundred words.
     public static func changes(_ old: String, _ new: String) -> (removed: [Range<String.Index>], added: [Range<String.Index>]) {
         let a = tokens(old), b = tokens(new)
+        var removed: [Range<String.Index>] = [], added: [Range<String.Index>] = []
+        for op in align(a, b, removedFirst: false) {
+            switch op {
+            case .keep: break
+            case .remove(let i): removed.append(a[i].range)
+            case .add(let j): added.append(b[j].range)
+            }
+        }
+        return (removed, added)
+    }
+
+    /// `new` with the words of `old` it dropped put back in front of what replaced them (#184): an edit's outcome
+    /// strikes `removed` through and marks `added`, both ranges in `text`. Punctuation and a sentence's capital alone
+    /// are no change; kept words are spelled as in `new`. `mostlyKept`: at least half the words of the longer text
+    /// are kept, else the overlay shows before and after instead.
+    public static func inline(_ old: String, _ new: String) -> InlineDiff {
+        let a = tokens(old, all: true), b = tokens(new, all: true)
+        var text = "", removed: [Range<Int>] = [], added: [Range<Int>] = [], kept = 0
+        func put(_ s: String, _ t: Token, _ marks: inout [Range<Int>]?) {
+            let gap = text.isEmpty ? "" : s[..<t.range.lowerBound].reversed().prefix(while: \.isWhitespace).contains(where: \.isNewline) ? "\n" : " "
+            let at = text.count + gap.count
+            text += gap + s[t.range]
+            guard marks != nil else { return }
+            // A run of removed (or added) words is one mark.
+            if let last = marks!.last, last.upperBound == at - gap.count { marks![marks!.count - 1] = last.lowerBound..<text.count }
+            else { marks!.append(at..<text.count) }
+        }
+        var none: [Range<Int>]? = nil, r: [Range<Int>]? = [], d: [Range<Int>]? = []
+        for op in align(a, b, removedFirst: true) {
+            switch op {
+            case .keep(_, let j): put(new, b[j], &none); kept += 1
+            case .remove(let i): put(old, a[i], &r)
+            case .add(let j): put(new, b[j], &d)
+            }
+        }
+        (removed, added) = (r!, d!)
+        func range(_ x: Range<Int>) -> Range<String.Index> { text.index(text.startIndex, offsetBy: x.lowerBound)..<text.index(text.startIndex, offsetBy: x.upperBound) }
+        let words = max(tokens(old).count, tokens(new).count)
+        return InlineDiff(text: text, removed: removed.map(range), added: added.map(range), mostlyKept: words > 0 && kept * 2 >= words)
+    }
+
+    /// The words of `new` that are words of `old` within `ranges`, kept by the change from `old` to `new`.
+    public static func carry(_ ranges: [Range<String.Index>], from old: String, to new: String) -> [Range<String.Index>] {
+        let a = tokens(old), b = tokens(new)
+        return align(a, b, removedFirst: false).compactMap {
+            guard case .keep(let i, let j) = $0, ranges.contains(where: { $0.overlaps(a[i].range) }) else { return nil }
+            return b[j].range
+        }
+    }
+
+    enum Op: Equatable { case keep(Int, Int), remove(Int), add(Int) }
+
+    /// The longest common subsequence of `a` and `b` under `same`, as a walk through both; at a change, `removedFirst`
+    /// puts the words of `a` before those of `b`.
+    /// ponytail: O(n·m) LCS; fine for a dictation's few hundred words.
+    static func align(_ a: [Token], _ b: [Token], removedFirst: Bool, same: (Token, Token) -> Bool = same) -> [Op] {
         var lcs = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
         for i in a.indices.reversed() {
             for j in b.indices.reversed() {
                 lcs[i][j] = same(a[i], b[j]) ? lcs[i + 1][j + 1] + 1 : max(lcs[i + 1][j], lcs[i][j + 1])
             }
         }
-        var (i, j) = (0, 0)
-        var removed: [Range<String.Index>] = [], added: [Range<String.Index>] = []
+        var (i, j, ops) = (0, 0, [Op]())
         while i < a.count || j < b.count {
-            if i < a.count, j < b.count, same(a[i], b[j]) { i += 1; j += 1 }
-            else if j < b.count, i == a.count || lcs[i][j + 1] >= lcs[i + 1][j] { added.append(b[j].range); j += 1 }
-            else { removed.append(a[i].range); i += 1 }
+            if i < a.count, j < b.count, same(a[i], b[j]) { ops.append(.keep(i, j)); i += 1; j += 1 }
+            else if j == b.count || i < a.count && (removedFirst ? lcs[i + 1][j] >= lcs[i][j + 1] : lcs[i + 1][j] > lcs[i][j + 1]) {
+                ops.append(.remove(i)); i += 1
+            } else { ops.append(.add(j)); j += 1 }
         }
-        return (removed, added)
+        return ops
     }
 
-    private struct Token { let range: Range<String.Index>; let key: String; let sentenceStart: Bool }
+    struct Token { let range: Range<String.Index>; let key: String; let sentenceStart: Bool }
 
-    /// Whitespace-separated words, keyed by their letters and digits; punctuation-only tokens are left out.
-    private static func tokens(_ s: String) -> [Token] {
+    /// Whitespace-separated words, keyed by their letters and digits; punctuation-only tokens are left out, or with
+    /// `all` keyed by themselves.
+    static func tokens(_ s: String, all: Bool = false) -> [Token] {
         var out: [Token] = [], start = true
         for m in s.matches(of: /\S+/) {
             let key = String(m.output.filter { $0.isLetter || $0.isNumber })
-            if !key.isEmpty { out.append(Token(range: m.range, key: key, sentenceStart: start)) }
+            if !key.isEmpty || all { out.append(Token(range: m.range, key: key.isEmpty ? String(m.output) : key, sentenceStart: start)) }
             start = m.output.last.map { ".!?:".contains($0) } ?? false || (key.isEmpty && start)
         }
         return out
     }
 
     /// Equal words, or the same word with only its first letter's case changed at a sentence start.
-    private static func same(_ a: Token, _ b: Token) -> Bool {
+    static func same(_ a: Token, _ b: Token) -> Bool {
         if a.key == b.key { return true }
         guard a.sentenceStart || b.sentenceStart, a.key.dropFirst() == b.key.dropFirst() else { return false }
         return a.key.prefix(1).lowercased() == b.key.prefix(1).lowercased()
