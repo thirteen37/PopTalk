@@ -16,16 +16,21 @@ Hold right ⌥, talk, let go. PopTalk types what you said at the cursor, with fi
 
 ## Accuracy
 
-PopTalk's speech benchmark, with Parakeet TDT v2 and the default model (PopTalk's Gemma 4 E2B v6 fine-tune):
+PopTalk's speech benchmark, with the default speech model, Best of v2, v3 and Ultra (Parakeet TDT v2, v3 and Ultra each hear the dictation and the language model picks the likeliest transcript), and the default language model (PopTalk's Gemma 4 E2B v7 fine-tune):
 
 | Stage | Word error rate, real voice | Word error rate, synthetic | Terms right, real voice | Terms right, synthetic |
 | --- | --- | --- | --- | --- |
-| Parakeet alone | 15.1% | 14.5% | 58% | 73% |
-| With context boosting | 11.5% | 7.4% | 71% | 94% |
-| After cleanup with context | 12.8% | 9.5% | 86% | 98% |
-| Dictations fully right | 34 of 50 | 46 of 50 | | |
+| Parakeet v2 alone | 15.2% | 14.2% | 58% | 73% |
+| With context boosting | 11.1% | 7.5% | 73% | 93% |
+| Best of v2, v3 and Ultra | 7.2% | 6.5% | 77% | 93% |
+| After cleanup with context | 10.9% | 8.7% | 89% | 99% |
+| Dictations fully right | 37 of 50 | 44 of 50 | | |
+| *For comparison, v2 alone after cleanup* | *13.3%* | *9.8%* | *88%* | *99%* |
+| *v2 alone, dictations fully right* | *38 of 50* | *43 of 50* | | |
 
-These are 50 invented dictations, most of them using screen context or vocabulary terms. They cover names, spoken formatting, numbers, self-corrections and a few long dictations. "Real voice" is one person reading them naturally, not word for word. "Synthetic" is macOS text-to-speech voices, averaged over 3 runs. Terms right counts screen and vocabulary terms with any casing. Cleanup can raise word error rate over boosting alone: it removes fillers, resolves self-corrections and rewords, and the reference text doesn't always match those choices. Treat the numbers as an indication: one speaker, 50 cases. Synthetic results: [`bench/results/parakeet-114/v2-mlx/`](bench/results/parakeet-114/v2-mlx/). The real-voice recordings and results stay local (see [real-voice bench](docs/real-voice-bench.md)).
+The pick costs time: on 730 dictations from history replayed from their saved audio, the median time to hear, pick and clean up a dictation went from 0.31 s to 0.52 s (about +0.2 s), and the 90th percentile from 0.53 s to 0.99 s. It also takes about 100 MB more memory and 600 MB more disk. On that replay, final-text word errors against a reference fell from 155 to 114. Best-of needs the MLX language model; with LM Studio or Apple's model it runs as Parakeet v2 alone. A single speech model can be chosen in Settings → Models.
+
+These are 50 invented dictations, most of them using screen context or vocabulary terms. They cover names, spoken formatting, numbers, self-corrections and a few long dictations. "Real voice" is one person reading them naturally, not word for word. "Synthetic" is macOS text-to-speech voices, averaged over 3 runs. Terms right counts screen and vocabulary terms with any casing. The Best of row is the transcript the language model picked, before cleanup. Cleanup can raise word error rate over the transcript it gets: it removes fillers, resolves self-corrections and rewords, and the reference text doesn't always match those choices. Treat the numbers as an indication: one speaker, 50 cases. Synthetic results: [`bench/results/best-172/best-mlx/`](bench/results/best-172/best-mlx/), and v2 alone in [`bench/results/best-172/v2-mlx/`](bench/results/best-172/v2-mlx/). The real-voice recordings and results stay local (see [real-voice bench](docs/real-voice-bench.md)).
 
 ## Install
 
