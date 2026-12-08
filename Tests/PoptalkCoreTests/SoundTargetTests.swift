@@ -99,3 +99,43 @@ func bareCorrectionWithoutAClearSoundAlikeIsUnchanged(_ said: String, _ reply: S
     #expect(run.passed && run.action == "nothing")
 }
 
+// #185: the model calls a bare correction `replace`, its reply mostly the utterance's words: the sound-alike as for
+// `correct`.
+private func replace(_ text: String) -> String { #"{"action":"replace","text":"\#(text)","vocabulary":null,"remember":false}"# }
+
+@Test(arguments: [
+    ("it should be sync", "It should be synced.", "We need to sink the shared folder before lunch.",
+     "We need to sync the shared folder before lunch."),
+    ("whether", "Whether.", "I don't know weather the shop is open on Sunday.", "I don't know whether the shop is open on Sunday."),
+])
+func bareCorrectionTheModelCallsReplace(_ said: String, _ reply: String, _ selection: String, _ expected: String) async {
+    #expect(await run(said, over: selection, reply: replace(reply)).outcome == .replaceSelection(expected, label: "Corrected"))
+}
+
+// A real replace, a reply of the selection's words, or no clear sound-alike: replaced as before.
+@Test(arguments: [
+    ("rewrite this more formally", "We must synchronise the shared folder prior to lunch.", "We need to sink the shared folder before lunch."),
+    ("shorter", "Sink the folder before lunch.", "We need to sink the shared folder before lunch."),
+    ("good morning", "Good morning.", "We need to sink the shared folder before lunch."),
+])
+func replaceThatIsNoBareCorrectionStillReplaces(_ said: String, _ reply: String, _ selection: String) async {
+    #expect(await run(said, over: selection, reply: replace(reply)).outcome == .replaceSelection(reply, label: "Replaced"))
+}
+
+// #185: a common word isn't offered for the vocabulary; a name still is.
+private func offering(_ text: String, _ term: String) -> String {
+    #"{"action":"correct","text":"\#(text)","vocabulary":{"text":"\#(term)","aliases":[]},"remember":false}"#
+}
+
+@Test func correctionToACommonWordOffersNothing() async {
+    let r = await run("whether", over: "I don't know weather the shop is open on Sunday.", reply: offering("whether", "whether"))
+    #expect(r.outcome == .replaceSelection("I don't know whether the shop is open on Sunday.", label: "Corrected"))
+    #expect(r.vocabularyOffer == nil)
+}
+
+@Test func correctionToANameIsStillOffered() async {
+    let r = await run("Yarrowly", over: "Send the invoice to Yarrow Lee by Friday.",
+                      reply: offering("Send the invoice to Yarrowly by Friday.", "Yarrowly"))
+    #expect(r.vocabularyOffer?.text == "Yarrowly")
+}
+

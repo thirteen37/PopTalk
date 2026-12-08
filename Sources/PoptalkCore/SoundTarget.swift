@@ -117,4 +117,17 @@ extension Pipeline {
               let span = soundSpan(y, y, in: selection, min: bareSpanMin) else { return nil }
         return replacingWord(span, with: y, in: selection, followCase: true)
     }
+
+    /// #185: a bare correction the edit model answered with `replace`, its reply mostly the utterance's words rather
+    /// than the selection's ("It should be synced." for "it should be sync"): `bareCorrection` with the utterance's
+    /// own word(s) as the reply. Nil otherwise, so a real replace stays one.
+    static func bareReplace(_ reply: String, utterance: String, selection: String) -> String? {
+        let said = trimmedSpan(utterance), ns = said as NSString
+        let words = SpeechMetrics.words(reply)
+        let (heard, shown) = (Set(SpeechMetrics.words(utterance)), Set(SpeechMetrics.words(selection)))
+        guard words.count(where: heard.contains) > words.count(where: shown.contains),
+              let m = bare.firstMatch(in: said, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let y = ns.substring(with: m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2))
+        return bareCorrection(y, utterance: utterance, selection: selection)
+    }
 }
