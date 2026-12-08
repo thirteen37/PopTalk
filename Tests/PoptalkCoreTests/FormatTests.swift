@@ -199,7 +199,8 @@ private func dictate(_ t: String, _ style: AppFormat, cleanup: CleanupLevel = .c
 @Test func aFailedFormatCallGoesInAsCleanedUp() async {
     let r = await pipeline(cleanup: longEmail, format: nil).run(dictate(longEmail.lowercased(), .prompt))
     #expect(r.outcome == .insert(longEmail, label: "Dictated"))
-    #expect(r.format?.messages != nil && r.format?.reply == nil && r.format?.passed == nil)
+    #expect(r.format?.messages != nil && r.format?.reply == nil && r.format?.passed == nil && r.format?.seconds != nil)
+    #expect(r.format?.failed == true)
 }
 
 @Test func shortDictationsSkipTheFormatModel() async {

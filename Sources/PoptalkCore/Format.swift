@@ -72,14 +72,14 @@ extension Pipeline {
             let messages = Prompts.format(style, text: text)
             run.messages = messages
             let start = Date()
-            defer { run.seconds = Date().timeIntervalSince(start) }
-            guard let reply = try? await $replyLimit.withValue(maxCleanupLength(text), operation: {
+            let reply = try? await $replyLimit.withValue(maxCleanupLength(text), operation: {
                 try await call(model, messages, false, formatTimeout + 0.03 * Double(words))
-            }) else { return (text, run) }
+            })
+            run.seconds = Date().timeIntervalSince(start)
+            guard let reply else { return (text, run) }
             run.reply = reply
             let out = stripChatter(reply)
             run.passed = formatKeepsWords(text, out, style: style)
-            run.seconds = Date().timeIntervalSince(start)
             return (run.passed! ? out : text, run)
         }
     }
