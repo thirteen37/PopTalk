@@ -66,6 +66,22 @@ import Testing
     #expect(boost("Open motion now.", "motion", VocabTerm(text: "Notion", aliases: ["motion"])) == "Open Notion now.")  // heard as
 }
 
+// #169: an identifier from the screen (camelCase, PascalCase, snake_case) swapped ordinary speech that only sounded like
+// it. It no longer replaces a run of dictionary words, but still fixes a misheard non-word; saved terms are unchanged.
+@Test func applyBoostsKeepsScreenIdentifiersOffDictionaryWords() {
+    func boost(_ raw: String, _ span: String, _ term: String, saved: Bool) -> String {
+        let terms = saved ? Pipeline.boostTerms(saved: [VocabTerm(text: term)], context: ScreenSnapshot(), fromScreen: false)
+            : Pipeline.boostTerms(saved: [], context: ScreenSnapshot(text: "Set \(term) in the panel."))
+        #expect(terms.map(\.text) == [term])
+        return Pipeline.applyBoosts(raw, [(span: span, term: term)], terms: terms)
+    }
+    #expect(boost("raise the sink worker count", "sink worker", "syncWorker", saved: false) == "raise the sink worker count")
+    #expect(boost("raise the cube worker count", "cube worker", "kube_worker", saved: false) == "raise the cube worker count")
+    #expect(boost("raise the synk worker count", "synk worker", "syncWorker", saved: false) == "raise the syncWorker count")
+    #expect(boost("raise the sync worker count", "sync worker", "syncWorker", saved: false) == "raise the syncWorker count")  // spells it
+    #expect(boost("raise the sink worker count", "sink worker", "syncWorker", saved: true) == "raise the syncWorker count")
+}
+
 // #130: a learned or screen "Install" turned a heard "installed" into "Install". A single dictionary word from the
 // screen or the learned list isn't boosted (the casing fix skips them too); saved terms and phrases still are.
 @Test func boostTermsSkipDictionaryWordsFromScreenAndLearned() {

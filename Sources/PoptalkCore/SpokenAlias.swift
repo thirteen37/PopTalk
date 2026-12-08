@@ -44,7 +44,8 @@ extension Pipeline {
     /// The run may take in up to one word fewer than the longest form's on either side, when nothing but a space
     /// separates them and they complete the term (#99: with cbw > 0 the rescorer proposes "fluid" for FluidAudio,
     /// which left "FluidAudio audio"). Equal scores go to the closer spelling, then to the earlier, shorter run.
-    /// A term made only of dictionary words never replaces correctly spelled words that spell something else (#132).
+    /// A term made only of dictionary words never replaces correctly spelled words that spell something else (#132), nor
+    /// does a screen identifier (`fromScreen`, `isIdentifier`, #169).
     /// A span heard more than once is placed by `rescored`, the rescorer's own text with the term in place (#144).
     public static func applyBoosts(_ raw: String, _ replacements: [(span: String, term: String)], terms: [VocabTerm], rescored: String? = nil,
                                    minSimilarity: Double = 0.7) -> String {
@@ -65,7 +66,8 @@ extension Pipeline {
             return hits.max { fits($0) < fits($1) }
         }
         return replacements.reduce(raw) { text, r in
-            let names = [r.term] + (terms.first { $0.text.lowercased() == r.term.lowercased() }?.aliases ?? [])
+            let known = terms.first { $0.text.lowercased() == r.term.lowercased() }
+            let names = [r.term] + (known?.aliases ?? [])
             let forms = names.map(squash)
             let span = r.span.split(separator: " ")
             guard !span.isEmpty, let at = place(r, in: text) else { return text }
@@ -98,9 +100,11 @@ extension Pipeline {
             guard best.score >= minSimilarity else { return text }
             // #132: a term of only dictionary words ("Install", "Projects", "Pull Requests") doesn't replace correctly
             // spelled words ("installed", "the requests") unless they spell the term or a "heard as" form ("in box" → "Inbox").
+            // #169: nor does an identifier from the screen ("syncWorker" for "sink worker", "kube_worker" for "cube
+            // worker"); a saved one may.
             let run = words[best.run]
             if !forms.contains(squash(run.joined(separator: " "))), run.allSatisfy({ isCommonWord(squash($0)) }),
-               isDictionaryPhrase(r.term) { return text }
+               isDictionaryPhrase(r.term) || known?.fromScreen == true && isIdentifier(r.term) { return text }
             func edge(_ w: Substring, _ end: Bool) -> String {
                 let p = { (c: Character) in !c.isLetter && !c.isNumber }
                 return end ? String(w.reversed().prefix(while: p).reversed()) : String(w.prefix(while: p))
@@ -112,6 +116,11 @@ extension Pipeline {
             let respelled = words[lo..<best.run.lowerBound].map(String.init) + [term] + words[best.run.upperBound..<hi].map(String.init)
             return text.replacingCharacters(in: start..<end, with: respelled.joined(separator: " "))
         }
+    }
+
+    /// camelCase, PascalCase ("FluidAudio") or snake_case: a code identifier rather than a name.
+    static func isIdentifier(_ term: String) -> Bool {
+        term.contains("_") || zip(term, term.dropFirst()).contains { $0.isLowercase && $1.isUppercase }
     }
 
     /// Respaces phrase terms heard as one word ("Q3OKRs" → "Q3 OKRs"). Their fused alias stops the rescorer

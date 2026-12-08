@@ -304,7 +304,7 @@ extension Pipeline {
     /// ("installed" → "Install", #130), and with them in the list the rescorer missed names next to them (#132: "todo as"
     /// stayed, not "Todoist"). A phrase ("New Message", "Recent Files") would only be recased, an ordinary "new message"
     /// capitalised after a window title (#138), and learned. Saved terms always stay; `applyBoosts` keeps any
-    /// dictionary-word term from swapping real words.
+    /// dictionary-word term, and any screen or learned identifier (`fromScreen`, #169), from swapping real words.
     public static func boostTerms(saved: [VocabTerm], learned: [VocabTerm] = [], context: ScreenSnapshot,
                                   fromScreen: Bool = true) -> [VocabTerm] {
         var known = Set<String>()
@@ -313,7 +313,7 @@ extension Pipeline {
         // #142: filtered before the cap, so labels ("Send", "Cancel") don't push names off it.
         let screen = !fromScreen ? [] : TermExtractor.terms(from: w.text, cursor: w.cursor, title: context.titleAndDomain, limit: .max)
             .filter(guess).prefix(60)
-        let guessed = learned.filter(guess) + screen
+        let guessed = (learned.filter(guess) + screen).map { t in var t = t; t.fromScreen = true; return t }
         return (saved + guessed).filter { known.insert($0.text.lowercased()).inserted }
             .map { t in
                 var t = t
