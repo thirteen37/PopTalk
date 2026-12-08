@@ -54,10 +54,13 @@ public enum LivePreview {
     /// (#175) one heard again from the same words: the run heard `samples` up to `heard`, and no 0.3 s of the rest is
     /// louder than `paused` allows. Release re-decodes the whole hold, which can change a word or a stop without a
     /// word said since; the preview the speaker waited on is then the one to apply, not a fresh run on the re-decode.
-    public static func sameInput(_ ran: Request, _ final: Request, heard: Int? = nil, of samples: [Float] = []) -> Bool {
+    /// `picked`: a Best-of pick (#164) chose another recognizer's hearing than the default's, which previews use: a
+    /// different hearing on purpose, so only an exact match counts. (The pick runs for dictations only, not edits.)
+    public static func sameInput(_ ran: Request, _ final: Request, heard: Int? = nil, of samples: [Float] = [],
+                                 picked: Bool = false) -> Bool {
         guard ran.selection == final.selection, ran.context == final.context, ran.cleanup == final.cleanup else { return false }
         if ran.transcript == final.transcript { return true }
-        guard let heard, heard <= samples.count else { return false }
+        guard !picked, let heard, heard <= samples.count else { return false }
         let floor = max(0.003, 0.25 * rms(samples[...]))
         return stride(from: heard, to: samples.count, by: 4_800).allSatisfy { rms(samples[$0 ..< min($0 + 4_800, samples.count)]) < floor }
     }

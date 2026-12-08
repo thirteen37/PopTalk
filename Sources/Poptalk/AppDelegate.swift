@@ -388,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
+            var pickChanged = false  // another recognizer's hearing than the default's, which previews use
             do {
                 if UserDefaults.standard.bool(forKey: AudioGate.skipSilentKey), await transcriber.isSilent(samples) {
                     heard = .empty  // #167: ends as an empty transcript does
@@ -408,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                     }
                     heard.text = picked.text
+                    pickChanged = picked.changed
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
                     Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
@@ -421,10 +423,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             request.terms = terms
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
             // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
-            // showed, as heard then. Not over a hypothesis pick (#164), which chose among hearings on purpose.
+            // showed, as heard then. Not when Best-of picked another recognizer's hearing (#164), on purpose.
             var reused: (result: PipelineResult, calls: ModelCallRecorder)?
             if let spec {
-                if !asHeard, LivePreview.sameInput(spec.request, request, heard: picking ? nil : spec.heard, of: samples),
+                if !asHeard, LivePreview.sameInput(spec.request, request, heard: spec.heard, of: samples, picked: pickChanged),
                    let r = LivePreview.reusable(await spec.task.value) {
                     reused = (r, spec.calls)
                 } else { spec.task.cancel() }

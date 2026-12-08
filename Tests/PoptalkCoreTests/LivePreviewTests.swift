@@ -140,6 +140,23 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
                                    heard: heard, of: speech + quiet))
 }
 
+/// Best-of (#164, #172): the preview hears with the default recognizer only. When release's pick keeps the default's
+/// hearing, a re-decode is still the same words; when it picks another recognizer's, that is a different hearing chosen
+/// on purpose, and release runs on it.
+@Test func bestOfReusesThePreviewOnlyWhenThePickKeptTheDefault() {
+    let ctx = ScreenSnapshot(appName: "Notes")
+    let ran = Request(transcript: "Book the room for Thursday", selection: nil, context: ctx)
+    let kept = Request(transcript: "Book the room for Thursday.", selection: nil, context: ctx)
+    let speech = (0 ..< 32_000).map { Float(sin(Double($0) / 5)) * 0.1 }
+    let samples = speech + [Float](repeating: 0.001, count: 48_000)
+    let heard = speech.count + 8_000
+    #expect(LivePreview.sameInput(ran, kept, heard: heard, of: samples, picked: false))
+    let other = Request(transcript: "Book the Rheem for Thursday.", selection: nil, context: ctx)
+    #expect(!LivePreview.sameInput(ran, other, heard: heard, of: samples, picked: true))
+    // A pick that lands on the previewed words is the same input anyway.
+    #expect(LivePreview.sameInput(ran, ran, heard: heard, of: samples, picked: true))
+}
+
 @Test func speculativeEditNeverSavesVocabulary() async {
     let store = VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"))
     let reply = #"{"action":"correct","text":"Todoist","vocabulary":{"text":"Todoist","aliases":["todo list"]},"remember":true}"#
