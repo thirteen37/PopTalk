@@ -8,7 +8,8 @@ import PoptalkSpeech
 // PoptalkBench: scores Pipeline (cleanup + edits) against bench/cases.jsonl, from the repo root.
 //   swift run PoptalkBench [--provider lmstudio|apple|apple-pcc|mlx] [--apple-variant core3|coreAdvanced3]
 //     [--base-url URL] [--cleanup-model ID] [--edit-model ID] [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
-//     [--speech-model v2|v3|ultra|bark3|bark3Clean|phonon2|apple (default: the app's; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
+//     [--speech-model best|v2|v3|ultra|bark3|bark3Clean|phonon2|apple (default: the app's, best: v2 picked among v2,
+//       v3 and Ultra as the app does, #172, v2 alone without mlx or with --hold; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
 //     [--dictation-prompt-file F] [--edit-prompt-file F]   (#74: replace the system prompts for this run)
 //     [--oracle-terms]   (#75: recase on-screen mustContain terms in the transcript before the LLM; a ceiling)
 //     [--recase-terms on|off]   (#75: force the label-free screen-term recaser on or off; default: per model)
@@ -448,11 +449,17 @@ for (flag, key) in [("--dictation-prompt-file", "dictationPrompt"), ("--edit-pro
 }
 
 /// `--pick` (#164): the extra speech models, the margin in nats and the scorer, for the bench and `--replay --from-audio`.
-let pickSpeechModel = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
-let pickModels = HypPick.models(opt("--pick"), primary: pickSpeechModel)
-let pickMargin = opt("--pick-margin").flatMap(Double.init) ?? 0
+let speechSetting = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
+// #172: Best-of (the default) is v2 alone without MLX (the replay always has it) or with --hold, as in the app.
+let speechRecognizers = HypPick.recognizers(speechSetting, provider: args.contains("--replay") ? "mlx" : args.contains("--hold") ? "hold"
+                                            : opt("--provider") ?? "lmstudio") { _ in true }
+let pickSpeechModel = speechRecognizers[0]
+/// Best-of without --pick picks as the app does: its recognizers, the base scorer and margin 1.
+let appPick = speechRecognizers.count > 1 && opt("--pick") == nil
+let pickModels = HypPick.models(appPick ? speechRecognizers.joined(separator: ",") : opt("--pick"), primary: pickSpeechModel)
+let pickMargin = opt("--pick-margin").flatMap(Double.init) ?? (appPick ? HypPick.defaultMargin : 0)
 guard ["adapter", "base"].contains(opt("--pick-scorer") ?? "adapter") else { fail("--pick-scorer takes adapter or base") }
-let pickBase = opt("--pick-scorer") == "base"
+let pickBase = (opt("--pick-scorer") ?? (appPick ? "base" : "adapter")) == "base"
 let pickConcurrent = opt("--pick-asr") != "sequential"
 let pickScore: Pipeline.HypScore = { try await MLXProvider.hypScores($0, $1, base: pickBase).scores }
 let pickEngines = pickModels.map { id -> Transcriber.Engine in
@@ -692,7 +699,7 @@ if !audioCases.isEmpty {
     guard let engine = Transcriber.engine(speechModel) else {
         fail("--speech-model must be one of " + ModelSettings.speechModels.map(\.id).joined(separator: "|") + "|apple")
     }
-    meta["speechModel"] = speechModel
+    meta["speechModel"] = appPick ? speechSetting : speechModel
     meta["boost"] = boostOn ? "on" : "off"
     meta["cbw"] = "\(cbw)"
     meta["minSimilarity"] = "\(minSimilarity)"

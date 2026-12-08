@@ -12,7 +12,8 @@
 # which mustContain alone misses. They align the case transcript, before the prepass, with each run's output.
 # Hypothesis pick (#164): `--pick v3,ultra [--pick-margin X] [--pick-scorer adapter|base]` passes through; only the
 # speech set uses it, and its result file ends in -pick.
-# The speech set hears the app's default speech model (Parakeet TDT v2); `--speech-model v3` overrides it.
+# The speech set hears the app's default speech model (Best of v2, v3 and Ultra, #172; its file ends in -pick);
+# `--speech-model v2` overrides it.
 # Real voice (#99, docs/real-voice-bench.md): add `--audio-dir bench/audio-real`. Only the speech set uses it, and its
 # results go to the gitignored bench/results-real/: they hold what you said, so commit or post only counts
 # (WER, recall, pass counts), never the files or transcripts.

@@ -36,6 +36,20 @@ import Testing
         #expect(HypPick.models("", primary: "v2").isEmpty)
     }
 
+    @Test func bestOfRunsTheThreeParakeetsWithMLXOnly() {
+        let all = { (_: String) in true }
+        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx", downloaded: all) == ["v2", "v3", "ultra"])
+        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "lmstudio", downloaded: all) == ["v2"])
+        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "apple", downloaded: all) == ["v2"])
+        #expect(HypPick.recognizers("ultra", provider: "mlx", downloaded: all) == ["ultra"])
+    }
+
+    @Test func bestOfRunsAsV2AloneUntilTheOthersAreDownloaded() {
+        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx") { _ in false } == ["v2"])
+        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx") { $0 == "v3" } == ["v2", "v3"])
+        #expect(HypPick.recognizers("v3", provider: "mlx") { _ in false } == ["v3"])  // a single model downloads as it loads
+    }
+
     @Test func choosesArgmaxKeepingTheDefaultWithinTheMargin() {
         #expect(HypPick.choose([-10, -8, -9]) == 1)
         #expect(HypPick.choose([-8, -10, -9]) == 0)

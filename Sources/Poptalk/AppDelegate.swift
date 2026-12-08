@@ -111,11 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// model, which keeps serving (requests hold their own reference) and is replaced once the new one is ready; a
     /// failed switch keeps it.
     private func loadTranscriber() {
-        let id = Settings.speechModel
+        // #172: Best-of's recognizers, v2 alone until the others have downloaded (`downloadSpeechExtras`); a change in
+        // them reloads like a switch.
+        let setting = Settings.speechModel, provider = Settings.selection.provider
+        let recognizers = HypPick.recognizers(setting, provider: provider, downloaded: Transcriber.isDownloaded)
+        let (id, extra) = (recognizers[0], Array(recognizers.dropFirst()))
+        if transcriber != nil, !loadingTranscriber {
+            downloadSpeechExtras(HypPick.recognizers(setting, provider: provider) { _ in true }.filter { !recognizers.contains($0) })
+        }
         let from = transcriber == nil ? nil : transcriberModel
-        // #164: the hypothesis pick's extra recognizers (Settings > Models > Advanced); a change reloads like a switch.
-        let extra = HypPick.models(UserDefaults.standard.string(forKey: HypPick.Key.models), primary: id)
-            .filter { Transcriber.engine($0) != nil }
         let switching = from != nil && (from != id || transcriberExtras != extra)
         let key = ([id] + extra).joined(separator: ",")
         if failedSwitch != key { failedSwitch = nil }
@@ -124,17 +128,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         speechDownload = nil
         Task {
             let name = { (id: String?) in ModelSettings.speechModels.first { $0.id == id }?.name ?? id ?? "" }
+            let shown = extra.isEmpty ? id : setting  // Best-of by its name once it runs more than v2
             let idle = { !self.recording && !self.busy }  // don't cover a request's overlay
             do {
                 let t = try await Transcriber(.parakeet(Transcriber.version(id) ?? .v2), extra: extra.compactMap(Transcriber.engine)) { f in
                     Task { @MainActor [weak self] in self?.speechDownload = f }
                 }
                 (transcriber, transcriberModel, transcriberExtras, transcriberError) = (t, id, extra, nil)
-                if switching, idle() { overlay.showNotice("Speech model: \(name(id))") }
+                if switching, idle() { overlay.showNotice("Speech model: \(name(shown))") }
             } catch where switching {
                 failedSwitch = key
                 if idle() {
-                    overlay.showError("Couldn't load \(name(id)), still using \(name(from)): \(error.localizedDescription)"
+                    overlay.showError("Couldn't load \(name(shown)), still using \(name(from)): \(error.localizedDescription)"
                                       + " Select it again to retry.")
                 }
             } catch {
@@ -142,6 +147,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             loadingTranscriber = false
             loadTranscriber()  // no-op unless the selection changed while loading
+        }
+    }
+
+    /// Best-of's recognizers still downloading (#172), one after another once the speech model in use is loaded;
+    /// `loadTranscriber` adds them when done. A failure waits for the next `loadTranscriber` (after a dictation, a
+    /// settings change) to try again.
+    private var downloadingExtras = false
+    private func downloadSpeechExtras(_ ids: [String]) {
+        guard !ids.isEmpty, !downloadingExtras else { return }
+        downloadingExtras = true
+        Task {
+            defer { downloadingExtras = false }
+            do { for id in ids { try await Transcriber.download(id) } } catch { return }
+            downloadingExtras = false
+            loadTranscriber()
         }
     }
 
@@ -361,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let split = Pipeline.boostSources(boost, saved: saved, learned: learned)
             Timing.log.info("release: boost \(split.saved) saved, \(split.learned) learned, \(split.screen) screen")
             var heard: Transcription
-            // #164 (experimental, off unless switched on in Settings): dictations only, with the MLX cleanup model ready.
+            // #164, Best-of (#172): dictations only, with the MLX cleanup model ready.
             let models = Settings.selection
             let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
                 && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
@@ -924,6 +944,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Shows a request's outcome with its undo and vocabulary offer; returns the label shown, for history.
     private func showOutcome(_ result: PipelineResult, label: String, heard: String, text: String, edit: Bool,
                              candidates: [HypCandidate] = [], undo: (() async -> Bool)?, id: UUID) -> String {
+        // #172: what each recognizer heard only with "Show speech model details" on; history keeps them either way.
+        let candidates = UserDefaults.standard.bool(forKey: HypPick.Key.details) ? candidates : []
         let shown = result.remembered.map { "\(label) · saved “\($0.text)”" } ?? label
         let store = store
         // A newer outcome replaced the old offer unanswered.

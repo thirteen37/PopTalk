@@ -34,11 +34,11 @@ for step in $steps; do
     check)  # ~30 s: cached-prefix scores equal uncached ones on invented text
       .build/release/PoptalkBench --pick-selfcheck --cleanup-model $m ;;
     gate)  # ~15 min: the usual bench with the pick off, d/e/l/h x3 and s x1, both passes; writes bench/results/
-      zsh training/bench.zsh $m | rg -v '^[✓✗]' ;;
+      zsh training/bench.zsh $m --speech-model v2 | rg -v '^[✓✗]' ;;
     synth)  # ~2 min each: the synthetic-voice speech set x3; writes bench/results/ (the pick runs end in -pick)
       typeset -A f=()
       for cfg in ${=PICKS:-off base bm1}; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
+        case $cfg in off) x=(--speech-model v2) ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
           *) x=(--pick $cfg --pick-scorer base --pick-margin 1) ;; esac
         print "== synthetic voice, pick $cfg"
         $b --runs 3 $x > .build/pick164-synth-$cfg.log
@@ -51,7 +51,7 @@ for step in $steps; do
       mkdir -p $out
       typeset -A f=()
       for cfg in ${=PICKS:-off base bm1}; do
-        case $cfg in off) x=() ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
+        case $cfg in off) x=(--speech-model v2) ;; on) x=(--pick v3,ultra) ;; base) x=(--pick v3,ultra --pick-scorer base) ;; bm1) x=(--pick v3,ultra --pick-scorer base --pick-margin 1) ;;
           *) x=(--pick $cfg --pick-scorer base --pick-margin 1) ;; esac
         print "== real voice, pick $cfg"
         ( umask 077; $b --runs 1 --audio-dir $main/bench/audio-real --out $out $x > $out/pick164-$cfg.log )

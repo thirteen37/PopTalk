@@ -1,13 +1,24 @@
 import Foundation
 
-/// The hypothesis pick (#164, experimental): several recognizers hear one dictation, and the cleanup model's total
-/// log-probability of each hypothesis as the prompt's transcript picks the one cleanup gets.
+/// The hypothesis pick (#164; the default speech model, `ModelSettings.bestOf`, since #172): several recognizers hear
+/// one dictation, and the cleanup model's total log-probability of each hypothesis as the prompt's transcript picks the
+/// one cleanup gets.
 public enum HypPick {
-    /// The UserDefaults keys. `models`: the extra `ModelSettings.speechModels` ids, comma separated; unset or empty
-    /// turns the pick off (the Settings toggle writes `settingModels`). `margin`: nats, no UI; unset is `defaultMargin`.
-    public enum Key { public static let models = "hypothesisPick", margin = "hypothesisPickMargin" }
-    public static let settingModels = "v2,v3,ultra"  // the primary is dropped, so any of the three leaves the other two
+    /// The UserDefaults keys. `models`: before #172, the Settings toggle's extra speech models; `ModelSettings.migrate`
+    /// turns a non-empty one into `bestOf`. `margin`: nats, no UI; unset is `defaultMargin`. `details`: the outcome
+    /// overlay shows what each recognizer heard (`groups`), Settings > Advanced; off by default.
+    public enum Key { public static let models = "hypothesisPick", margin = "hypothesisPickMargin", details = "showSpeechModelDetails" }
+    public static let settingModels = "v2,v3,ultra"  // `bestOf`'s recognizers, the default first
     public static let defaultMargin = 1.0  // #164: as good as 0 on history replay, with fewer picks made worse
+
+    /// The recognizers a speech model setting runs, the default first. `bestOf` needs the MLX provider (its model
+    /// scores the transcripts; else v2 alone) and runs only the extras `downloaded` says are there, so it is v2 alone
+    /// until v3 and Ultra have downloaded. Any other id is itself.
+    public static func recognizers(_ speechModel: String, provider: String, downloaded: (String) -> Bool) -> [String] {
+        guard speechModel == ModelSettings.bestOf else { return [speechModel] }
+        let all = settingModels.split(separator: ",").map(String.init)
+        return provider == "mlx" ? [all[0]] + all.dropFirst().filter(downloaded) : [all[0]]
+    }
 
     /// The extra speech models of a `Key.models` value, without `primary` or repeats.
     public static func models(_ value: String?, primary: String) -> [String] {

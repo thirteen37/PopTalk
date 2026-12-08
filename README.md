@@ -68,7 +68,7 @@ The full details, including the overlay, the safety net when cleanup drops conte
 ## Limits
 
 - Needs an Apple Silicon Mac with macOS 14 or later. It's macOS only.
-- English first. The default speech model, Parakeet TDT v2, is English only. Parakeet TDT v3 and Parakeet Ultra (in Settings → Models) recognise 25 European languages, but the cleanup prompts and the benchmarks are English.
+- English first. The default speech model, Best of v2, v3 and Ultra, is English only: it starts from Parakeet TDT v2. Parakeet TDT v3 and Parakeet Ultra on their own (in Settings → Models) recognise 25 European languages, but the cleanup prompts and the benchmarks are English.
 - Uses about 1.6 GB of memory with the default models (about 3 GB with Gemma 4 E4B). On a Mac with 8 GB or less, choose Apple's on-device model in Settings → Models (macOS 26 with Apple Intelligence): macOS runs it outside PopTalk.
 - Context comes from what apps expose through Accessibility, plus OCR. Fixing by typing only works in apps whose text fields PopTalk can read, and not in terminals.
 

@@ -152,12 +152,12 @@ private func tempDir(_ files: [String: String]) -> URL {
     #expect(ModelSettings.family(base) == ModelSettings.e2b)
 }
 
-@Test func speechModelDefaultsToV2AndFallsBackOnUnknownIds() {
-    #expect(ModelSettings.speechModels.map(\.id) == ["v2", "v3", "ultra", "bark3Clean", "phonon2"])
-    #expect(suite().string(forKey: "speechModel") == "v2")
-    #expect(ModelSettings.speechModel(nil) == "v2")
+@Test func speechModelDefaultsToBestOfAndFallsBackOnUnknownIds() {
+    #expect(ModelSettings.speechModels.map(\.id) == [ModelSettings.bestOf, "v2", "v3", "ultra", "bark3Clean", "phonon2"])
+    #expect(suite().string(forKey: "speechModel") == ModelSettings.bestOf)
+    #expect(ModelSettings.speechModel(nil) == ModelSettings.bestOf)
     #expect(ModelSettings.speechModel("ultra") == "ultra")
-    #expect(ModelSettings.speechModel("garbage") == "v2")
+    #expect(ModelSettings.speechModel("garbage") == ModelSettings.bestOf)
     #expect(ModelSettings.speechModels.allSatisfy { !$0.name.isEmpty && !$0.note.isEmpty })
 }
 
@@ -178,4 +178,21 @@ private func tempDir(_ files: [String: String]) -> URL {
             == .insert("hello there", label: "Dictated (raw) · model loading"))
     #expect(await p.run(Request(transcript: "make it formal", selection: "hi", context: ScreenSnapshot())).outcome
             == .error("Model still loading — selection unchanged"))
+}
+
+/// #172: the hypothesis pick toggle became the Best-of speech model.
+@Test func hypothesisPickSettingMigratesToBestOf() {
+    let on = suite(["speechModel": "ultra", HypPick.Key.models: HypPick.settingModels])
+    ModelSettings.migrate(on)
+    #expect(on.string(forKey: "speechModel") == ModelSettings.bestOf)
+    #expect(on.string(forKey: HypPick.Key.models) == nil)
+
+    let single = suite(["speechModel": "v2", HypPick.Key.models: ""])  // the toggle switched off again
+    ModelSettings.migrate(single)
+    #expect(single.string(forKey: "speechModel") == "v2")
+    #expect(single.string(forKey: HypPick.Key.models) == nil)
+
+    let unset = suite()
+    ModelSettings.migrate(unset)
+    #expect(unset.string(forKey: "speechModel") == ModelSettings.bestOf)
 }

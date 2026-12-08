@@ -32,7 +32,7 @@ rm -f $dir/out-*.jsonl(N)  # an earlier run's configs: the reports read every ou
 for k in {1..$#names}; do
   scripts/wait-idle.zsh
   print "== pick $names[k]"
-  flags=()
+  flags=(--speech-model v2)  # pick off: the default is Best-of (#172)
   (( k > 1 )) && flags=(--pick $picks[k-1] --pick-margin ${margin[-1]:-0} --pick-scorer ${scorer[-1]:-adapter})
   .build/release/PoptalkBench --replay $dir/in.jsonl $dir/out-$names[k].jsonl --from-audio $hist --cleanup-model $model $flags
 done
