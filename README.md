@@ -67,6 +67,7 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 - You can also correct the inserted text by typing. About 2 s after you stop, if you replaced a misheard name or term, the overlay offers to add it to your vocabulary; tap right ⌥ to accept.
 - Settings → Vocabulary lists your terms, each with optional "heard as" forms. PopTalk never adds one without asking.
 - "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting, and spoken numbers become digits where that's unambiguous.
+- Format for the app (Settings → Models, off for now) lays out each dictation in the style of the app it goes into: chat apps get a lowercase start and no final period, email its greeting, paragraphs, lists and sign-off on their own lines, and terminals and Claude paragraphs and lists. Each style is a prompt you can edit ("Edit Styles…", with Reset to Default), and you can add your own and pick it for an app in Settings → Apps. A style may change casing, punctuation, line breaks, lists, and how numbers, dates and times are written ("Dec" or "December", "6" or "six", "3rd" or "third", "7pm" or "7 pm"), never a word: a code check puts the unformatted text in when the model changes one.
 
 The full details, including the overlay, the safety net when cleanup drops content, and every setting, are in [How PopTalk works](docs/how-it-works.md).
 

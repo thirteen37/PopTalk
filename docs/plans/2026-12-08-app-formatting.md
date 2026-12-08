@@ -2,6 +2,17 @@
 
 Status: design, approach approved by the owner (A, then B if needed); not built. Base: main at 179110c. Issue: #170.
 
+## Update 2026-12-08: editable styles, tone
+
+After A's first bench (chat 10/10, email 8/12, prompt 8/11; failures in `docs/reviews/2026-12-08-format-a-failures.md`), the owner changed the requirements:
+- Each style's prompt is editable in Settings (with Reset to Default), and the owner can add styles of their own and assign them to apps. No training, so no style-specific LoRA (B is off the table for styles).
+- "Tone" is in scope, and means only punctuation and capitalization conventions and how numbers and dates are written ("December"/"Dec", "6"/"six", "3rd"/"third", "7 pm"/"7pm"). Never word choice: the word check stays strict about words and reads spellings of one number, ordinal, month, weekday or time as one word.
+- Built-in prompts now carry two or three worked examples each and state the conventions (lists only for three or more parallel items, never an added greeting or sign-off, a capital after a greeting line).
+- An edited or own style calls the model on every dictation; shipped Chat stays code-only, shipped Email and Prompt keep the 25-word threshold.
+- The format model can be base E4B (bench `--format-model base-e4b`, Settings → Advanced).
+
+The sections below are the original design; where they disagree with this update, the update wins.
+
 ## 1. Intent
 
 The owner writes differently depending on where the text goes: short and casual in instant messaging, laid out with paragraphs and lists in email, and in prompts to Claude Code and other coding agents. Today every dictation comes out in one style, the cleanup model's, and the only way to get line breaks, paragraphs or lists is to say them ("new line", "new paragraph", "bullet …"). For a recent email, dictating punctuation and line breaks was painful.
