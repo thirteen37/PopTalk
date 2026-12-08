@@ -21,6 +21,7 @@ Pipeline keeps three named, ordered lists. Each step has a name, so the bench an
 | `spokenFormatting` | "quote … unquote", "open paren … close paren", "new line", "new paragraph" | Writes “…”, (…), `\n` and `\n\n` in code. A lone "quote", "quote and unquote", or a "new line" that isn't its own punctuated unit ("draw a new line") stay words. | #48 |
 | `spokenCancel` | "scratch that" / "delete that" as its own unit | Drops the sentence before it and the command. With no sentence before it in this dictation, it stays literal. If everything is cancelled, nothing is inserted. | #98 |
 | `spokenNumbers` | Number words | Writes digits where they're unambiguous: "twenty five percent" → 25%, "three thirty pm" → 3:30 PM, "one hundred and five" → 105. Zero to nine stay words in prose. | #59 |
+| `correctedSmall` | A small spoken number corrected to another ("three, no, four") | Keeps the second number and drops the first and the cue, for the cues the v7 training data knew (`Pipeline.correctionCues`). | #106 |
 
 ### Repairs
 
@@ -113,6 +114,19 @@ The order matters for the `rejectedBy` count, not for what is inserted: any reje
 `--guards` takes a comma-separated list of `-name`, where a name is any of `Pipeline.guardNames` or a whole list: `-prepass`, `-repairs`, `-rejects`. It works in bench mode and in `--replay` (`scripts/replay.zsh --guards`). Result files get a `-guards` suffix, or `-model` when every repair and reject is off. `training/bench.zsh` runs the model-only pass with `--guards -repairs,-rejects`; it keeps the prepass, which shapes what the model is asked.
 
 Turning `length` off also turns off the `replyLimit` early stop (#118), so a `-length` or model-only run scores the whole reply. Before #118 it scored a reply cut at the limit; on the bench that changed nothing, since no reply there reaches the limit (`d`, `e`, `h`, `s`, guards on and model only: identical outputs before and after, [`bench/results/replylimit-118/`](../bench/results/replylimit-118/)).
+
+### Names and trace
+
+Every stage and rule from audio to inserted text has one name in `Pipeline.rules` (`Trace.swift`, #182), with its stage, kind and issues: the guards above, the steps around them (`stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `fitToCursor`) and the edit rules (`literally`, `spelledWord`, `replaceWith`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `insertDedupe`). `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text. The opt-in history stores it per request (after a `bestOfPick` record when the pick ran), and replay outputs carry the fired names.
+
+The spoken commands and cues are one table, `Commands.table` (`Commands.swift`): layout phrases, cancels and correction cues, each marked with whether the prepass executes it today.
+
+`scripts/replay.zsh` prints a table of how many dictations each rule fired in, and has two more modes, both counts only:
+
+```sh
+scripts/replay.zsh --edits current      # history edits through the edit path again: outcomes, shortcuts, overrides
+scripts/replay.zsh --commands           # no model: dictations that say a command-table phrase, per kind and phrase
+```
 
 ### Edits
 

@@ -50,6 +50,9 @@ public struct HistoryRequest: Codable, Equatable, Sendable {
     public var formatMessages: [ChatMessage]?
     public var formatReply: String?
     public var formatPassed: Bool?
+    /// The stages and rules the request reached (#182, `PipelineResult.trace`, after the Best-of pick's own record):
+    /// names, whether each fired, seconds and short codes, never text. Absent in older lines.
+    public var trace: [StageRecord]?
 
     public init(id: UUID, at: Date, app: String, bundleID: String? = nil, rawTranscript: String, transcript: String,
                 boost: [String] = [], selection: String? = nil, provider: String, model: String? = nil,

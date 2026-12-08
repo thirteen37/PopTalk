@@ -1,0 +1,111 @@
+import Foundation
+
+/// The spoken commands and cues PopTalk knows (#182): one table, read by the prepass that executes them, by the
+/// guards that allow for them, and by the replay's counts.
+public struct Command: Equatable, Sendable {
+    public enum Kind: String, Sendable, CaseIterable {
+        /// Line and paragraph breaks, quotes, brackets, end marks.
+        case layout
+        /// Takes back what was just said.
+        case cancel
+        /// Replaces part of what was just said with what follows.
+        case correction
+    }
+    public enum Act: String, Sendable { case line, paragraph, quoteOpen, quoteClose, parenOpen, parenClose, question, exclamation, period, cancel, correction }
+
+    /// Lowercase words, single spaces.
+    public var phrase: String
+    public var kind: Kind
+    public var act: Act
+    /// The prepass executes it in code today (as its own punctuated unit); otherwise the cleanup model is left to.
+    public var executed: Bool
+    /// A correction cue the v7 training data's prepass knew (`Pipeline.correctionCues`, #106, #150).
+    public var trained = false
+
+    init(_ phrase: String, _ kind: Kind, _ act: Act, executed: Bool = false, trained: Bool = false) {
+        (self.phrase, self.kind, self.act, self.executed, self.trained) = (phrase, kind, act, executed, trained)
+    }
+}
+
+public enum Commands {
+    public static let table: [Command] = [
+        Command("new line", .layout, .line, executed: true),
+        Command("new paragraph", .layout, .paragraph, executed: true),
+        Command("quote", .layout, .quoteOpen, executed: true),
+        Command("unquote", .layout, .quoteClose, executed: true),
+        Command("end quote", .layout, .quoteClose, executed: true),
+        Command("open paren", .layout, .parenOpen, executed: true),
+        Command("open parenthesis", .layout, .parenOpen, executed: true),
+        Command("close paren", .layout, .parenClose, executed: true),
+        Command("close parenthesis", .layout, .parenClose, executed: true),
+        Command("question mark", .layout, .question),
+        Command("exclamation mark", .layout, .exclamation),
+        Command("exclamation point", .layout, .exclamation),
+        Command("period", .layout, .period),
+        Command("full stop", .layout, .period),
+        Command("scratch that", .cancel, .cancel, executed: true),
+        Command("delete that", .cancel, .cancel, executed: true),
+        Command("never mind", .cancel, .cancel),
+        Command("nevermind", .cancel, .cancel),
+        Command("forget that", .cancel, .cancel),
+        Command("forget it", .cancel, .cancel),
+        Command("forget the", .cancel, .cancel),
+        Command("actually", .correction, .correction, trained: true),
+        Command("no", .correction, .correction, trained: true),
+        Command("wait", .correction, .correction, trained: true),
+        Command("sorry", .correction, .correction, trained: true),
+        Command("i mean", .correction, .correction, trained: true),
+        Command("make that", .correction, .correction, trained: true),
+        Command("make it", .correction, .correction, trained: true),
+        Command("i meant", .correction, .correction),
+        Command("or rather", .correction, .correction),
+        Command("rather", .correction, .correction),
+        Command("correction", .correction, .correction),
+    ]
+
+    /// The table's phrases matching `filter`, as one regex alternation: longest first, spaces as `space`.
+    static func alternation(space: String = " ", _ filter: (Command) -> Bool) -> String {
+        table.filter(filter).map(\.phrase).sorted { $0.count > $1.count }
+            .map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: " ", with: space) }.joined(separator: "|")
+    }
+
+    nonisolated(unsafe) private static let anyPhrase = try! Regex<(Substring, Substring)>(
+        #"(?i)\b("# + alternation(space: #"\s+"#) { _ in true } + #")\b"#)
+
+    /// Every table phrase said in `text`, as whole words in any case, left to right, the longest at each place
+    /// ("or rather", not "rather"). Said, not necessarily meant: "draw a new line" counts.
+    public static func said(in text: String) -> [Command] {
+        text.matches(of: anyPhrase).compactMap { m in
+            let phrase = m.1.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return table.first { $0.phrase == phrase }
+        }
+    }
+
+    /// Counts over dictation transcripts (#182 step 0), for the replay; counts only, never text. Per kind: how many
+    /// transcripts say one of its phrases, and how many of those today's prepass executes one in (`executed`: the
+    /// step that executes that kind changed the transcript). Per phrase: how many transcripts say it.
+    public struct Census: Equatable, Sendable {
+        public var dictations = 0
+        public var withPhrase: [Command.Kind: Int] = [:]
+        public var executed: [Command.Kind: Int] = [:]
+        public var perPhrase: [String: Int] = [:]
+    }
+
+    public static func census(_ transcripts: some Sequence<String>) -> Census {
+        var c = Census()
+        for t in transcripts {
+            c.dictations += 1
+            let heard = Pipeline.stripHesitations(t)
+            let found = said(in: heard)
+            var steps: Set<String> = []
+            _ = Pipeline.dictationPrepass(heard) { name, changed in if changed { steps.insert(name) } }
+            for kind in Set(found.map(\.kind)) {
+                c.withPhrase[kind, default: 0] += 1
+                let step = kind == .layout ? "spokenFormatting" : kind == .cancel ? "spokenCancel" : "correctedSmall"
+                if steps.contains(step) { c.executed[kind, default: 0] += 1 }
+            }
+            for phrase in Set(found.map(\.phrase)) { c.perPhrase[phrase, default: 0] += 1 }
+        }
+        return c
+    }
+}

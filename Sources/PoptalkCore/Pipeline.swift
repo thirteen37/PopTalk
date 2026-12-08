@@ -59,6 +59,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
+    public var trace: [StageRecord] = []
 
     public init(outcome: Outcome, vocabularyOffer: VocabTerm? = nil, remembered: VocabTerm? = nil, degraded: Bool = false,
                 modelAction: String? = nil, skippedLLM: Bool = false) {
@@ -126,7 +128,18 @@ public struct Pipeline: Sendable {
         options: .caseInsensitive)
 
     public func run(_ r: Request) async -> PipelineResult {
+        var trace: [StageRecord] = []
+        var res = await run(r, trace: &trace)
+        res.trace = trace
+        return res
+    }
+
+    private func run(_ r: Request, trace: inout [StageRecord]) async -> PipelineResult {
+        func mark(_ name: String, _ fired: Bool, seconds: Double? = nil, note: String? = nil) {
+            trace.append(StageRecord(name, fired: fired, seconds: seconds, note: note))
+        }
         let transcript = Self.stripHesitations(r.transcript)
+        mark("stripHesitations", transcript != r.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
 
         guard let selection = r.selection, !selection.isEmpty else {
@@ -136,10 +149,13 @@ public struct Pipeline: Sendable {
             let recase = Self.recaseOverride ?? (features.recaseTerms && Self.recasesTerms(cleanupModel))
             let recaseWith = features.screenTerms ? terms : saved + learned.map(\.text).filter { !Self.isDictionaryPhrase($0) }
             var recased = !recase ? transcript : Self.recaseTerms(transcript, terms: recaseWith, screen: screen)
+            if recase { mark("recaseTerms", recased != transcript) }
             if recase, features.soundAlikeTerms, let termScore {
+                let (before, start) = (recased, Date())
                 recased = await Self.soundAlikeTerms(recased, terms: Self.recaseCandidates(recaseWith)) {
                     try await termScore(cleanupModel, $0, $1)
                 }
+                mark("soundAlikeTerms", recased != before, seconds: Date().timeIntervalSince(start))
             }
             let fixed = !recase ? [] : Self.termsWritten(from: transcript, to: recased, terms: Self.recaseCandidates(recaseWith),
                                                          saved: saved + Self.recaseCandidates(saved))
@@ -147,10 +163,14 @@ public struct Pipeline: Sendable {
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
             let verbatim = r.cleanup == .verbatim
             let level = levels || verbatim ? r.cleanup : .clean
-            let transcript = Self.dictationPrepass(recased, off: off, cleanup: level)
+            let transcript = Self.dictationPrepass(recased, off: off, cleanup: level) { mark($0, $1) }
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
-            func fit(_ s: String) -> String { Self.fitToCursor(s, r.context, transcript: r.transcript) }
+            func fit(_ s: String) -> String {
+                let out = Self.fitToCursor(s, r.context, transcript: r.transcript)
+                mark("fitToCursor", out != s)
+                return out
+            }
             // Near misses count screen terms either way: the model still sees the screen.
             let gateStart = Date()
             let gate = !features.skipGate || verbatim ? nil
@@ -159,7 +179,9 @@ public struct Pipeline: Sendable {
             // #170: after cleanup and its guards, before `fit`. Only a used cleanup reply reaches the model (`model`);
             // raw, Verbatim and skip-gate inserts get the code rules only.
             func layout(_ s: String, model: Bool) async -> (String, FormatRun?) {
-                await Self.format(s, style: r.format, keep: terms, model: model ? formatModel ?? cleanupModel : nil, call: formatComplete)
+                let (text, run) = await Self.format(s, style: r.format, keep: terms, model: model ? formatModel ?? cleanupModel : nil, call: formatComplete)
+                if let run { mark("format", text != s, seconds: run.messages == nil ? nil : run.seconds) }
+                return (text, run)
             }
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
                 var res = PipelineResult(outcome: outcome, degraded: degraded, skippedLLM: skippedLLM)
@@ -168,6 +190,8 @@ public struct Pipeline: Sendable {
                 res.format = format
                 return res
             }
+            if verbatim { mark("verbatim", true) }
+            if let gate { mark("skipGate", gate.stop == nil, seconds: gate.seconds, note: gate.stop) }
             if verbatim || gate.map({ $0.stop == nil }) == true {
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated"), skippedLLM: true, format: run)
@@ -179,17 +203,21 @@ public struct Pipeline: Sendable {
             // Model chatter guard: a cleanup far longer than what was said is the model answering, not cleaning.
             // Providers stop generating once a reply is certainly past it (#100), unless `length` is off (#118).
             let limit = Self.maxCleanupLength(transcript)
+            mark("shortScreen", words <= Self.shortDictationWords)
             let reply: String?
+            let called = Date()
             do {
                 reply = try await Self.$replyLimit.withValue(off.contains("length") ? nil : limit) {
                     try await complete(cleanupModel, messages, false, cleanupTimeout + 0.02 * Double(words))
                 }
             }
             catch is ModelLoading {
+                mark("cleanup", false, note: "loading")
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated (raw) · model loading"), degraded: true, format: run)
             }
             catch { reply = nil }
+            mark("cleanup", reply != nil, seconds: Date().timeIntervalSince(called), note: reply == nil ? "failed" : nil)
             guard let reply else {
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
@@ -197,15 +225,20 @@ public struct Pipeline: Sendable {
             var repaired: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
                 let next = step.run(out, transcript)
-                if next.trimmingCharacters(in: .whitespacesAndNewlines) != out.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    repaired.append(step.name)
-                }
+                let changed = next.trimmingCharacters(in: .whitespacesAndNewlines) != out.trimmingCharacters(in: .whitespacesAndNewlines)
+                if changed { repaired.append(step.name) }
+                mark(step.name, changed)
                 return next
             }
             // What the model saw (#143): a short dictation's prompt has no screen text.
             let seen = Self.cleanupContext(r.context, words: words)
             var rejectedBy = Self.rejectedBy(reply: cleaned, transcript: transcript,
                                              screen: seen.titleAndDomain + " " + Prompts.trimmedContext(seen), level: level, off: off)
+            // The rejects run in order up to the first that holds.
+            for name in Self.rejects.map(\.name) where !off.contains(name) {
+                mark(name, name == rejectedBy)
+                if name == rejectedBy { break }
+            }
             // Scored even after a deterministic reject, so the replay can count the overlap.
             var fidelity: (score: Double?, seconds: Double)?
             if let fidelityScore, features.fidelityProbe || features.fidelityShadow, !cleaned.isEmpty {
@@ -213,6 +246,7 @@ public struct Pipeline: Sendable {
                 let score = try? await fidelityScore(cleanupModel, Self.fidelityCheck(transcript: transcript, reply: cleaned, level: level))
                 fidelity = (score, Date().timeIntervalSince(start))
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
+                mark("fidelityProbe", rejectedBy == "fidelityProbe", seconds: fidelity?.seconds, note: score == nil ? "failed" : nil)
             }
             let (text, run) = await layout(rejectedBy == nil ? cleaned : transcript, model: rejectedBy == nil)
             var res = result(.insert(fit(text), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
@@ -223,12 +257,16 @@ public struct Pipeline: Sendable {
         }
 
         let ns = transcript as NSString
-        if let m = Self.literally.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
+        let literal = Self.literally.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length))
+        mark("literally", literal != nil)
+        if let m = literal {
             let text = ns.substring(from: m.range.length)
             return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(text, label: "Replaced"))
         }
         // #50: a trailing spelling ("… A J A Y") is a correction to that word; before #53, which would paste the letters.
-        if let word = Self.spelledWord(transcript, selection: selection) {
+        let spelled = Self.spelledWord(transcript, selection: selection)
+        mark("spelledWord", spelled != nil)
+        if let word = spelled {
             let offer = word.caseInsensitiveCompare(selection) == .orderedSame ? nil : VocabTerm(text: word, aliases: [selection.lowercased()])
             return PipelineResult(outcome: .replaceSelection(word, label: "Corrected"), vocabularyOffer: offer)
         }
@@ -236,41 +274,60 @@ public struct Pipeline: Sendable {
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
             var text = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
-            if !Self.isBlank(text) { return PipelineResult(outcome: .replaceSelection(text, label: "Replaced")) }
+            if !Self.isBlank(text) {
+                mark("replaceWith", true)
+                return PipelineResult(outcome: .replaceSelection(text, label: "Replaced"))
+            }
         }
+        mark("replaceWith", false)
         // #176: "change X to Y" with X misheard as Y, or as a word the selection lacks: the span that sounds like it.
-        if let text = Self.changeBySound(transcript, selection: selection) {
+        let bySound = Self.changeBySound(transcript, selection: selection)
+        mark("changeBySound", bySound != nil)
+        if let text = bySound {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
 
         let messages = Prompts.edit(instruction: transcript, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String
+        let called = Date()
         do { raw = try await complete(editModel, messages, true, editTimeout) }
         // Nothing sensible to do raw with a selection: say so and leave it untouched.
-        catch is ModelLoading { return PipelineResult(outcome: .error("Model still loading — selection unchanged")) }
+        catch is ModelLoading {
+            mark("editModel", false, note: "loading")
+            return PipelineResult(outcome: .error("Model still loading — selection unchanged"))
+        }
         catch {
+            mark("editModel", false, seconds: Date().timeIntervalSince(called), note: "failed")
             let timedOut = (error as? URLError)?.code == .timedOut
             return PipelineResult(outcome: .error(timedOut ? "Model took too long" : "Couldn't reach the language model"))
         }
         guard var edit = try? LLMClient.parseEditResult(raw) else {
+            mark("editModel", false, seconds: Date().timeIntervalSince(called), note: "unparsed")
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
+        mark("editModel", true, seconds: Date().timeIntervalSince(called), note: edit.action.rawValue)
         edit.text = Self.unescape(edit.text)  // #145: the selection went in escaped
 
         // A bare phrase over a selection replaces it; models sometimes pick insert anyway.
         var action = edit.action
         if action == .insertBefore || action == .insertAfter, !Self.asksToInsert(transcript) { action = .replace }
+        mark("asksToInsert", action != edit.action)
         // An empty replacement would silently delete the selection.
-        if action != .insertBefore, action != .insertAfter, Self.isBlank(edit.text) {
+        let blank = action != .insertBefore && action != .insertAfter && Self.isBlank(edit.text)
+        mark("blankReplacement", blank)
+        if blank {
             return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
         }
         if action == .correct || action == .replace || action == .edit {
             // #176: a change that names no word here, or changes nothing, says so rather than guess.
             let changes = Self.changeParts(transcript) != nil
-            guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit),
+            let spliced = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit)
+            mark("spliceChange", spliced != edit.text)
+            guard let text = spliced,
                   !(changes && text.trimmingCharacters(in: .whitespacesAndNewlines) == selection.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 return PipelineResult(outcome: changes ? .error(Self.notFound) : .nothing, modelAction: edit.action.rawValue)
             }
+            mark("doublesSelection", Self.doublesSelection(text, selection: selection))
             guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
@@ -284,6 +341,8 @@ public struct Pipeline: Sendable {
         case .insertBefore: .insertBefore(edit.text.hasSuffix(selection) ? String(edit.text.dropLast(selection.count)) : edit.text)
         case .insertAfter: .insertAfter(edit.text.hasPrefix(selection) ? String(edit.text.dropFirst(selection.count)) : edit.text)
         }
+        if action == .insertBefore { mark("insertDedupe", edit.text.hasSuffix(selection)) }
+        if action == .insertAfter { mark("insertDedupe", edit.text.hasPrefix(selection)) }
         // Only a term the edit actually produced, and not just the selection, is worth saving.
         guard let term = edit.vocabulary,
               edit.text.localizedCaseInsensitiveContains(term.text),
@@ -432,9 +491,15 @@ extension Pipeline {
 
     /// The `prepass` steps not in `off`. PoptalkDatagen render uses it too, so training transcripts match production.
     /// Verbatim (#96) skips `selfCorrections`: a cancel cue and what it cancels stay, like any self-correction.
-    public static func dictationPrepass(_ s: String, off: Set<String> = [], cleanup: CleanupLevel = .clean) -> String {
+    /// `ran`: called per step that ran, with its name and whether it changed the text (the trace, #182).
+    public static func dictationPrepass(_ s: String, off: Set<String> = [], cleanup: CleanupLevel = .clean,
+                                        ran: (String, Bool) -> Void = { _, _ in }) -> String {
         let off = cleanup == .verbatim ? off.union(selfCorrections) : off
-        return prepass.filter { !off.contains($0.name) }.reduce(s) { $1.run($0) }
+        return prepass.filter { !off.contains($0.name) }.reduce(s) { text, step in
+            let out = step.run(text)
+            ran(step.name, out != text)
+            return out
+        }
     }
 
     /// The utterance explicitly asks to add text rather than replace the selection.
