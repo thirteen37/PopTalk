@@ -108,7 +108,7 @@ A dictation that offers a word for your vocabulary: tap right ⌥ to add it, dou
 
 The images are drawn from the overlay's own layout with invented text; `scripts/overlay-shots.zsh` renders them again.
 
-The full details, including the overlay, the safety net when cleanup drops content or undoes a spoken self-correction, and every setting, are in [How PopTalk works](docs/how-it-works.md).
+The full details, including the overlay and the safety net when cleanup drops content or undoes a spoken self-correction, are in [How PopTalk works](docs/how-it-works.md); every setting is in [Settings](docs/settings.md).
 
 ## Limits
 
