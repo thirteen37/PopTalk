@@ -158,6 +158,27 @@ if args.contains("--record") {
     exit(0)
 }
 
+// LoRA cost (#192): the warm-up dictation prompt on the cleanup model, --tokens tokens at temperature 0, --rounds times
+// with its LoRA layers on and off, printing median prefill ms and ms/token, and a hash of the token ids (compare it
+// across POPTALK_LORA_COMPILE=0 and default runs: byte-identical tokens). Seconds per run; run with no other GPU job.
+//   PoptalkBench --lora-speed [--cleanup-model ID] [--tokens 80] [--rounds 5]
+if args.contains("--lora-speed") {
+    let model = opt("--cleanup-model") ?? ModelSettings.fineTune
+    let (n, rounds) = (opt("--tokens").flatMap(Int.init) ?? 80, opt("--rounds").flatMap(Int.init) ?? 5)
+    do {
+        try await MLXProvider.prepare(model) { _ in }
+        for lora in [true, false] {
+            var runs: [(prefillMs: Double, msPerToken: Double, ids: [Int])] = []
+            for _ in 0..<rounds { runs.append(try await MLXProvider.loraSpeed(model, Prompts.warmup[0], tokens: n, lora: lora)) }
+            func median(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
+            print(String(format: "LoRA %@: prefill %.0f ms, %.2f ms/token, %d tokens, ids hash %@%@", lora ? "on " : "off", median(runs.map(\.prefillMs)),
+                         median(runs.map(\.msPerToken)), runs[0].ids.count, String(UInt64(bitPattern: Int64(runs[0].ids.reduce(17) { $0 &* 31 &+ $1 })), radix: 16),
+                         Set(runs.map(\.ids)).count == 1 ? "" : " (rounds DIFFER)"))
+        }
+    } catch { fail(error) }
+    exit(0)
+}
+
 // Warm-up probe (#33): prepares models as the app does, then times rounds 1–4 of ASR + rescore, a
 // long-context dictation and an edit. Prefill/gen splits are in the timing log (see Transcriber/MLXProvider).
 //   PoptalkBench --warmup-probe [--cleanup-model ID] [--edit-model ID]

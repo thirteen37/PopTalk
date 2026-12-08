@@ -34,7 +34,7 @@ public enum MLXProvider {
                     // 28/32 of its own training targets unfused, 3/32 fused).
                     container = try await load(base, progress)
                     let adapter = try LoRAContainer.from(directory: dir)
-                    try await container.perform { try $0.model.load(adapter: adapter) }
+                    try await container.perform { try CompiledQLoRALinear.load(adapter, into: $0.model) }
                 } else {
                     container = try await load(id, progress)
                 }
@@ -132,7 +132,7 @@ public enum MLXProvider {
         let start = Date()
         try await container.perform {
             $0.model.unload(adapter: adapter)
-            try $0.model.load(adapter: adapter)
+            try CompiledQLoRALinear.load(adapter, into: $0.model)
         }
         prefixes.clear()
         scores.clear()
@@ -332,6 +332,30 @@ public enum MLXProvider {
         }
         timing.info("base yes-no score \(Int(Date().timeIntervalSince(start) * 1000)) ms, \(tokens.count) tok")
         return Double(score)
+    }
+
+    /// #192's micro-benchmark (PoptalkBench --lora-speed): `messages` on `id` at temperature 0 with no prefix cache,
+    /// exactly `tokens` tokens (stop tokens ignored), LoRA layers on or off. Returns the prefill's ms (with the first
+    /// token), the ms per token after it, and the token ids.
+    public static func loraSpeed(_ id: String, _ messages: [ChatMessage], tokens: Int, lora: Bool) async throws
+        -> (prefillMs: Double, msPerToken: Double, ids: [Int]) {
+        let (container, _, _, gate, _, _) = try await models.container(id)
+        let prompt = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
+        return try await gate.exclusive {
+            try await container.perform { context in
+                let off = lora ? [] : context.model.namedModules().compactMap { $0.1 as? any LoRALayer }
+                for l in off { l.loraEnabled = false }
+                defer { for l in off { l.loraEnabled = true } }
+                let start = Date()
+                let lm = LMInput(tokens: MLXArray(prompt.map(Int32.init)))
+                var it = try TokenIterator(input: lm, model: context.model, parameters: GenerateParameters(maxTokens: tokens, temperature: 0))
+                var ids = [it.next()!]
+                let first = Date()
+                while let t = it.next() { ids.append(t) }
+                let end = Date()
+                return (first.timeIntervalSince(start) * 1000, end.timeIntervalSince(first) * 1000 / Double(max(ids.count - 1, 1)), ids)
+            }
+        }
     }
 
     /// `Pipeline.YesNoScore`: the term check's scoring for any question; the fidelity probe (#75 step 2) uses it too.
