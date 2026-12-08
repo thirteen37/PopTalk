@@ -213,6 +213,10 @@ public struct Pipeline: Sendable {
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
             if !Self.isBlank(text) { return PipelineResult(outcome: .replaceSelection(text, label: "Replaced")) }
         }
+        // #176: "change X to Y" with X misheard as Y, or as a word the selection lacks: the span that sounds like it.
+        if let text = Self.changeBySound(transcript, selection: selection) {
+            return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
+        }
 
         let messages = Prompts.edit(instruction: transcript, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String
@@ -236,11 +240,16 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
         }
         if action == .correct || action == .replace || action == .edit {
+            // #176: a change that names no word here, or changes nothing, says so rather than guess.
+            let changes = Self.changeParts(transcript) != nil
             guard let text = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit),
-                  !Self.doublesSelection(text, selection: selection) else {
+                  !(changes && text.trimmingCharacters(in: .whitespacesAndNewlines) == selection.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                return PipelineResult(outcome: changes ? .error(Self.notFound) : .nothing, modelAction: edit.action.rawValue)
+            }
+            guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
-            edit.text = text
+            edit.text = action == .correct ? Self.bareCorrection(text, utterance: transcript, selection: selection) ?? text : text
         }
         let outcome: Outcome = switch action {
         case .replace: .replaceSelection(edit.text.trimmingCharacters(in: .whitespaces), label: "Replaced")
@@ -428,7 +437,7 @@ extension Pipeline {
         return x.isEmpty || whole ? nil : (x, trimmedSpan(ns.substring(with: m.range(at: 3))))
     }
 
-    private static func trimmedSpan(_ s: String) -> String {
+    static func trimmedSpan(_ s: String) -> String {
         s.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
     }
 
@@ -452,12 +461,8 @@ extension Pipeline {
         let x = said.x
         guard echo || shortReplies && SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
         else { return reply }
-        let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
-                                            options: .caseInsensitive)
-        let all = NSRange(location: 0, length: (selection as NSString).length)
         let y = echo ? said.y : trimmedSpan(reply)
-        guard word.firstMatch(in: selection, range: all) != nil, !y.isEmpty else { return nil }
-        return word.stringByReplacingMatches(in: selection, range: all, withTemplate: NSRegularExpression.escapedTemplate(for: y))
+        return y.isEmpty ? nil : replacingWord(x, with: y, in: selection)
     }
 
     /// #163: the reply is the whole selection plus a near-copy of it (E4B Clean "changing" a word the selection lacks

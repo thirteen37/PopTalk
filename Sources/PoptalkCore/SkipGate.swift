@@ -56,7 +56,7 @@ extension Pipeline {
         |\\bfirst\\b.*\\bsecond\\b|(?<!\\p{L})(?:\\p{L}[\\s,-]+){2,}\\p{L}(?!\\p{L})
         """, options: .caseInsensitive)
 
-    private static let token = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{N}'’\-]*"#)
+    static let token = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{N}'’\-]*"#)
 
     /// True when the cleanup model can be skipped and `transcript` (stripped, recased and pre-passed) inserted as
     /// is: no filler or correction cue in `said`, no spoken command the pre-pass left, at most `skipGateMaxWords`

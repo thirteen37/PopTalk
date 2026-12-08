@@ -100,6 +100,7 @@ public struct BenchCase: Decodable, Sendable {
         case let .replaceSelection(t, label): (["Replaced": "replace", "Corrected": "correct", "Edited": "edit"][label] ?? label, t)
         case let .insertBefore(t): ("insertBefore", t)
         case let .insertAfter(t): ("insertAfter", t)
+        case .error(Pipeline.notFound): ("nothing", "")  // #176: the selection left unchanged, said so
         case let .error(m): ("error", m)
         }
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
