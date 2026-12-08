@@ -4,7 +4,7 @@ Dictation for macOS that uses what's on your screen, and what it has learned fro
 
 <!-- Demo GIF: dictate a sentence with a name that's visible on screen, then select a misheard word and fix it by spelling it aloud. -->
 
-Hold right ⌥, talk, let go. PopTalk types what you said at the cursor, with fillers and false starts removed. If text is selected, what you say is treated as an instruction about the selection instead.
+Hold right ⌥, talk, let go. PopTalk types what you said at the cursor, with fillers and false starts removed. A word you open with ("So", "And", "But", "Well", "Okay", or a short interjection like "Oops," or "By the way,") stays: if the cleanup drops it with the waffle after it, PopTalk puts it back. If text is selected, what you say is treated as an instruction about the selection instead.
 
 ## Why PopTalk
 
