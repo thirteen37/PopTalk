@@ -74,10 +74,12 @@ public enum Commands {
 
     /// Every table phrase said in `text`, as whole words in any case, left to right, the longest at each place
     /// ("or rather", not "rather"). Said, not necessarily meant: "draw a new line" counts.
-    public static func said(in text: String) -> [Command] {
+    public static func said(in text: String) -> [Command] { found(in: text).map(\.command) }
+
+    static func found(in text: String) -> [(range: Range<String.Index>, command: Command)] {
         text.matches(of: anyPhrase).compactMap { m in
             let phrase = m.1.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return table.first { $0.phrase == phrase }
+            return table.first { $0.phrase == phrase }.map { (m.1.startIndex..<m.1.endIndex, $0) }
         }
     }
 
@@ -107,5 +109,57 @@ public enum Commands {
             for phrase in Set(found.map(\.phrase)) { c.perPhrase[phrase, default: 0] += 1 }
         }
         return c
+    }
+}
+
+/// A command or cue in the transcript the cleanup model is sent (#182 step 1).
+public struct Tag: Equatable, Sendable {
+    /// Where it is in `Heard.text`: the mark an executed layout command left, or a phrase still there as words.
+    /// nil for an executed cancel or correction: what it took back is gone.
+    public var range: Range<String.Index>?
+    public var kind: Command.Kind
+    public var act: Command.Act
+    /// The prepass executed it. Otherwise it is a candidate: said, not necessarily meant ("draw a new line").
+    public var executed: Bool
+}
+
+/// What was said, what the cleanup model is sent, and the commands and cues in it.
+public struct Heard: Equatable, Sendable {
+    public var said: String
+    public var text: String
+    public var tags: [Tag]
+}
+
+extension Pipeline {
+    /// The prepass with its commands tagged. `text` is `dictationPrepass`'s output: the adapter's input contract
+    /// (`PoptalkDatagen render`) doesn't move.
+    /// ponytail: the executors (`spokenFormatting`, `spokenCancel`, `correctSmallNumbers`) keep their own regexes and
+    /// executed layout tags are read off the marks in the text, so a "(" the recognizer wrote is tagged too. Step 3
+    /// moves execution onto the table; until then CommandsTests pins the table to what the executors do.
+    public static func understand(_ said: String, off: Set<String> = [], cleanup: CleanupLevel = .clean,
+                                  ran: (String, Bool) -> Void = { _, _ in }) -> Heard {
+        var changed: Set<String> = []
+        let text = dictationPrepass(said, off: off, cleanup: cleanup) { name, did in
+            if did { changed.insert(name) }
+            ran(name, did)
+        }
+        var tags: [Tag] = []
+        if changed.contains("spokenCancel") { tags.append(Tag(range: nil, kind: .cancel, act: .cancel, executed: true)) }
+        if changed.contains("correctedSmall") { tags.append(Tag(range: nil, kind: .correction, act: .correction, executed: true)) }
+        let marks: [Character: Command.Act] = ["“": .quoteOpen, "”": .quoteClose, "(": .parenOpen, ")": .parenClose]
+        var placed: [Tag] = Commands.found(in: text).map { Tag(range: $0.range, kind: $0.command.kind, act: $0.command.act, executed: false) }
+        var i = text.startIndex
+        while i < text.endIndex {
+            var j = text.index(after: i)
+            if text[i] == "\n" {
+                while j < text.endIndex, text[j] == "\n" { j = text.index(after: j) }
+                placed.append(Tag(range: i..<j, kind: .layout, act: text.distance(from: i, to: j) > 1 ? .paragraph : .line, executed: true))
+            } else if let act = marks[text[i]] {
+                placed.append(Tag(range: i..<j, kind: .layout, act: act, executed: true))
+            }
+            i = j
+        }
+        tags += placed.sorted { $0.range!.lowerBound < $1.range!.lowerBound }
+        return Heard(said: said, text: text, tags: tags)
     }
 }

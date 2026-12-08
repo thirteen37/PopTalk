@@ -27,3 +27,77 @@ import Testing
     #expect(c.executed == [.layout: 1, .cancel: 1])
     #expect(c.perPhrase == ["new line": 2, "question mark": 1, "scratch that": 1, "never mind": 1, "no": 1])
 }
+
+// Step 1: the prepass with its commands tagged; the text is the prepass's own.
+
+private func acts(_ s: String) -> [String] {
+    Pipeline.understand(s).tags.map { ($0.executed ? "" : "?") + $0.act.rawValue }
+}
+
+@Test func understandTagsExecutedCommandsAndCandidates() {
+    #expect(acts("Thanks for the review, new line, Bob") == ["line"])
+    #expect(acts("Hi team, new paragraph, the build is green.") == ["paragraph"])
+    #expect(acts("She said quote see you soon unquote and left") == ["quoteOpen", "quoteClose"])
+    #expect(acts("Draw a new line on the chart.") == ["?line"])
+    #expect(acts("Are we on for lunch question mark") == ["?question"])
+    #expect(acts("Book it for Tuesday. Scratch that. Book it for Friday.") == ["cancel"])
+    #expect(acts("Never mind, I found it.") == ["?cancel"])
+    #expect(acts("It will take 6 days, no, months.") == ["?correction"])
+    #expect(acts("The report is done.").isEmpty)
+    let h = Pipeline.understand("Thanks for the review, new line, Bob")
+    #expect(h.text == "Thanks for the review,\nBob" && h.tags[0].range.map { String(h.text[$0]) } == "\n")
+}
+
+/// The table says what the executors do, until step 3 makes them read it.
+@Test func tableMatchesTheExecutors() throws {
+    for c in Commands.table where c.executed {
+        let (said, want): (String, String) = switch c.act {
+        case .line: ("Thanks, \(c.phrase), Bob", "Thanks,\nBob")
+        case .paragraph: ("Thanks, \(c.phrase), Bob", "Thanks,\n\nBob")
+        case .quoteOpen: ("she said \(c.phrase) see you soon unquote", "she said “see you soon”")
+        case .quoteClose: ("she said quote see you soon \(c.phrase)", "she said “see you soon”")
+        case .parenOpen: ("the plan \(c.phrase) see below close paren", "the plan (see below)")
+        case .parenClose: ("the plan open paren see below \(c.phrase)", "the plan (see below)")
+        case .cancel: ("Book it for Tuesday. \(c.phrase). Book it for Friday.", "Book it for Friday.")
+        default: ("", "unexpected")
+        }
+        #expect(Pipeline.dictationPrepass(said) == want, "\(c.phrase)")
+    }
+    for c in Commands.table where !c.executed && c.kind != .correction {
+        let said = "The garden gate, \(c.phrase), is open."
+        #expect(Pipeline.dictationPrepass(said) == said, "\(c.phrase)")
+    }
+    let trained = try Regex("(?i)^(?:" + Pipeline.correctionCues + ")$")
+    for c in Commands.table where c.kind == .correction {
+        #expect((c.phrase.wholeMatch(of: trained) != nil) == c.trained, "\(c.phrase)")
+    }
+}
+
+/// Over every transcript in the bench, the held-out set and the fidelity pairs: the text is the prepass's, byte for
+/// byte, and each tag sits on what it names.
+@Test func understandRendersThePrepassOverTheCorpora() throws {
+    struct Line: Decodable { var transcript: String? }
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    var n = 0
+    for file in ["bench/cases.jsonl", "training/heldout.jsonl", "training/fidelity_pairs.jsonl", "training/fidelity_pairs_heldout.jsonl"] {
+        let text = try String(contentsOf: repo.appendingPathComponent(file), encoding: .utf8)
+        for line in text.split(separator: "\n") {
+            guard let said = try JSONDecoder().decode(Line.self, from: Data(line.utf8)).transcript else { continue }
+            n += 1
+            for level in [CleanupLevel.clean, .verbatim] {
+                let h = Pipeline.understand(said, cleanup: level)
+                #expect(h.text == Pipeline.dictationPrepass(said, cleanup: level))
+                var last = h.text.startIndex
+                for t in h.tags {
+                    guard let r = t.range else { #expect(t.executed); continue }
+                    #expect(r.lowerBound >= last, "tags overlap: \(file)")
+                    last = r.upperBound
+                    let on = h.text[r]
+                    if t.executed { #expect(on.allSatisfy { "\n“”()".contains($0) }) }
+                    else { #expect(Commands.said(in: String(on)).map(\.act) == [t.act]) }
+                }
+            }
+        }
+    }
+    #expect(n > 400)
+}

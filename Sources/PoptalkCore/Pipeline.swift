@@ -163,7 +163,12 @@ public struct Pipeline: Sendable {
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
             let verbatim = r.cleanup == .verbatim
             let level = levels || verbatim ? r.cleanup : .clean
-            let transcript = Self.dictationPrepass(recased, off: off, cleanup: level) { mark($0, $1) }
+            let heard = Self.understand(recased, off: off, cleanup: level) { mark($0, $1) }
+            let transcript = heard.text
+            mark("commandTags", !heard.tags.isEmpty, note: heard.tags.isEmpty ? nil : Command.Kind.allCases.compactMap { k in
+                let n = heard.tags.filter { $0.kind == k }.count
+                return n == 0 ? nil : "\(k.rawValue):\(n)"
+            }.joined(separator: ","))
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
             func fit(_ s: String) -> String {
