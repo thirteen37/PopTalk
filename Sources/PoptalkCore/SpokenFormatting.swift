@@ -8,6 +8,9 @@ extension Pipeline {
     /// - "new line" / "new paragraph" → "\n" / "\n\n", only as its own punctuation-delimited unit: right after
     ///   the start, a newline or . ! ? , ; : and right before the end or one of those marks (which are dropped;
     ///   the next letter is capitalized). "draw a new line on the chart" stays.
+    /// - "question mark" / "exclamation mark|point" / "period" / "full stop" → ? ! . with the same delimiters, after a
+    ///   word: it and the marks around it become the one mark on that word, the next letter capitalized (#181). "lunch,
+    ///   question mark" → "lunch?". "put a question mark after it" and a lone "Period." stay.
     /// ponytail: unpunctuated transcripts ("hi team new paragraph the build") never break lines; loosen if
     /// history shows Parakeet dropping the punctuation around the command.
     public static func spokenFormatting(_ s: String) -> String {
@@ -22,6 +25,11 @@ extension Pipeline {
         let lineBreak = /(?i)(^|[.!?,;:\n])\h*new\h+(line|paragraph)(?:\h*[.!?,;:]+|\h*$)\h*/
         while let m = out.firstMatch(of: lineBreak) {
             out.replaceSubrange(m.range, with: m.1 + (m.2.lowercased() == "line" ? "\n" : "\n\n"))
+        }
+        let endMark = /(?i)([^\s.!?,;:])\h*[.!?,;:]+\h*(question\h+mark|exclamation\h+(?:mark|point)|period|full\h+stop)(?:\h*[.!?,;:]+|\h*$|(?=\h*\n))(?:\h+(\p{Ll}))?/
+        out = out.replacing(endMark) { m in
+            let mark = switch m.2.first?.lowercased() { case "q": "?"; case "e": "!"; default: "." }
+            return "\(m.1)\(mark)" + (m.3.map { " " + $0.uppercased() } ?? "")
         }
         return out.replacing(/\n(\p{Ll})/) { "\n" + $0.1.uppercased() }
     }

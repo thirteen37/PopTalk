@@ -66,7 +66,7 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 - Double-tap right ⌥ while the overlay is showing (5 s by default) to undo. When it offers something (a word for your vocabulary, a cleanup), a single tap accepts it, once the 0.4 s a second tap could take has passed. PopTalk doesn't catch Esc or Return, so they always reach the app. In terminals (Terminal, iTerm2, Ghostty and apps built on it such as Herdr, and others; to change whether an app counts, Settings → Apps: add a profile for the app and set Terminal) this works only if you haven't typed since and the dictation has no line break.
 - You can also correct the inserted text by typing. About 2 s after you stop, if you replaced a misheard name or term, the overlay offers to add it to your vocabulary; tap right ⌥ to accept.
 - Settings → Vocabulary lists your terms, each with optional "heard as" forms. PopTalk never adds one without asking.
-- "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting, and spoken numbers become digits where that's unambiguous.
+- "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting. A spoken "question mark", "exclamation mark" or "period" at the end of a sentence becomes the mark ("lunch, question mark" → "lunch?"). Spoken numbers become digits where that's unambiguous.
 
 The full details, including the overlay, the safety net when cleanup drops content or undoes a spoken self-correction, and every setting, are in [How PopTalk works](docs/how-it-works.md).
 
