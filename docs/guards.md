@@ -29,6 +29,7 @@ Pipeline keeps three named, ordered lists. Each step has a name, so the bench an
 | `stripChatter` | `<think>…</think>` blocks, echoed `<transcript>` tags, and `&amp;`, `&lt;`, `&gt;`, `&quot;` copied from the escaped prompt ("R&amp;D") | Removes the blocks and tags, trims the reply, and unescapes the entities, `&amp;` last so "&amp;lt;" stays "&lt;" (#145). | chatter guard, 42dfd60 (no issue); #145 |
 | `restoreMarks` | Marks the prepass made that the model changed or added | Curly quotes the model straightened go back, with a `,` or `.` it moved inside put back outside. A line break the model flattened goes back between the same two words, if the reply has them next to each other. A list marker the model put on a lone item goes, unless the transcript is a list. | #75, #77 |
 | `openingCue` | An opening "no", "sorry", "wait" or "actually" the model dropped (E2B v6 reads it as a self-correction with nothing before it) | Puts the cue back as "No, " and lowercases the next word, unless that word is "I", an acronym or a name. Not after a spoken cancel (the `dropsContent` cues). | #105 |
+| `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", or an interjection before , . ! ? ("Oops,", "Great.", "By the way,"). E2B v7 drops "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …"). | Puts them back as said, capitalized, and lowercases the next word as `openingCue` does (not after a . ! ?). Only when the reply starts with no opener of its own but with a word said after them, so a misheard name ("and I" for a name) stays. Not after a spoken cancel. | #171 |
 
 ### Rejects
 
@@ -132,7 +133,7 @@ flowchart TD
     G -->|no| M[Cleanup model, replyLimit = maxCleanupLength<br/>timeout 4 s + 20 ms/word]
     M -->|ModelLoading| L([Raw: model loading, degraded])
     M -->|timeout or error| O([Raw, no rejectedBy])
-    M -->|reply| F[Repairs: stripChatter, restoreMarks, openingCue]
+    M -->|reply| F[Repairs: stripChatter, restoreMarks, openingCue, opener]
     F --> J{First reject that holds:<br/>empty, echoesContext, length,<br/>dropsContent, dropsProtected}
     J -->|one holds| X([Raw: rejectedBy = its name])
     J -->|none| C([Insert the cleaned reply])
@@ -144,7 +145,7 @@ flowchart TD
 4. The prepass, in order: `spokenFormatting`, `spokenCancel`, `spokenNumbers`. If everything was cancelled: **nothing**.
 5. The skip gate, if on. If `skipsLLM` holds: the pre-passed transcript goes in, **skipped LLM**.
 6. The cleanup model, with `replyLimit` set and the timeout. A dictation of 5 words or fewer gets no screen text in its prompt (#116). Model still loading: **raw, model loading** (degraded). Timeout or error: **raw on timeout**.
-7. The repairs, in order: `stripChatter`, `restoreMarks`, `openingCue`.
+7. The repairs, in order: `stripChatter`, `restoreMarks`, `openingCue`, `opener`.
 8. The rejects, in order: `empty`, `echoesContext`, `length`, `dropsContent`, `dropsProtected`. The first that holds: **raw on reject**, with `rejectedBy`.
 9. Otherwise: the **cleaned** reply goes in.
 

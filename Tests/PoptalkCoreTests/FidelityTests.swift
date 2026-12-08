@@ -75,11 +75,11 @@ private func run(_ transcript: String, selection: String? = nil, reply: String) 
 
 @Test func selfCorrectionsAndFillersStillClean() async {
     let cases = [
-        ("um so let's meet on tuesday no thursday at uh three", "Let's meet on Thursday at three."),
+        ("um so let's meet on tuesday no thursday at uh three", "So let's meet on Thursday at three."),
         ("the meeting is at two pm sorry four pm in the main room", "The meeting is at 4 PM in the main room."),
         ("book the table for four actually make it six", "Book the table for six."),
         ("call me at nine i mean ten tomorrow", "Call me at ten tomorrow."),
-        ("so like the thing is we need to uh ship this by next week basically", "We need to ship this by next week."),
+        ("so like the thing is we need to uh ship this by next week basically", "So we need to ship this by next week."),
         ("you know i think we should um basically just go with the first option", "I think we should go with the first option."),
         ("remind me to call priya about the q three okrs", "Remind me to call Priya about the Q3 OKRs."),
         ("i'll review the kubernetes pr for fluid audio this afternoon", "I'll review the Kubernetes PR for FluidAudio this afternoon."),

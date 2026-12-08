@@ -87,6 +87,19 @@
 {"id": "d-opener-so-kept", "kind": "dictation", "transcript": "so the caterer can only do tuesday now", "mustContain": ["So the caterer", "Tuesday"], "maxLengthRatio": 1.3}
 {"id": "d-opener-well-kept", "kind": "dictation", "transcript": "well the quote came in higher than we hoped", "mustContain": ["Well", "quote came in higher"], "maxLengthRatio": 1.3}
 {"id": "d-opener-okay-so-kept", "kind": "dictation", "transcript": "okay so the visitors arrive at noon", "mustContain": ["Okay", "visitors arrive at noon"], "maxLengthRatio": 1.3}
+{"id": "d-opener-so-question", "kind": "dictation", "transcript": "So are the volunteers still meeting at the library on Saturday?", "mustContain": ["So are the volunteers", "library on Saturday"], "maxLengthRatio": 1.3}
+{"id": "d-opener-so-question-lower", "kind": "dictation", "transcript": "so is the dentist open on monday", "mustContain": ["So is the dentist", "Monday"], "maxLengthRatio": 1.3}
+{"id": "d-opener-so-hesitation-question", "kind": "dictation", "transcript": "So, uh, are we still on for the picnic tomorrow?", "mustContain": ["So", "still on for the picnic tomorrow"], "maxLengthRatio": 1.3}
+{"id": "d-opener-so-false-start", "kind": "dictation", "transcript": "So we, um, the bakery closes early on Sundays.", "mustContain": ["So", "bakery closes early on Sundays"], "maxLengthRatio": 1.3}
+{"id": "d-opener-and", "kind": "dictation", "transcript": "And the plumber said he can come back on Thursday morning.", "mustContain": ["And the plumber", "Thursday morning"], "maxLengthRatio": 1.3}
+{"id": "d-opener-and-i-mean", "kind": "dictation", "transcript": "And, um, I mean, the vet wants to see the cat again next week.", "mustContain": ["And", "vet wants to see the cat again next week"], "maxLengthRatio": 1.3}
+{"id": "d-opener-but-hesitation", "kind": "dictation", "transcript": "But, uh, the ferry only runs twice a day in winter.", "mustContain": ["But", "ferry only runs twice a day"], "maxLengthRatio": 1.3}
+{"id": "d-opener-oops", "kind": "dictation", "transcript": "Oops, I sent the invoice to the old address.", "mustContain": ["Oops", "old address"], "maxLengthRatio": 1.3}
+{"id": "d-opener-well-restart", "kind": "dictation", "transcript": "Well, I, uh, I think the garden needs more shade.", "mustContain": ["Well", "garden needs more shade"], "maxLengthRatio": 1.3}
+{"id": "d-opener-well-restart-question", "kind": "dictation", "transcript": "Well, should we, um, should we invite the neighbours too?", "mustContain": ["Well", "invite the neighbours too"], "maxLengthRatio": 1.3}
+{"id": "d-opener-okay-waffle", "kind": "dictation", "transcript": "Okay, um, so, uh, the rehearsal moved to the small hall.", "mustContain": ["Okay", "rehearsal moved to the small hall"], "maxLengthRatio": 1.3}
+{"id": "d-opener-by-the-way", "kind": "dictation", "transcript": "By the way, the spare keys are under the blue flower pot.", "mustContain": ["By the way", "spare keys"], "maxLengthRatio": 1.3}
+{"id": "d-opener-great", "kind": "dictation", "transcript": "Great. Can you book the same table for next Friday?", "mustContain": ["Great", "same table"], "maxLengthRatio": 1.3}
 {"id": "d-filler-so-mid", "kind": "dictation", "transcript": "i think we should um so basically just book the bigger room", "mustContain": ["bigger room"], "mustNotContain": ["should so", "basically"], "maxLengthRatio": 1.3}
 {"id": "d-xs-sorry-meant", "kind": "dictation", "transcript": "the demo starts at two tomorrow bring the printed slides sorry i meant three", "mustContain": ["three", "printed slides"], "mustNotContain": ["two", "2", "sorry", "meant"], "maxLengthRatio": 1.3}
 {"id": "d-xs-oh-sorry-day", "kind": "dictation", "transcript": "We fly out on Monday morning. I booked the window seats. Oh, sorry, I meant Wednesday morning.", "mustContain": ["Wednesday", "window seats"], "mustNotContain": ["Monday", "sorry", "meant"], "maxLengthRatio": 1.3}
