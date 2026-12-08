@@ -52,7 +52,7 @@ extension Pipeline {
     }
 
     /// 1 − edit distance / longer length, the better of the raw strings and their consonant skeletons.
-    static func similarity(_ a: String, _ b: String) -> Double {
+    public static func similarity(_ a: String, _ b: String) -> Double {
         func sim(_ a: String, _ b: String) -> Double {
             let n = max(a.count, b.count)
             return n == 0 ? 0 : 1 - Double(levenshtein(Array(a), Array(b))) / Double(n)
