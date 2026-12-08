@@ -289,20 +289,28 @@ public enum MLXProvider {
     }
 
     /// A format adapter in place of a model's own LoRA adapter, and back (#170). Both stay resident (`adapters`).
+    /// On an adapter model only the LoRA weights change: `update(parameters:)` points the model's LoRA layers at the
+    /// other adapter's `lora_a`/`lora_b` arrays, with no module replaced (`swapAdapters` checks both have one shape).
+    /// mlx-swift-lm's `load`/`unload(adapter:)` rebuild every adapted layer instead (new modules, each drawing fresh
+    /// random LoRA arrays from the global key, back in training mode), twice per call; the format bench ran slower and
+    /// slower with that.
+    /// On a plain base the format adapter's layers are added for the call and taken out after.
     struct AdapterSwap: @unchecked Sendable {
         let own: LoRAContainer?, format: LoRAContainer
         /// Seconds taken.
         func apply(_ model: some LanguageModel) throws -> Double {
             let t = Date()
-            if let own { model.unload(adapter: own) }
-            try model.load(adapter: format)
+            if own != nil { try model.update(parameters: format.parameters, verify: [.noUnusedKeys, .shapeMismatch]) }
+            else { try model.load(adapter: format) }
             return Date().timeIntervalSince(t)
         }
         func restore(_ model: some LanguageModel) -> Double {
             let t = Date()
-            model.unload(adapter: format)
             if let own {
-                do { try model.load(adapter: own) } catch { timing.error("llm format: own adapter not restored: \(error)") }
+                do { try model.update(parameters: own.parameters, verify: [.noUnusedKeys, .shapeMismatch]) }
+                catch { timing.error("llm format: own adapter not restored: \(error)") }
+            } else {
+                model.unload(adapter: format)
             }
             return Date().timeIntervalSince(t)
         }
@@ -319,9 +327,15 @@ public enum MLXProvider {
         guard (ModelSettings.family(formatBase) ?? formatBase) == (ModelSettings.family(base) ?? base) else {
             throw LLMError(description: "mlx: format adapter's base \(formatBase) isn't \(base)")
         }
-        var ownAdapter: LoRAContainer?
-        if let own { ownAdapter = try await adapters.get(own.dir) }
-        return AdapterSwap(own: ownAdapter, format: try await adapters.get(dir))
+        let format = try await adapters.get(dir)
+        guard let own else { return AdapterSwap(own: nil, format: format) }
+        let ownAdapter = try await adapters.get(own.dir)
+        let (a, b) = (ownAdapter.configuration, format.configuration)
+        guard a.numLayers == b.numLayers, a.fineTuneType == b.fineTuneType, a.loraParameters.rank == b.loraParameters.rank,
+              a.loraParameters.scale == b.loraParameters.scale, a.loraParameters.keys == b.loraParameters.keys else {
+            throw LLMError(description: "mlx: format adapter \(dir.lastPathComponent) isn't shaped like \(model)'s (layers, rank, scale, keys)")
+        }
+        return AdapterSwap(own: ownAdapter, format: format)
     }
 
     /// The hold's prefill (#139): prefills and stores the prefix the chats `a` and `b` share (`Pipeline.dictationPrefix`:
