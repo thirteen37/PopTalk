@@ -61,3 +61,42 @@ private func dictate(_ transcript: String, selection: String? = nil, reply: Stri
                           reply: #"{"action":"edit","text":"Hello there.","vocabulary":null,"remember":false}"#)
             == .replaceSelection("Hello there.", label: "Edited"))
 }
+
+// #171: E2B v7 drops a word that opens the dictation ("So", "And", "Oops,"), often with waffle after it.
+@Test func openerIsPutBack() async {
+    func fix(_ out: String, _ said: String) -> String { Pipeline.restoreOpener(out, transcript: said) }
+    #expect(fix("Are the volunteers still meeting?", "So are the volunteers still meeting?") == "So are the volunteers still meeting?")
+    #expect(fix("The plumber can come back.", "and the plumber can come back") == "And the plumber can come back.")
+    // With waffle after it: only the opener goes back, the false start stays out.
+    #expect(fix("The bakery closes early.", "So we, the bakery closes early.") == "So the bakery closes early.")
+    #expect(fix("The rehearsal moved.", "Okay, so, the rehearsal moved.") == "Okay, so, the rehearsal moved.")
+    #expect(fix("The rehearsal moved.", "okay so the rehearsal moved") == "Okay so the rehearsal moved.")
+    #expect(fix("I think the garden needs shade.", "Well, I, I think the garden needs shade.") == "Well, I think the garden needs shade.")
+    // An interjection keeps the transcript's mark after it; a sentence of its own keeps the next capital.
+    #expect(fix("I sent it to the old address.", "Oops, I sent it to the old address.") == "Oops, I sent it to the old address.")
+    #expect(fix("Can you book the table?", "Great. Can you book the table?") == "Great. Can you book the table?")
+    #expect(fix("The keys are under the pot.", "By the way, the keys are under the pot.") == "By the way, the keys are under the pot.")
+    // Names keep their capital.
+    #expect(fix("Priya can come back.", "and Priya can come back") == "And Priya can come back.")
+    // In the pipeline, after the hesitation strip.
+    #expect(await dictate("But, uh, the ferry only runs twice a day.", reply: "The ferry only runs twice a day.")
+            == .insert("But, the ferry only runs twice a day.", label: "Dictated"))
+}
+
+@Test func openerLeftAlone() {
+    func fix(_ out: String, _ said: String) -> String { Pipeline.restoreOpener(out, transcript: said) }
+    // Already there, in any case or spelling.
+    #expect(fix("So, the bakery closes early.", "so the bakery closes early") == "So, the bakery closes early.")
+    #expect(fix("Okay, the rehearsal moved.", "ok the rehearsal moved") == "Okay, the rehearsal moved.")
+    // ponytail: a later opener kept and an earlier one dropped stays so ("Okay, so" → "So").
+    #expect(fix("So the rehearsal moved.", "Okay, so, the rehearsal moved.") == "So the rehearsal moved.")
+    // The output starts with a word not in the rest of the transcript: a misheard name ("and I" for a name), not a drop.
+    #expect(fix("Marisol said the build broke.", "and I said the build broke") == "Marisol said the build broke.")
+    // An interjection without a mark after it is part of the sentence ("great news").
+    #expect(fix("The deck shipped.", "great news the deck shipped") == "The deck shipped.")
+    // Not opening the transcript; a word only starting with an opener; empty output; a spoken cancel.
+    #expect(fix("The review is on.", "the review is on so we're fine") == "The review is on.")
+    #expect(fix("Sometimes it rains.", "sometimes it rains") == "Sometimes it rains.")
+    #expect(fix("", "so the review is on") == "")
+    #expect(fix("It's off.", "so the review is on. never mind, it's off") == "It's off.")
+}

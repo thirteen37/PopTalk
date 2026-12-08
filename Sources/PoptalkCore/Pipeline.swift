@@ -370,6 +370,7 @@ extension Pipeline {
         ("stripChatter", { out, _ in stripChatter(out) }),
         ("restoreMarks", { restoreMarks($0, transcript: $1) }),
         ("openingCue", { restoreOpeningCue($0, transcript: $1) }),  // #105
+        ("opener", { restoreOpener($0, transcript: $1) }),  // #171
     ]
     /// What a reject sees besides the reply and the transcript: `maxCleanupLength`, the screen the model saw, and the
     /// level it was sent (#96: Clean unless the model takes levels).
@@ -656,6 +657,33 @@ extension Pipeline {
         let word = out.prefix(while: { $0.isLetter || "'’".contains($0) })
         guard word.lowercased() != cue.lowercased() else { return output }
         return cue.prefix(1).uppercased() + cue.dropFirst().lowercased() + ", " + lowercasingFirstWord(out, unlessNamedIn: transcript)
+    }
+
+    /// Openers that start the transcript, with the marks between them: "so", "and", "but", "well", "okay", or an
+    /// interjection followed by , . ! or ? ("great news" is no opener).
+    nonisolated(unsafe) private static let opener =
+        /^(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+/.ignoresCase()
+
+    /// Puts back the openers starting the transcript when an accepted cleanup dropped them (#171): E2B v7 drops a
+    /// "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …"). Only when the
+    /// output starts with no opener of its own but with a word said after them, so a misheard name ("and I" for a
+    /// name) or a reworded start stays.
+    /// They go back as said, capitalized; the output's first word is lowercased as in `restoreOpeningCue`, unless they
+    /// end a sentence. Not after a spoken cancel, like `restoreOpeningCue`.
+    /// ponytail: openers only at the very start, and a dropped "Okay" before a kept "so" stays dropped.
+    static func restoreOpener(_ output: String, transcript: String) -> String {
+        let ns = transcript as NSString
+        guard let m = transcript.firstMatch(of: opener), !isBlank(output),
+              cancelCue.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) == nil
+        else { return output }
+        let out = output.drop(while: \.isWhitespace)
+        guard out.firstMatch(of: opener) == nil,
+              let first = SpeechMetrics.words(String(out.prefix(while: { !$0.isWhitespace }))).first,
+              SpeechMetrics.words(String(transcript[m.range.upperBound...])).contains(first)
+        else { return output }
+        let lead = m.0.trimmingCharacters(in: .whitespaces).drop(while: { !$0.isLetter })
+        let ends = lead.last.map { ".!?".contains($0) } == true
+        return lead.prefix(1).uppercased() + lead.dropFirst() + " " + (ends ? String(out) : lowercasingFirstWord(out, unlessNamedIn: transcript))
     }
 
     /// `s` with its first word lowercased, unless it is "I" or an "I'" contraction, has more capitals (an acronym), or
