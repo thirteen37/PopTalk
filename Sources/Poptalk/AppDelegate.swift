@@ -420,13 +420,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var request = Request(transcript: heard.text, selection: selection, context: snapshot, cleanup: profile.cleanup)
             request.terms = terms
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
+            // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
+            // showed, as heard then. Not over a hypothesis pick (#164), which chose among hearings on purpose.
             var reused: (result: PipelineResult, calls: ModelCallRecorder)?
             if let spec {
-                if !asHeard, LivePreview.sameInput(spec.request, request), let r = LivePreview.reusable(await spec.task.value) {
+                if !asHeard, LivePreview.sameInput(spec.request, request, heard: picking ? nil : spec.heard, of: samples),
+                   let r = LivePreview.reusable(await spec.task.value) {
                     reused = (r, spec.calls)
                 } else { spec.task.cancel() }
             }
-            Timing.log.info("release: speculative runs \(runs), reused \(reused != nil ? "yes" : "no", privacy: .public)")
+            let reheard = reused != nil && spec?.request.transcript != request.transcript
+            if reheard, let spec { request.transcript = spec.request.transcript }
+            Timing.log.info("release: speculative runs \(runs), reused \(reused == nil ? "no" : reheard ? "yes, re-heard" : "yes", privacy: .public)")
             await prefill?.value  // its entry must be stored before the final pass plans its prompt
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
@@ -551,7 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .replaceSelection(let s, let l), .insert(let s, let l): (edited, label) = (s, l)
         case .insertBefore(let s): (edited, label) = (s + core, "Inserted")
         case .insertAfter(let s): (edited, label) = (core + s, "Inserted")
-        case .nothing: overlay.hide(); return "Nothing"
+        case .nothing: nothing(result); return "Nothing"
         case .error(let msg): overlay.showError(msg); return msg
         }
         let lead = String(last.text.prefix(while: \.isWhitespace))
@@ -574,6 +579,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     static let editFailed = "Couldn't edit the last dictation"
+    static let noChange = "No change — say it another way"
+
+    /// A `.nothing` outcome: silent when nothing was said, but an edit whose reply the pipeline rejected (an echo of
+    /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175).
+    private func nothing(_ result: PipelineResult) {
+        if result.modelAction != nil { overlay.showNotice(Self.noChange) } else { overlay.hide() }
+    }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
     /// the `LastInsert` made after it.
@@ -722,7 +734,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                     paused: LivePreview.paused(samples), edit: fixed.selection != nil) {
                     var request = Request(transcript: text, selection: fixed.selection, context: fixed.context, cleanup: fixed.cleanup)
                     request.terms = fixed.terms
-                    speculate(request, fixed, since: tick)
+                    speculate(request, fixed, heard: samples.count, since: tick)
                 }
                 showLive()
             }
@@ -776,8 +788,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                          complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
     }
 
-    /// The latest speculative run of this press (#43) and its model call; the task returns nil once cancelled.
-    private var speculation: (request: Request, calls: ModelCallRecorder, task: Task<PipelineResult?, Never>)?
+    /// The latest speculative run of this press (#43), the samples it heard, and its model call; the task returns nil
+    /// once cancelled.
+    private var speculation: (request: Request, heard: Int, calls: ModelCallRecorder, task: Task<PipelineResult?, Never>)?
     private var speculativeRuns = 0
     /// The newest live transcript, and the latest cleaned preview with the transcript it ran on.
     private var liveText: String?
@@ -785,7 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Runs the pipeline on the transcript so far for the overlay only: nothing is applied, saved or recorded in
     /// history, and MLX keeps it out of the prompt cache (`LivePreview.speculative`).
-    private func speculate(_ request: Request, _ fixed: LiveInput, since tick: ContinuousClock.Instant) {
+    private func speculate(_ request: Request, _ fixed: LiveInput, heard: Int, since tick: ContinuousClock.Instant) {
         speculativeRuns += 1
         let calls = ModelCallRecorder()
         var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
@@ -802,7 +815,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return r
         }
-        speculation = (request, calls, task)
+        speculation = (request, heard, calls, task)
     }
 
     private func showLive() {
@@ -883,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        candidates: [HypCandidate] = []) async -> String {
         let text: String
         switch result.outcome {
-        case .nothing: overlay.hide(); return "Nothing"
+        case .nothing: nothing(result); return "Nothing"
         case .error(let msg): overlay.showError(msg); return msg
         case .insert(let s, _), .replaceSelection(let s, _), .insertBefore(let s), .insertAfter(let s): text = s
         }

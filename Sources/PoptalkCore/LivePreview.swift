@@ -45,14 +45,21 @@ public enum LivePreview {
     public static func paused(_ samples: [Float], seconds: Double = 0.3) -> Bool {
         let n = Int(16_000 * seconds)
         guard samples.count >= n else { return false }
-        func rms(_ s: ArraySlice<Float>) -> Float { (s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot() }
         return rms(samples.suffix(n)) < max(0.003, 0.25 * rms(samples[...]))
     }
 
-    /// The final request is what the speculative run saw: same transcript, selection and screen.
-    public static func sameInput(_ ran: Request, _ final: Request) -> Bool {
-        ran.transcript == final.transcript && ran.selection == final.selection && ran.context == final.context
-            && ran.cleanup == final.cleanup
+    private static func rms(_ s: ArraySlice<Float>) -> Float { (s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot() }
+
+    /// The final request is what the speculative run saw: same selection and screen, and the same transcript, or
+    /// (#175) one heard again from the same words: the run heard `samples` up to `heard`, and no 0.3 s of the rest is
+    /// louder than `paused` allows. Release re-decodes the whole hold, which can change a word or a stop without a
+    /// word said since; the preview the speaker waited on is then the one to apply, not a fresh run on the re-decode.
+    public static func sameInput(_ ran: Request, _ final: Request, heard: Int? = nil, of samples: [Float] = []) -> Bool {
+        guard ran.selection == final.selection, ran.context == final.context, ran.cleanup == final.cleanup else { return false }
+        if ran.transcript == final.transcript { return true }
+        guard let heard, heard <= samples.count else { return false }
+        let floor = max(0.003, 0.25 * rms(samples[...]))
+        return stride(from: heard, to: samples.count, by: 4_800).allSatisfy { rms(samples[$0 ..< min($0 + 4_800, samples.count)]) < floor }
     }
 
     /// A finished speculative result fit to insert as is; nil (cancelled), errors, "remember" edits (only the final run

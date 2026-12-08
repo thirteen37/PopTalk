@@ -119,6 +119,27 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
                                                 remembered: VocabTerm(text: "Todoist"))) == nil)
 }
 
+/// #175: a tap-then-hold edit held on after the words ends in silence; release hears the whole clip again and may
+/// decode the same words a little differently. Nothing was said after the previewed run, so release applies it.
+@Test func reusesThePreviewWhenNothingWasSaidSince() {
+    let ctx = ScreenSnapshot(appName: "Ghostty")
+    let selection = "Ship the parser fix before the demo."
+    let ran = Request(transcript: "Change parser to lexer.", selection: selection, context: ctx)
+    let reheard = Request(transcript: "Change parser to Lexer", selection: selection, context: ctx)
+    let speech = (0 ..< 32_000).map { Float(sin(Double($0) / 5)) * 0.1 }
+    let quiet = [Float](repeating: 0.001, count: 48_000)
+    // The run saw the words and a pause; the rest of the hold was quiet.
+    let heard = speech.count + 8_000
+    #expect(LivePreview.sameInput(ran, reheard, heard: heard, of: speech + quiet))
+    // Words after the run: release runs again.
+    #expect(!LivePreview.sameInput(ran, reheard, heard: heard, of: speech + quiet + speech))
+    // Without the run's audio position, only an exact match is reused (as before).
+    #expect(!LivePreview.sameInput(ran, reheard))
+    // Another selection or screen is never the same input, however quiet.
+    #expect(!LivePreview.sameInput(ran, Request(transcript: reheard.transcript, selection: "x", context: ctx),
+                                   heard: heard, of: speech + quiet))
+}
+
 @Test func speculativeEditNeverSavesVocabulary() async {
     let store = VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"))
     let reply = #"{"action":"correct","text":"Todoist","vocabulary":{"text":"Todoist","aliases":["todo list"]},"remember":true}"#
