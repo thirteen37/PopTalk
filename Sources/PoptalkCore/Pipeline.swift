@@ -227,14 +227,17 @@ public struct Pipeline: Sendable {
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
             }
-            var repaired: [String] = []
+            var repaired: [String] = [], misaligned: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
                 let next = step.run(out, transcript)
                 let changed = next.trimmingCharacters(in: .whitespacesAndNewlines) != out.trimmingCharacters(in: .whitespacesAndNewlines)
                 if changed { repaired.append(step.name) }
                 mark(step.name, changed)
+                // #182 step 2, shadow: the same repair off the word alignment, on the same input.
+                if let aligned = Self.alignedRepairs[step.name], aligned(out, transcript) != next { misaligned.append(step.name) }
                 return next
             }
+            mark("alignCheck", !misaligned.isEmpty, note: misaligned.isEmpty ? nil : misaligned.joined(separator: ","))
             // What the model saw (#143): a short dictation's prompt has no screen text.
             let seen = Self.cleanupContext(r.context, words: words)
             var rejectedBy = Self.rejectedBy(reply: cleaned, transcript: transcript,
@@ -639,7 +642,7 @@ extension Pipeline {
     /// Cancellation cues the e4b prompt names. "forget that/it/the" only opens its own unit (#148): after the start, a
     /// . ! ? , ; : or newline, or a lead-in "actually"/"wait"/"no", like `spokenCancel`'s command. "I always forget the
     /// door code" and "don't forget the …" are dictation.
-    private static let cancelCue = try! NSRegularExpression(
+    static let cancelCue = try! NSRegularExpression(
         pattern: #"\b(?:scratch that|never ?mind)\b|(?:^|[.!?,;:\n]|\b(?:actually|wait|no))[ \t]*[,;:]?[ \t]*forget (?:that|it|the)\b"#,
         options: .caseInsensitive)
 
@@ -738,7 +741,8 @@ extension Pipeline {
     ///   next to each other. A break with no such place stays lost, so `dropsProtected` still falls back.
     /// - a list marker the model added to a single item goes (#77: v3 adds `- ` to some to-do-like sentences), unless the
     ///   transcript is a list: it says "bullet" or "first … second", has a line break, or starts with a marker.
-    static func restoreMarks(_ output: String, transcript: String) -> String {
+    static func restoreMarks(_ output: String, transcript: String,
+                             restoreBreaks: (String, String) -> String = { restoreBreaksBySearch($0, transcript: $1) }) -> String {
         func words(_ s: some StringProtocol) -> [String] { SpeechMetrics.words(String(s)) }
         var out = output
         if out.split(separator: "\n").filter({ $0.firstMatch(of: listMarker) != nil }).count == 1, let m = out.firstMatch(of: listMarker),
@@ -752,6 +756,12 @@ extension Pipeline {
             let inner = String(q.1).replacing(/[,.]+$/, with: "")
             out.replaceSubrange(q.range, with: "“\(inner)”" + q.1.dropFirst(inner.count))
         }
+        return restoreBreaks(out, transcript)
+    }
+
+    /// `restoreMarks`' line breaks, by searching the reply for each break's two words.
+    static func restoreBreaksBySearch(_ output: String, transcript: String) -> String {
+        var out = output
         guard out.filter({ $0 == "\n" }).count < transcript.filter({ $0 == "\n" }).count else { return out }
         let ns = transcript as NSString
         var from = 0  // UTF-16 offset into `out`: each break goes after the previous one
@@ -770,7 +780,7 @@ extension Pipeline {
     }
 
     /// A cue word opening the transcript, after any hesitation.
-    nonisolated(unsafe) private static let openingCue = /^\W*(?:(?:u+m+|u+h+)\b\W*)?(no|sorry|wait|actually)\b/.ignoresCase()
+    nonisolated(unsafe) static let openingCue = /^\W*(?:(?:u+m+|u+h+)\b\W*)?(no|sorry|wait|actually)\b/.ignoresCase()
 
     /// Puts back a cue word that opens the transcript when an accepted cleanup lost it (#105): E2B v6 takes an opening
     /// "no" or "sorry" for a self-correction with nothing before it. It goes back capitalized with ", ", and the output's
@@ -789,7 +799,7 @@ extension Pipeline {
 
     /// Openers that start the transcript, with the marks between them: "so", "and", "but", "well", "okay", or an
     /// interjection followed by , . ! or ? ("great news" is no opener).
-    nonisolated(unsafe) private static let opener =
+    nonisolated(unsafe) static let opener =
         /^(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+/.ignoresCase()
 
     /// Puts back the openers starting the transcript when an accepted cleanup dropped them (#171): E2B v7 drops a

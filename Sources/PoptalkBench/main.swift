@@ -655,6 +655,32 @@ if let i = args.firstIndex(of: "--command-count") {
     exit(0)
 }
 
+// #182 step 2: PoptalkBench --align-pairs FILE [--prepass]
+// Over {transcript, reply} lines (invented pairs, or bench outputs joined to their cases): how often each repair that
+// reads the word alignment gives another result than `Pipeline.repairs` does, applied in order. `--prepass`: the
+// transcripts are as dictated, not as sent. Prints counts only.
+if let path = opt("--align-pairs") {
+    struct Pair: Decodable { var transcript, reply: String }
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    var n = 0, changed: [String: Int] = [:], differs: [String: Int] = [:]
+    for l in text.split(separator: "\n") {
+        guard let p = try? JSONDecoder().decode(Pair.self, from: Data(l.utf8)) else { continue }
+        n += 1
+        let said = args.contains("--prepass") ? Pipeline.dictationPrepass(Pipeline.stripHesitations(p.transcript)) : p.transcript
+        var out = p.reply
+        for step in Pipeline.repairs {
+            let next = step.run(out, said)
+            if next != out { changed[step.name, default: 0] += 1 }
+            if let aligned = Pipeline.alignedRepairs[step.name], aligned(out, said) != next { differs[step.name, default: 0] += 1 }
+            out = next
+        }
+    }
+    print("pairs\t\(n)")
+    print("repair\tchanged\taligned differs")
+    for step in Pipeline.repairs { print("\(step.name)\t\(changed[step.name] ?? 0)\t\(Pipeline.alignedRepairs[step.name] == nil ? "-" : "\(differs[step.name] ?? 0)")") }
+    exit(0)
+}
+
 // #182 step 0: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID [--edit-prompt-file F]
 // The edit pass of the replay (scripts/replay.zsh --edits): each history edit (a selection, or a tap-then-hold edit of
 // the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
@@ -821,7 +847,7 @@ if let i = args.firstIndex(of: "--replay") {
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
-                        fired: res.trace.filter(\.fired).map(\.name))
+                        fired: res.trace.filter(\.fired).map { $0.name == "alignCheck" ? "alignCheck:" + ($0.note ?? "") : $0.name })
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }
