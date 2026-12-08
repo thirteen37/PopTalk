@@ -65,6 +65,8 @@ import Testing
     #expect(same("The call is at seven thirty pm.", "The call is at 7:30 pm."))
     #expect(same("Order 05", "Order 5"))
     #expect(same("see you at seven pm", "see you at 7pm", .chat))
+    #expect(same("It's about five percent of it.", "It's about 5% of it."))
+    #expect(same("The joint is 280 dollars.", "The joint is $280."))
     // Everything else stays strict: another number, date or day, an ordinal for a cardinal, a dropped or added word.
     #expect(!same("We need six chairs.", "We need 7 chairs."))
     #expect(!same("We need six chairs.", "We need several chairs."))
@@ -75,6 +77,8 @@ import Testing
     #expect(!same("Dinner at seven pm.", "Dinner at seven."))
     #expect(!same("Dinner at seven.", "Dinner at 7 pm."))
     #expect(!same("Twenty one people came.", "20 people came."))
+    #expect(!same("It's five percent.", "It's 6%."))
+    #expect(!same("Percent of what?", "Of what?"))  // only after a number
 }
 
 // MARK: Chat code rules (§5.2)
@@ -457,4 +461,25 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
     #expect(ModelSettings.selection(d).formatModel == ModelSettings.e4b && ModelSettings.selection(d).mlxModels == ["a", ModelSettings.e4b])
     d.set("", forKey: ModelSettings.formatModelKey)
     #expect(ModelSettings.selection(d).formatModel == nil)
+}
+
+/// The held-out format set (training/format_data.py, Claude-written, never trained on) is consistent the same way, and
+/// shares no input with the bench cases. Every case runs the model in the bench: no shipped Chat, and shipped Email and
+/// Prompt only over their threshold.
+@Test func formatHeldOutCasesAreConsistent() throws {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../bench")
+    let held = try FormatCase.load(jsonl: String(contentsOf: dir.appendingPathComponent("format-heldout.jsonl"), encoding: .utf8))
+    let bench = Set(try FormatCase.load(jsonl: String(contentsOf: dir.appendingPathComponent("format-cases.jsonl"), encoding: .utf8)).map(\.input))
+    #expect(held.count >= 40 && Set(held.map(\.id)).count == held.count)
+    #expect(held.contains { $0.prompt != nil && !($0.formatStyle?.isBuiltIn ?? true) })  // own styles
+    #expect(held.contains { $0.prompt != nil && $0.formatStyle?.isBuiltIn == true })  // edited built-ins
+    for c in held {
+        let style = try #require(c.formatStyle, "\(c.id)")
+        #expect(!bench.contains(c.input), "\(c.id)")
+        #expect(Pipeline.formatKeepsWords(c.input, c.expected, style: c.style), "\(c.id)")
+        let run = FormatRun(style: c.style, messages: [], reply: c.expected, passed: true)
+        #expect(FormatCase.score(input: c.input, expected: c.expected, output: c.expected, style: c.style, run: run) == nil, "\(c.id)")
+        let min = try #require(style.minWords, "\(c.id): shipped Chat runs no model")
+        #expect(c.input.split(whereSeparator: \.isWhitespace).count > min, "\(c.id)")
+    }
 }

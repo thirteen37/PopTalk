@@ -1,0 +1,37 @@
+# mlx_lm.lora config for the general formatter adapter (#170): base E2B taught to lay out cleaned-up dictation in any
+# style prompt (built-in, edited or the user's own), on Claude-written rows (training/make_data_format.zsh, which syncs
+# iters to one epoch of train rows). v7's recipe (rank, keys, layers), so the app can swap it in for v7 on one base
+# (MLXProvider.formatComplete(adapter:)): an adapter of another shape can't be swapped.
+#   0. swift build -c release; zsh training/make_data_format.zsh   Claude calls, no GPU
+#   1. uv run --project training mlx_lm.lora --config training/lora-format1.yaml   holds the GPU
+#   2. mkdir -p adapters/gemma-4-e2b-poptalk-format1
+#      cp training/out/adapters-format1/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e2b-poptalk-format1/
+#      Loads unfused; never fuse into the 4-bit base (#103). Weights stay untracked.
+#   3. Format bench on bench/format-cases.jsonl and bench/format-heldout.jsonl against base E2B and base E4B.
+model: mlx-community/gemma-4-e2b-it-4bit
+train: true
+data: training/out/format1/data
+adapter_path: training/out/adapters-format1
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 16             # as v7: the swap needs the same layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4, as v7
+iters: 3528                # one epoch of train rows (make_data_format.zsh syncs this and the two below)
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 882, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 1764
+val_batches: 60
+save_every: 300
+max_seq_length: 2048       # a style prompt with examples plus a 150-word text and its reply: under ~1,500 tokens
+grad_checkpoint: true
+seed: 170
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0
