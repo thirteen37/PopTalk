@@ -67,6 +67,15 @@ length 0 1
 opener 1 1
 EOF
 
+# The span table (#182 step 3): only for outputs with `spans`.
+sp() { jq -nc --arg id $1 --arg s "$2" '{id: $id, label: "Dictated", output: "", reply: "x", seconds: 1, repaired: [], spans: (if $s == "" then null else $s end)}' }
+{ sp 1 'question:3.5,line:-1.5'; sp 5 'question:0.5'; sp 6 '' } > $dir/h.jsonl
+diff =(zsh ./replay.zsh counts $dir/in.jsonl $dir/h.jsonl | sed '1,/^$/d' | awk '{$1=$1; print}') - <<'EOF'
+config act scored >=0 >=2 >=4 median
+h.jsonl line 1 0 0 0 -1.5
+h.jsonl question 2 2 1 0 0.5
+EOF
+
 # The edit pass (#182): requests with a selection, with or without a model call, and counts of invented outputs.
 {
   req 6 'make it formal' $'<screen app="Notes" window="N &amp; M">\nab\n</screen>\n<vocabulary>Acme</vocabulary>\n<selection>hey</selection>\n<utterance>make it formal</utterance>' 'hey'

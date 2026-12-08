@@ -94,6 +94,8 @@ public struct Pipeline: Sendable {
     public var termScore: TermScore?
     /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): MLX only; nil skips it.
     public var fidelityScore: YesNoScore?
+    /// #182 step 3, shadow: scores each candidate command phrase (`spanCheck`); the trace keeps the scores.
+    public var spanScore: YesNoScore?
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
     /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
@@ -169,6 +171,15 @@ public struct Pipeline: Sendable {
                 let n = heard.tags.filter { $0.kind == k }.count
                 return n == 0 ? nil : "\(k.rawValue):\(n)"
             }.joined(separator: ","))
+            if let spanScore, case let candidates = Self.spanCandidates(heard), !candidates.isEmpty {
+                let start = Date()
+                var scored: [(act: Command.Act, score: Double)] = []
+                for tag in candidates {
+                    if let s = try? await spanScore(cleanupModel, Self.spanCheck(text: transcript, span: tag.range!)) { scored.append((tag.act, s)) }
+                }
+                mark("spanScore", scored.contains { $0.score >= Self.spanScoreThreshold }, seconds: Date().timeIntervalSince(start),
+                     note: scored.map { "\($0.act.rawValue):" + String(format: "%.1f", $0.score) }.joined(separator: ","))
+            }
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
             func fit(_ s: String) -> String {

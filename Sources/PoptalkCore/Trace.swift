@@ -47,6 +47,7 @@ extension Pipeline {
         Rule("spokenNumbers", .understand, .normalise, 59, 125, 136),
         Rule("correctedSmall", .understand, .normalise, 106),
         Rule("commandTags", .understand, .parse, 182),
+        Rule("spanScore", .understand, .model, 182),
         Rule("verbatim", .gate, .gate, 96),
         Rule("skipGate", .gate, .gate, 75, 120, 122),
         Rule("shortScreen", .gate, .hygiene, 116, 143),

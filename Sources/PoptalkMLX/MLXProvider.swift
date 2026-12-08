@@ -304,6 +304,32 @@ public enum MLXProvider {
         try await yesNoScore(model, Pipeline.termCheck(heard: heard, term: term))
     }
 
+    /// `yesNoScore` on the base model (#182 step 3): the LoRA layers off, as `hypScores(base: true)` does, with no
+    /// stored prefix (those hold the adapter's KV) and no generation overlapping it.
+    public static let baseYesNoScore: Pipeline.YesNoScore = { model, messages in
+        let (container, _, _, gate, _) = try await models.container(model)
+        let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
+        let start = Date()
+        let score = try await gate.exclusive {
+            try await container.perform { context in
+                let lora = context.model.namedModules().compactMap { $0.1 as? any LoRALayer }
+                for l in lora { l.loraEnabled = false }
+                defer { for l in lora { l.loraEnabled = true } }
+                func ids(_ w: String) -> [Int32] {
+                    Array(Set(["", " "].flatMap { p in [w, w.capitalized, w.uppercased()].compactMap {
+                        context.tokenizer.encode(text: p + $0, addSpecialTokens: false).first.map(Int32.init)
+                    } }))
+                }
+                let text = LMInput(tokens: MLXArray(tokens.map(Int32.init))).text
+                let logits = context.model(text[.newAxis, 0...], cache: try context.model.newCache(parameters: nil), state: nil)
+                    .logits[0, -1].asType(.float32)
+                return (logits[MLXArray(ids("yes"))].logSumExp() - logits[MLXArray(ids("no"))].logSumExp()).item(Float.self)
+            }
+        }
+        timing.info("base yes-no score \(Int(Date().timeIntervalSince(start) * 1000)) ms, \(tokens.count) tok")
+        return Double(score)
+    }
+
     /// `Pipeline.YesNoScore`: the term check's scoring for any question; the fidelity probe (#75 step 2) uses it too.
     /// Its shared head (system message and level text, ~100 tokens) comes from the load's `scores` prefix cache (#42),
     /// stored once a second check repeats it; the term check's is too short to store.

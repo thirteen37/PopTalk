@@ -655,6 +655,33 @@ if let i = args.firstIndex(of: "--command-count") {
     exit(0)
 }
 
+// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl --score MODEL [--spans adapter] > scored.jsonl
+// Scores invented {id, text, phrase, command} rows with `Pipeline.spanCheck` on base E2B (or the adapter): each row
+// with its `score` to stdout; to stderr the AUC, the lowest threshold with no false yes, the recall there and ms per score.
+if let path = opt("--span-pairs") {
+    struct Row: Codable { var id, text, phrase: String; var command: Bool; var score: Double? }
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8), let model = opt("--score") else { fail("usage: --span-pairs FILE --score MODEL") }
+    let score = opt("--spans") == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore
+    var rows: [Row] = [], ms: [Double] = []
+    for l in text.split(separator: "\n") {
+        guard var r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive) else { fail("bad line in \(path): \(l.prefix(60))") }
+        let start = Date()
+        r.score = try await score(model, Pipeline.spanCheck(text: r.text, span: span))
+        if !rows.isEmpty { ms.append(Date().timeIntervalSince(start) * 1000) }  // the first one warms up
+        rows.append(r)
+        print(String(decoding: try JSONEncoder().encode(r), as: UTF8.self))
+    }
+    let (yes, no) = (rows.filter(\.command).map { $0.score! }, rows.filter { !$0.command }.map { $0.score! })
+    let auc = yes.isEmpty || no.isEmpty ? 0 : Double(yes.reduce(0) { n, y in n + no.count { $0 < y } }) / Double(yes.count * no.count)
+    let top = no.max() ?? -.infinity
+    let threshold = yes.filter { $0 > top }.min()
+    ms.sort()
+    FileHandle.standardError.write(Data(String(format: "%d rows (%d commands), AUC %.3f; no false yes at %@: recall %.2f; %.0f ms per score, p90 %.0f\n",
+        rows.count, yes.count, auc, threshold.map { String(format: "%.2f", $0) } ?? "none", Double(yes.count { $0 > top }) / Double(max(yes.count, 1)),
+        ms.isEmpty ? 0 : ms.reduce(0, +) / Double(ms.count), ms.isEmpty ? 0 : ms[Int((Double(ms.count) * 0.9).rounded(.up)) - 1]).utf8))
+    exit(0)
+}
+
 // #182 step 0: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID [--edit-prompt-file F]
 // The edit pass of the replay (scripts/replay.zsh --edits): each history edit (a selection, or a tap-then-hold edit of
 // the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
@@ -731,6 +758,7 @@ if let i = args.firstIndex(of: "--replay") {
         var vadSkipped: Bool?
         var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
         var fired: [String]?
+        var spans: String?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
@@ -767,6 +795,8 @@ if let i = args.firstIndex(of: "--replay") {
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
             if formatOn { (p.formatComplete, p.formatModel) = (MLXProvider.baseComplete, formatModel) }
+            // #182 step 3, shadow: --spans base|adapter scores candidate command phrases; outputs don't change.
+            if let scorer = opt("--spans") { p.spanScore = scorer == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore }
             // Redacted as `ScreenContext.capture` does (#178); older history predates it.
             let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
@@ -821,7 +851,7 @@ if let i = args.firstIndex(of: "--replay") {
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
-                        fired: res.trace.filter(\.fired).map(\.name))
+                        fired: res.trace.filter(\.fired).map(\.name), spans: res.trace.first { $0.name == "spanScore" }?.note)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

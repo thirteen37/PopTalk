@@ -163,3 +163,27 @@ extension Pipeline {
         return Heard(said: said, text: text, tags: tags)
     }
 }
+
+// #182 step 3: is a candidate phrase a command or dictation? A yes/no score on base E2B, per candidate.
+extension Pipeline {
+    /// At or above this, a candidate is a command.
+    /// ponytail: not fitted. `PoptalkBench --span-pairs training/span_pairs.jsonl --score MODEL` prints the threshold
+    /// with no false yes on the invented pairs; set it from that before step 3b acts on a score.
+    public static let spanScoreThreshold = 0.0
+    /// ponytail: at most this many candidates are scored per dictation, to bound the added time.
+    static let maxSpanCandidates = 4
+
+    /// The tags the score is asked about: layout and cancel phrases the prepass left as words.
+    static func spanCandidates(_ heard: Heard) -> [Tag] {
+        Array(heard.tags.filter { !$0.executed && $0.range != nil && $0.kind != .correction }.prefix(maxSpanCandidates))
+    }
+
+    /// The question about the phrase at `span` of `text`, shown between « and ».
+    public static func spanCheck(text: String, span: Range<String.Index>) -> [ChatMessage] {
+        [ChatMessage(role: "system", content: "You check a dictation. A speaker can say a command to the dictation tool in the "
+            + "middle of the text, such as \"new line\", \"question mark\", \"quote\" or \"scratch that\", or can say the same "
+            + "words as part of the text itself. Answer yes or no."),
+         ChatMessage(role: "user", content: "<said>\(text[..<span.lowerBound])«\(text[span])»\(text[span.upperBound...])</said>\n"
+            + "Is the phrase between « and » a command to the dictation tool?")]
+    }
+}

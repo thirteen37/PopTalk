@@ -101,3 +101,51 @@ private func acts(_ s: String) -> [String] {
     }
     #expect(n > 400)
 }
+
+// Step 3, shadow: candidate phrases get a yes/no score; nothing acts on it.
+
+private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
+
+@Test func spanScoreAsksAboutEachCandidateAndChangesNothing() async {
+    func run(_ said: String, score: Double?) async -> (PipelineResult, [String]) {
+        let asked = Asked()
+        var p = Pipeline(complete: { _, m, _, _ in m.last!.content.contains("lunch") ? "Are we on for lunch question mark" : "x" },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "s", editModel: "b")
+        if let score { p.spanScore = { _, m in asked.prompts.append(m.last!.content); return score } }
+        return (await p.run(Request(transcript: said, selection: nil, context: ScreenSnapshot())), asked.prompts)
+    }
+    let said = "Are we on for lunch question mark"
+    let (off, _) = await run(said, score: nil)
+    let (on, prompts) = await run(said, score: 3.25)
+    #expect(prompts == ["<said>Are we on for lunch «question mark»</said>\nIs the phrase between « and » a command to the dictation tool?"])
+    #expect(on.outcome == off.outcome && !off.trace.contains { $0.name == "spanScore" })
+    #expect(on.trace.first { $0.name == "spanScore" } == StageRecord("spanScore", fired: true, note: "question:3.2"))
+    #expect((await run(said, score: -4)).0.trace.first { $0.name == "spanScore" } == StageRecord("spanScore", fired: false, note: "question:-4.0"))
+    // Executed commands, correction cues and plain dictation are not asked about.
+    for plain in ["Thanks for the review, new line, Bob", "Meet at three, no, four.", "The report is done."] {
+        let (r, asked) = await run(plain, score: 9)
+        #expect(asked.isEmpty && !r.trace.contains { $0.name == "spanScore" }, "\(plain)")
+    }
+    #expect((await run("quote one unquote two never mind three period four question mark five full stop", score: 1)).1.count == 4)
+}
+
+/// The invented span pairs: every row's phrase is a table phrase and a candidate in its text.
+@Test func spanPairsAreWellFormed() throws {
+    struct Row: Decodable { var id, text, phrase: String; var command: Bool }
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    var ids: Set<String> = []
+    for file in ["training/span_pairs.jsonl", "training/span_pairs_heldout.jsonl"] {
+        let rows = try String(contentsOf: repo.appendingPathComponent(file), encoding: .utf8).split(separator: "\n")
+            .map { try JSONDecoder().decode(Row.self, from: Data($0.utf8)) }
+        #expect(rows.count >= 40 && rows.filter(\.command).count * 5 >= rows.count * 2, "\(file)")
+        for r in rows {
+            #expect(ids.insert(r.id).inserted, "\(r.id)")
+            #expect(Commands.table.contains { $0.phrase == r.phrase.lowercased() && $0.kind != .correction }, "\(r.id)")
+            // The prepass leaves the row as it is, and the first place the phrase is said is a candidate (the one scored).
+            let h = Pipeline.understand(r.text)
+            #expect(h.text == r.text, "\(r.id)")
+            #expect(Pipeline.spanCandidates(h).contains { $0.range == r.text.range(of: r.phrase, options: .caseInsensitive) }, "\(r.id)")
+        }
+    }
+}
