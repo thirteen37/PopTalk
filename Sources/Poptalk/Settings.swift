@@ -642,8 +642,9 @@ private struct ProfileSheet: View {
             }
             .padding([.horizontal, .bottom])
         }
+        // The form scrolls inside a sheet no taller than a small Settings window; Cancel and Save stay visible.
         .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 320, idealHeight: 560)
         .task(id: draft.bundleID) {
             automatic = nil
             let id = draft.bundleID
