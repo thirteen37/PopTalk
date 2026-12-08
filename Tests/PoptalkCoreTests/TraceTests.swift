@@ -69,3 +69,12 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
     let json = String(decoding: try JSONEncoder().encode(r.trace), as: UTF8.self)
     for word in ["send", "thanks", "Send"] { #expect(!json.contains(word)) }
 }
+
+@Test func formatStepIsInTheTrace() async {
+    // #170: a dictation with a style runs the format step, before the cursor fit; without one it isn't there.
+    var r = Request(transcript: "Send the report by Friday.", selection: nil, context: ScreenSnapshot())
+    #expect(!(await pipeline(reply: "Send the report by Friday.").run(r)).trace.contains { $0.name == "format" })
+    r.format = AppFormatStyle.builtIn[0]
+    let names = (await pipeline(reply: "Send the report by Friday.").run(r)).trace.map(\.name)
+    #expect(names.suffix(2) == ["format", "fitToCursor"])
+}
