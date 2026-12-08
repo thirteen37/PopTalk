@@ -399,7 +399,7 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
 
 @Test func changeOfWordNotInSelectionLeavesItAlone() async {
     let r = await pipeline(reply: edit("correct", "Friday")).run(req("change Monday to Friday", selection: passage))
-    #expect(r.outcome == .nothing)
+    #expect(r.outcome == .error(Pipeline.notFound))  // #176
     #expect(r.modelAction == "correct")
 }
 
@@ -418,13 +418,13 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
 @Test func echoedChangeOfWordNotInSelectionPastesNothing() async {
     let r = await pipeline(reply: edit("edit", "Change Monday to Friday."))
         .run(req("change Monday to Friday", selection: "See you on Tuesday after lunch"))
-    #expect(r.outcome == .nothing)
+    #expect(r.outcome == .error(Pipeline.notFound))
 }
 
 @Test func rewordedEchoOfWordNotInSelectionPastesNothing() async {
     let r = await pipeline(reply: edit("correct", "Change big meeting to lunch."))
         .run(req("change the big meeting to lunch", selection: "See you on Tuesday after lunch"))
-    #expect(r.outcome == .nothing)
+    #expect(r.outcome == .error(Pipeline.notFound))
 }
 
 @Test func echoedShouldBeSplicesTheUtterancesY() async {

@@ -1,0 +1,120 @@
+import Foundation
+
+/// #176: finding the word an edit means by how it sounds. Saying the misheard word ("change X to Y") is often heard
+/// as the word meant, so X comes out as Y ("change sync to sync" over "sink") or as some other spelling.
+extension Pipeline {
+    /// The overlay's message when an edit names a word the selection doesn't have and no span clearly sounds like it.
+    public static let notFound = "Couldn't find which word to change"
+
+    /// A span must score this by `soundSimilarity` to be a target ("send" for "sent" scores 0.75).
+    static let soundSpanMin = 0.75
+    /// A bare correction ("sync", "it should be sync") needs more: there's no "change" to say a word is wrong, and
+    /// inflections score 0.8–0.9 ("shorten" for "shorter").
+    static let bareSpanMin = 0.95
+    /// The target must beat every span elsewhere by this much (`their` vs `there` tie; "Shaun" beats "send" by 0.33).
+    static let soundSpanMargin = 0.2
+
+    /// Consonant skeletons alone are too lenient ("thedate" ≈ "tuesdayat" 0.44): the spellings, raw or folded, must
+    /// score this too. 0.5 when X is heard as Y ("male"/"mail", "bear"/"bare"); when X is a spelling of its own, it is
+    /// the recognizer's spelling of the screen word, so 0.6 ("Tim" isn't "team", 0.5; "their"/"there" 0.6).
+    static let soundSpanSpelled = 0.5, soundSpanSpelledOwn = 0.6
+
+    /// The better of `similarity` on the strings and on their `soundFold`s.
+    static func soundSimilarity(_ a: String, _ b: String) -> Double {
+        max(similarity(a, b), similarity(soundFold(a), soundFold(b)))
+    }
+
+    /// 1 − edit distance / longer length of the strings or their `soundFold`s, without `similarity`'s skeletons.
+    static func spelled(_ a: String, _ b: String) -> Double {
+        [(a, b), (soundFold(a), soundFold(b))].map { a, b in 1 - Double(levenshtein(Array(a), Array(b))) / Double(max(a.count, b.count, 1)) }.max()!
+    }
+
+    /// The run of 1–3 words of `selection`, as written there, that sounds most like `x` (or `y`, when `x` sounds like
+    /// `y`), scoring at least `min` by `soundSimilarity` on letters and digits, lowercased, and the `soundSpanSpelled`
+    /// floor by `spelled`; the same letters spaced differently score 1 ("any way"). Runs that are `x` or `y` word for
+    /// word are left out, and so are pairs too far apart in length (4 × shorter < 3 × longer), shorter than 3, or where
+    /// one starts with the other ("deleted", "delete"). Nil unless it beats every run not overlapping one with the same
+    /// text by `soundSpanMargin`, rivals scored without the floor, and `x` heard as `y` and found as is a full rival:
+    /// a wrong word replaced is worse than none.
+    /// ponytail: spelling, not phonetics; "write" for "right" (0.67) is missed. A phonetic key if history shows it.
+    static func soundSpan(_ x: String, _ y: String, in selection: String, min: Double = soundSpanMin) -> String? {
+        func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        func spoken(_ s: String) -> String { SpeechMetrics.words(s).joined(separator: " ") }
+        let (wx, wy) = (spoken(x), spoken(y))
+        let (sx, sy) = (squash(x), squash(y))
+        let targets = sx == sy || soundSimilarity(sx, sy) < min ? [sx] : [sx, sy]
+        let floor = sx == sy ? soundSpanSpelled : soundSpanSpelledOwn
+        // (as a target, as a rival): a rival needn't pass the `soundSpanSpelled` floor ("sight" still rivals "side").
+        func score(_ text: String) -> (Double, Double) {
+            let (w, s) = (spoken(text), squash(text))
+            // "change there to there" over "their … there": the word heard may be the wrong one ("their" meant).
+            if w == wx, wx == wy { return (0, 1) }
+            guard w != wx, w != wy, s.count >= 3 else { return (0, 0) }
+            return targets.map { t -> (Double, Double) in
+                if s == t { return (1, 1) }  // split or joined: "any way" for "anyway"
+                let (a, b) = s.count < t.count ? (s, t) : (t, s)
+                guard a.count >= 3, 4 * a.count >= 3 * b.count, !b.hasPrefix(a) else { return (0, 0) }
+                let sim = soundSimilarity(s, t)
+                return (spelled(s, t) < floor ? 0 : sim, sim)
+            }.reduce((0, 0)) { (max($0.0, $1.0), max($0.1, $1.1)) }
+        }
+        let ns = selection as NSString
+        let tokens = token.matches(in: selection, range: NSRange(location: 0, length: ns.length)).map(\.range)
+        typealias Run = (range: NSRange, text: String, score: Double, rival: Double, edits: Int)
+        let runs = (1...3).flatMap { n -> [Run] in tokens.count < n ? [] : (0...(tokens.count - n)).map { i -> Run in
+            let range = NSUnionRange(tokens[i], tokens[i + n - 1])
+            let text = ns.substring(with: range)
+            let (score, rival) = score(text)
+            return (range, text, score, rival, levenshtein(Array(squash(text)), Array(targets[0])))
+        } }
+        // Ties at one spot: the closer spelling, then the shorter run.
+        guard let best = runs.max(by: { ($0.score, -$0.edits, -$0.range.length) < ($1.score, -$1.edits, -$1.range.length) }),
+              best.score >= min else { return nil }
+        let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
+        let rival = runs.filter { r in !same.contains { NSIntersectionRange($0, r.range).length > 0 } }.map(\.rival).max() ?? 0
+        return best.score - rival >= soundSpanMargin ? best.text : nil
+    }
+
+    /// Every whole-word match of `x` in `selection`, any case, replaced by `y`, the rest kept byte for byte; nil
+    /// when there's none. `followCase`: a match opening a sentence opens it with `y` capitalized ("Their going" →
+    /// "They're going"; "some I scream" → "some ice cream").
+    static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false) -> String? {
+        let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
+                                            options: .caseInsensitive)
+        let ns = selection as NSString
+        let matches = word.matches(in: selection, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return nil }
+        let upper = y.prefix(1).uppercased() + y.dropFirst()
+        func opens(_ r: NSRange) -> Bool {
+            ns.substring(to: r.location).trimmingCharacters(in: .whitespacesAndNewlines).last.map { ".!?".contains($0) } ?? true
+        }
+        return matches.reversed().reduce(ns) { out, m in
+            out.replacingCharacters(in: m.range, with: followCase && opens(m.range) ? upper : y) as NSString
+        } as String
+    }
+
+    /// #176: "change X to Y" whose X isn't a word of the selection to change (absent, or only already spelled Y),
+    /// with the `soundSpan` of X replaced by Y; nil when it isn't one, X is there, or no span clearly wins.
+    static func changeBySound(_ utterance: String, selection: String) -> String? {
+        guard let said = changeParts(utterance), !said.y.isEmpty,
+              said.x == said.y || replacingWord(said.x, with: said.y, in: selection) == nil,
+              let span = soundSpan(said.x, said.y, in: selection) else { return nil }
+        return replacingWord(span, with: said.y, in: selection, followCase: true)
+    }
+
+    private static let bare = try! NSRegularExpression(pattern: #"^(?:(?:it|that)\s+should\s+(?:be|say|read)\s+(\S+(?:\s+\S+){0,2})|(\S+(?:\s+\S+)?))$"#,
+                                                       options: .caseInsensitive)
+
+    /// #176: a bare correction over a passage ("sync", "it should be sync": 1–2 words, or up to 3 after "it should
+    /// be") that the edit model answered with a short `correct` (`reply`): the passage with the `soundSpan` of the
+    /// reply, at `bareSpanMin`, replaced by it. Nil otherwise, or when the passage isn't 3+ words longer.
+    static func bareCorrection(_ reply: String, utterance: String, selection: String) -> String? {
+        let said = trimmedSpan(utterance), y = trimmedSpan(reply)
+        guard changeParts(utterance) == nil,
+              bare.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) != nil,
+              !y.isEmpty, SpeechMetrics.words(y).count <= 3,
+              SpeechMetrics.words(selection).count >= SpeechMetrics.words(y).count + 3,
+              let span = soundSpan(y, y, in: selection, min: bareSpanMin) else { return nil }
+        return replacingWord(span, with: y, in: selection, followCase: true)
+    }
+}
