@@ -128,6 +128,8 @@ The spoken commands and cues are one table, `Commands.table` (`Commands.swift`):
 
 **Cancels left to the model (#182 step 4, shadow).** "never mind", "forget that" and "forget it" stay words in the prepass: said to the reader ("Never mind, I found it") they are the message, and code that took one for a command would delete a sentence. The cleanup model decides, as before. Two records show how that goes on real use: `commandCue` now has a verdict for cancel phrases too, and `cancelShadow` says whether the reply kept or dropped a cancel phrase the prepass left (`cancelShadow:kept` / `cancelShadow:dropped` in the replay's fired table).
 
+**The selection as a target (#182 step 5, shadow).** Words said over a selection are either its new text or an instruction about it; today only the edit model tells them apart. `Pipeline.editIntent` reads the utterance without the model: `instruction` when it opens with an edit verb ("make this …", "can you fix …"), names a change ("X should be Y"), spells a word or ends in "please"; `dictation` when it has none of those and four words or more; `unclear` when shorter (a new title or a bare correction). After the edit model answers, the trace records `targetShadow` with the reading and the model's action (`dictation:replace`, `instruction:edit`, ...), and `scripts/replay.zsh --edits` counts each pair. Nothing acts on it yet. Step 5b would send a `dictation` reading through the dictation stages instead of the edit model, so the count that matters is `dictation:` with any action but `replace`: an instruction that would be pasted over the selection.
+
 `scripts/replay.zsh` prints a table of how many dictations each rule fired in, and has two more modes, both counts only:
 
 ```sh

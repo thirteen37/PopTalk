@@ -748,7 +748,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
             case .error: ("error", "Error", "")
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
-                        fired: res.trace.filter(\.fired).map(\.name), seconds: Date().timeIntervalSince(t))
+                        fired: res.trace.filter { $0.fired || $0.name == "targetShadow" }.map { $0.name == "targetShadow" ? "targetShadow:" + ($0.note ?? "") : $0.name },
+                        seconds: Date().timeIntervalSince(t))
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }

@@ -323,6 +323,9 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
         mark("editModel", true, seconds: Date().timeIntervalSince(called), note: edit.action.rawValue)
+        // #182 step 5, shadow: would the words have been read as new text for the selection without the model?
+        let intent = Self.editIntent(transcript)
+        mark("targetShadow", intent == .dictation, note: "\(intent.rawValue):\(edit.action.rawValue)")
         edit.text = Self.unescape(edit.text)  // #145: the selection went in escaped
 
         // A bare phrase over a selection replaces it; models sometimes pick insert anyway.
