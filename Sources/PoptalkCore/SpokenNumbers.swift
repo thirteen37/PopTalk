@@ -155,6 +155,35 @@ extension Pipeline {
         #"(?i)\b(zero|one|two|three|four|five|six|seven|eight|nine)(?=[,;]?\s+(?:(?:"# + correctionCues + #")[,;]?\s+)+[-$]?\d)"#,
         as: (Substring, Substring).self)
 
+    /// #182 step 8: units a speaker swaps for another of the same kind, by kind.
+    static let unitKinds: [[String]] = [
+        ["second", "minute", "hour", "day", "week", "month", "year"],
+        ["gram", "kilo", "kilogram", "ounce", "pound", "ton"],
+        ["millimeter", "centimeter", "meter", "kilometer", "inch", "inches", "foot", "feet", "yard", "mile"],
+        ["milliliter", "liter", "teaspoon", "tablespoon", "cup", "pint", "gallon"],
+        ["cent", "dollar", "euro"],
+        ["kilobyte", "megabyte", "gigabyte", "terabyte"],
+    ]
+    private static let unitKind: [String: Int] = Dictionary(
+        unitKinds.enumerated().flatMap { k, names in names.flatMap { [($0, k), ($0 + "s", k)] } }, uniquingKeysWith: { a, _ in a })
+
+    /// The `correctedUnit` prepass step (#182 step 8), after `correctedSmall`; Verbatim skips it. A number and a
+    /// unit corrected to another unit of the same kind keep the number: "6 days, no, months" → "6 months" (the model
+    /// tends to write "months" alone, or keep both). Only the cues that can't be read another way: "no" with a
+    /// pause after it, "no wait", "I mean(t)", "sorry", "make that". A second number ("6 days, no, 8 months"), a
+    /// unit of another kind and "actually" / "rather" are left to the model.
+    public static func correctUnits(_ s: String) -> String {
+        s.replacing(correctedUnit) { m in
+            guard let a = unitKind[m.2.lowercased()], a == unitKind[m.3.lowercased()], m.2.lowercased() != m.3.lowercased() else { return String(m.0) }
+            return String(m.1 + m.3)
+        }
+    }
+
+    nonisolated(unsafe) private static let correctedUnit = try! Regex(
+        #"(?i)(\b(?:\d[\d.,]*|"# + number.keys.sorted().joined(separator: "|") + #")\s+)([a-z]+)[.,;]?\s+"#
+            + #"(?:no,|no,?\s+wait,?|i\s+meant?,?|sorry,?|make\s+that,?)\s+([a-z]+)\b"#,
+        as: (Substring, Substring, Substring, Substring).self)
+
     /// A number word `spokenNumbers` reads ("twelve", "ninety", "thousand", "third"), lowercased.
     static func isNumberWord(_ w: some StringProtocol) -> Bool { number[String(w)] != nil }
 

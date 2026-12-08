@@ -23,6 +23,7 @@ Pipeline keeps three named, ordered lists. Each step has a name, so the bench an
 | `spokenCancel` | "scratch that" / "delete that" as its own unit | Drops the sentence before it and the command. With no sentence before it in this dictation, it stays literal. If everything is cancelled, nothing is inserted. | #98 |
 | `spokenNumbers` | Number words | Writes digits where they're unambiguous: "twenty five percent" → 25%, "three thirty pm" → 3:30 PM, "one hundred and five" → 105. Zero to nine stay words in prose. | #59 |
 | `correctedSmall` | A small spoken number corrected to another ("three, no, four") | Keeps the second number and drops the first and the cue, for the cues the v7 training data knew (`Pipeline.correctionCues`). | #106 |
+| `correctedUnit` | A number and a unit corrected to another unit of the same kind ("6 days, no, months", "20 seconds, I mean minutes") | Keeps the number with the second unit: "6 months". Cues: "no" with a pause after it, "no wait", "I mean(t)", "sorry", "make that". A second number, a unit of another kind, "actually" and "rather" are left to the model. Verbatim skips it. | #182 |
 
 ### Repairs
 

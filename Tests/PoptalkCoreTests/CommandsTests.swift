@@ -43,7 +43,8 @@ private func acts(_ s: String) -> [String] {
     #expect(acts("Are we on for lunch question mark").isEmpty)
     #expect(acts("Book it for Tuesday. Scratch that. Book it for Friday.") == ["cancel"])
     #expect(acts("Never mind, I found it.") == ["?cancel"])
-    #expect(acts("It will take 6 days, no, months.") == ["?correction"])
+    #expect(acts("It will take 6 days, no, months.") == ["correction"])  // step 8 executes it
+    #expect(acts("Book it for Tuesday, no, Friday.") == ["?correction"])
     #expect(acts("The report is done.").isEmpty)
     let h = Pipeline.understand("Thanks for the review, new line, Bob")
     #expect(h.text == "Thanks for the review,\nBob" && h.tags[0].range.map { String(h.text[$0]) } == "\n")

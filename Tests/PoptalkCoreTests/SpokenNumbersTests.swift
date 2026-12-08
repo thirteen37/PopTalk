@@ -222,3 +222,36 @@ func amBeforeIStaysAVerb(_ said: String) {
 func spokenTimesStillBecomeDigits(_ said: String, _ written: String) {
     #expect(n(said) == written)
 }
+
+// #182 step 8: a unit corrected to another of its kind keeps the number ("6 days, no, months" is 6 months).
+@Test(arguments: [
+    ("It will take 6 days, no, months to rebuild the fence.", "It will take 6 months to rebuild the fence."),
+    ("The renovation will take 12 weeks, no, months.", "The renovation will take 12 months."),
+    ("The sauce needs to simmer for 20 seconds, I mean minutes.", "The sauce needs to simmer for 20 minutes."),
+    ("We ordered 15 grams, sorry, kilos of flour for the bake sale.", "We ordered 15 kilos of flour for the bake sale."),
+    ("The trail is nine miles. No, kilometers long.", "The trail is nine kilometers long."),
+    ("Give it 2 hours no wait days", "Give it 2 days"),
+    ("It weighs 1.5 pounds, make that kilos.", "It weighs 1.5 kilos."),
+])
+func correctedUnitKeepsTheNumber(_ said: String, _ written: String) {
+    #expect(Pipeline.correctUnits(said) == written)
+}
+
+@Test(arguments: [
+    "We have 3 weeks, no days off, and a deadline.",   // "no" without its own pause negates what follows
+    "It takes 20 minutes, actually hours if you count traffic.",  // a weak cue: left to the model
+    "I waited 6 days, not months.",
+    "She ran 5 miles, no, minutes after lunch.",  // not the same kind of unit
+    "It took 6 days, no, 8 months.",  // a number of its own: the model's kind of correction
+    "Wait a few days, no, months.",  // no number to keep
+    "It lasted 6 days, no, days.",
+])
+func otherUnitPhrasesStay(_ said: String) {
+    #expect(Pipeline.correctUnits(said) == said)
+}
+
+@Test func verbatimKeepsAUnitCorrection() {
+    let said = "It will take 6 days, no, months to rebuild the fence."
+    #expect(Pipeline.dictationPrepass(said, cleanup: .verbatim) == said)
+    #expect(Pipeline.dictationPrepass("It will take twelve weeks, no, months.") == "It will take 12 months.")
+}

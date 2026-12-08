@@ -483,9 +483,10 @@ extension Pipeline {
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
         ("correctedSmall", correctSmallNumbers),  // #106
+        ("correctedUnit", correctUnits),  // #182 step 8
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
-    static let selfCorrections: Set = ["spokenCancel", "correctedSmall"]
+    static let selfCorrections: Set = ["spokenCancel", "correctedSmall", "correctedUnit"]
     public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String) -> String)] = [
         ("stripChatter", { out, _ in stripChatter(out) }),
         ("restoreMarks", { restoreMarks($0, transcript: $1) }),
