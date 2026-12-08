@@ -199,6 +199,42 @@ if args.contains("--warmup-probe") {
     exit(0)
 }
 
+// The format adapter swap's check (#170): one format case --calls times with DIR's adapter swapped in on the cleanup
+// model (DIR `base`: its LoRA off), printing the median seconds of the first and last 10 calls (a swap that leaves
+// anything behind shows as growth) and whether every reply was the same; around them, a dictation's cleanup run twice
+// before (cold, then warm prefix cache) and once after, which must give the warm run's output byte for byte. Exits 1
+// on a changed cleanup output or format reply, or the last 10 calls 20% slower than the first. Run with no other GPU job.
+//   PoptalkBench --format-swap-check DIR|base [--calls 50] [--case f-e-meeting-notes] [--dictation d-long-name-before-cursor]
+if let dir = opt("--format-swap-check") {
+    do {
+        let model = opt("--cleanup-model") ?? ModelSettings.fineTune
+        let call = dir == "base" ? MLXProvider.baseComplete : MLXProvider.formatComplete(adapter: URL(fileURLWithPath: dir))
+        let id = opt("--dictation") ?? "d-long-name-before-cursor", fid = opt("--case") ?? "f-e-meeting-notes"
+        guard let d = try BenchCase.load(jsonl: String(contentsOfFile: "bench/cases.jsonl", encoding: .utf8)).first(where: { $0.id == id }),
+              let f = try FormatCase.load(jsonl: String(contentsOfFile: "bench/format-cases.jsonl", encoding: .utf8)).first(where: { $0.id == fid })
+        else { fail("no case \(id) or \(fid)") }
+        let pipeline = Pipeline(complete: try await MLXProvider.make(preload: [model]).0,
+                                vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-fsc-\(UUID()).json")),
+                                cleanupModel: model, editModel: model)
+        let cold = "\(await pipeline.run(d.request).outcome)", warm = "\(await pipeline.run(d.request).outcome)"
+        var seconds: [Double] = [], replies = Set<String>()
+        for _ in 0..<(opt("--calls").flatMap(Int.init) ?? 50) {
+            let (_, run) = await Pipeline.format(f.input, style: f.formatStyle, keep: f.keep ?? [], model: model, call: call, minWords: 0)
+            seconds.append(run?.seconds ?? .nan)
+            replies.insert(run?.reply ?? "<none>")
+        }
+        let after = "\(await pipeline.run(d.request).outcome)"
+        func median(_ xs: ArraySlice<Double>) -> Double { xs.sorted()[xs.count / 2] }
+        let (first, last) = (median(seconds.prefix(10)), median(seconds.suffix(10)))
+        print(String(format: "%@ on %@, %d calls of %@: first 10 median %.0f ms, last 10 %.0f ms (x%.2f); all: %@", dir, model,
+                     seconds.count, fid, first * 1000, last * 1000, last / first, seconds.map { String(format: "%.0f", $0 * 1000) }.joined(separator: " ")))
+        print("format replies: \(replies.count == 1 ? "all the same" : "\(replies.count) different")")
+        print("cleanup: cold and warm \(cold == warm ? "same" : "DIFFER"); after the format calls \(after == warm ? "same as warm" : "CHANGED")")
+        if after != warm || replies.count != 1 || last > first * 1.2 { exit(1) }
+    } catch { fail(error) }
+    exit(0)
+}
+
 // Two adapters on one base (#156), as an adapter per cleanup level would run; B may be a copy of A. Loads and warms
 // A as the app does, then B's weights beside it, printing footprint and system-wide wired memory (compare the steps'
 // deltas) at each step; then --rounds rounds of a dictation with B made active, with A made active, and with A again
