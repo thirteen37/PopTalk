@@ -94,8 +94,6 @@ public struct Pipeline: Sendable {
     public var termScore: TermScore?
     /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): MLX only; nil skips it.
     public var fidelityScore: YesNoScore?
-    /// #182 step 3, shadow: scores each candidate command phrase (`spanCheck`); the trace keeps the scores.
-    public var spanScore: YesNoScore?
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
     /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
@@ -165,21 +163,18 @@ public struct Pipeline: Sendable {
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
             let verbatim = r.cleanup == .verbatim
             let level = levels || verbatim ? r.cleanup : .clean
+            // #182 step 3: how each layout phrase said reads (`Commands.cue`), whether or not a step executes it.
+            let cues = Commands.found(in: recased).filter { $0.command.kind == .layout }
+                .map { ($0.command.act, Commands.cue(in: recased, at: $0.range, kind: .layout)) }
+            if !cues.isEmpty {
+                mark("commandCue", cues.contains { $0.1 == .command }, note: cues.map { "\($0.0.rawValue):\($0.1.rawValue)" }.joined(separator: ","))
+            }
             let heard = Self.understand(recased, off: off, cleanup: level) { mark($0, $1) }
             let transcript = heard.text
             mark("commandTags", !heard.tags.isEmpty, note: heard.tags.isEmpty ? nil : Command.Kind.allCases.compactMap { k in
                 let n = heard.tags.filter { $0.kind == k }.count
                 return n == 0 ? nil : "\(k.rawValue):\(n)"
             }.joined(separator: ","))
-            if let spanScore, case let candidates = Self.spanCandidates(heard), !candidates.isEmpty {
-                let start = Date()
-                var scored: [(act: Command.Act, score: Double)] = []
-                for tag in candidates {
-                    if let s = try? await spanScore(cleanupModel, Self.spanCheck(text: transcript, span: tag.range!)) { scored.append((tag.act, s)) }
-                }
-                mark("spanScore", scored.contains { $0.score >= Self.spanScoreThreshold }, seconds: Date().timeIntervalSince(start),
-                     note: scored.map { "\($0.act.rawValue):" + String(format: "%.1f", $0.score) }.joined(separator: ","))
-            }
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
             func fit(_ s: String) -> String {
@@ -469,6 +464,7 @@ extension Pipeline {
     /// the reply a raw fallback, its name the `rejectedBy`. `DictationFeatures.guardsOff` turns steps off by name.
     public static let prepass: [(name: String, run: @Sendable (String) -> String)] = [
         ("spokenFormatting", spokenFormatting),  // #48
+        ("spokenMarks", spokenMarks),  // #182 step 3b
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
         ("correctedSmall", correctSmallNumbers),  // #106

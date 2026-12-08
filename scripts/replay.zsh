@@ -2,7 +2,7 @@
 # Ship check for prompt, model and guard changes: replays real history dictations through Pipeline
 # (`PoptalkBench --replay`) for each config, back to back, and prints counts only. Run outside the sandbox.
 # Usage: scripts/replay.zsh [--model ID] [--timeout S] [--subset REGEX] [--guards -NAME,...] [--skip-gate on|off]
-#          [--fidelity on|shadow|off] [--format on|off] [--history FILE]... [--words] [--spans base|adapter] [--edits | --commands] [CONFIG ...]
+#          [--fidelity on|shadow|off] [--format on|off] [--history FILE]... [--words] [--edits | --commands] [CONFIG ...]
 #   CONFIG: `current` (the built prompt; the default) or a dictation system prompt file (--dictation-prompt-file).
 #   --model defaults to the shipped E2B v7 fine-tune, --timeout to the app's 4 s; --history to this Mac's file plus every Mac's synced file.
 #   --subset adds rows for dictations whose transcript matches REGEX (jq regex, case-insensitive).
@@ -35,8 +35,10 @@
 #   mean/p50/p90  seconds per dictation
 # After the columns, when outputs carry `fired` (#182): a table of how many dictations each named rule
 #   (`Pipeline.rules`) changed or decided something in, per config.
-#   --spans base|adapter (#182 step 3, shadow) scores each candidate command phrase the prepass left as words and
-#     prints, per command act, how many were scored and how many scored at or above 0, 2 and 4. Outputs don't change.
+#   A CONFIG `off:NAME[,NAME]` (#182) is `current` with those guards off (PoptalkBench --guards), in place of
+#     --guards: `replay.zsh off:spokenMarks current` shows in `diff` what the step changes.
+#   After the fired table, a cue table (#182 step 3): per layout command said ("question mark", "new line", ...), how
+#     many times it read as a command, unclear or a mention.
 #   --edits (#182) replays history edits instead (a selection, or a tap-then-hold edit of the last insert), with
 #     CONFIG `current` or an edit system prompt file. Columns: shortcut (answered in code: literally, spelledWord,
 #     replaceWith), model (the edit model's reply parsed), replaced / corrected / edited / inserted (the outcome),
@@ -109,19 +111,18 @@ fired() {
     | @tsv' --args $names | column -t -s $'\t'
 }
 
-# The span score table (#182 step 3), for configs run with --spans: per command act, how many candidate phrases were
-# scored, how many at or above 0, 2 and 4, and the median score. Shadow: no output depends on it.
-spans() {
+# The cue table (#182 step 3): per layout command said, how many times it read as a command, a mention or unclear
+# (`Commands.cue`), whether or not a prepass step then executed it.
+cues() {
   local -a names=(${@[1,$# / 2]}) outs=(${@[$# / 2 + 1,-1]})
-  jq -se 'any(.[]; .spans != null)' $outs > /dev/null 2>&1 || return 0
+  jq -se 'any(.[]; .cues != null)' $outs > /dev/null 2>&1 || return 0
   integer k
   print
-  { print "config\tact\tscored\t>=0\t>=2\t>=4\tmedian"
+  { print "config\tact\tsaid\tcommand\tunclear\tmention"
     for k in {1..$#outs}; do jq -sr --arg name $names[$k] '
-      [.[] | .spans // empty | split(",")[] | select(. != "") | split(":") | {act: .[0], s: (.[1] | tonumber)}]
-      | group_by(.act)[] | (map(.s) | sort) as $s
-      | [$name, .[0].act, length, ($s | map(select(. >= 0)) | length), ($s | map(select(. >= 2)) | length),
-         ($s | map(select(. >= 4)) | length), $s[(length - 1) / 2 | floor]] | @tsv' $outs[$k]; done
+      [.[] | .cues // empty | split(",")[] | select(. != "") | split(":") | {act: .[0], cue: .[1]}]
+      | group_by(.act)[] | . as $g
+      | [$name, .[0].act, length] + [("command", "unclear", "mention") as $c | $g | map(select(.cue == $c)) | length] | @tsv' $outs[$k]; done
   } | column -t -s $'\t'
 }
 
@@ -182,7 +183,7 @@ counts() {
   fidelity $names $@
   formats $names $@
   fired $names $@
-  spans $names $@
+  cues $names $@
 }
 
 # The format step's table (#170), for configs whose outputs carry `format` (--format on).
@@ -238,7 +239,7 @@ if [[ ${1:-} == counts ]]; then
   names=(${@[2,-1]:t}); counts "$@"; exit
 fi
 
-zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount -spans:=spans || exit 1
+zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount || exit 1
 model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
@@ -251,8 +252,8 @@ files=(${^${hist:#--history}}(:A))
 (( $#files )) || { print -u2 "No history files found."; exit 1 }
 configs=()
 for c in ${@:-current}; do
-  [[ $c == current || -r $c ]] || { print -u2 "Can't read prompt file $c"; exit 1 }
-  if [[ $c == current ]]; then configs+=(""); else configs+=(${c:A}); fi
+  [[ $c == current || $c == off:* || -r $c ]] || { print -u2 "Can't read prompt file $c"; exit 1 }
+  if [[ $c == current || $c == off:* ]]; then configs+=(""); else configs+=(${c:A}); fi
   names+=${c:t}
 done
 
@@ -284,7 +285,8 @@ for c in "${configs[@]}"; do
   scripts/wait-idle.zsh
   outs+=$dir/out-$#outs.jsonl
   print "== ${names[$#outs]}"
-  .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid $fmt $spans \
+  off=""; [[ ${names[$#outs]} == off:* ]] && off=${names[$#outs]#off:}
+  .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid $fmt ${off:+--guards} ${off:+-${off//,/,-}} \
     ${c:+--dictation-prompt-file} $c
 done
 counts $dir/in.jsonl $outs

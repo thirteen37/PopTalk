@@ -311,7 +311,7 @@ public enum MLXProvider {
     /// log P(`yes`) − log P(`no`) at the first reply token, on the base model; the two are any one-token replies
     /// ("A" and "B"), each in its spellings with and without a leading space.
     public static func baseChoiceScore(_ model: String, _ messages: [ChatMessage], _ yes: String, _ no: String) async throws -> Double {
-        let (container, _, _, gate, _) = try await models.container(model)
+        let (container, _, _, gate, _, _) = try await models.container(model)
         let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
         let start = Date()
         let score = try await gate.exclusive {

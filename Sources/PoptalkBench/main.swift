@@ -788,7 +788,7 @@ if let i = args.firstIndex(of: "--replay") {
         var vadSkipped: Bool?
         var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
         var fired: [String]?
-        var spans: String?
+        var cues: String?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
@@ -825,8 +825,6 @@ if let i = args.firstIndex(of: "--replay") {
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
             if formatOn { (p.formatComplete, p.formatModel) = (MLXProvider.baseComplete, formatModel) }
-            // #182 step 3, shadow: --spans base|adapter scores candidate command phrases; outputs don't change.
-            if let scorer = opt("--spans") { p.spanScore = scorer == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore }
             // Redacted as `ScreenContext.capture` does (#178); older history predates it.
             let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
@@ -881,7 +879,7 @@ if let i = args.firstIndex(of: "--replay") {
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
-                        fired: res.trace.filter(\.fired).map(\.name), spans: res.trace.first { $0.name == "spanScore" }?.note)
+                        fired: res.trace.filter(\.fired).map(\.name), cues: res.trace.first { $0.name == "commandCue" }?.note)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

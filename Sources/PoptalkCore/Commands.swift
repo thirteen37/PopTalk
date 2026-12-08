@@ -17,13 +17,15 @@ public struct Command: Equatable, Sendable {
     public var phrase: String
     public var kind: Kind
     public var act: Act
-    /// The prepass executes it in code today (as its own punctuated unit); otherwise the cleanup model is left to.
+    /// The prepass executes it in code, where it reads as a command; otherwise the cleanup model is left to.
     public var executed: Bool
     /// A correction cue the v7 training data's prepass knew (`Pipeline.correctionCues`, #106, #150).
     public var trained = false
+    /// Also an everyday noun that ends sentences ("in third period"): `spokenMarks` wants a pause before it.
+    public var needsPause = false
 
-    init(_ phrase: String, _ kind: Kind, _ act: Act, executed: Bool = false, trained: Bool = false) {
-        (self.phrase, self.kind, self.act, self.executed, self.trained) = (phrase, kind, act, executed, trained)
+    init(_ phrase: String, _ kind: Kind, _ act: Act, executed: Bool = false, trained: Bool = false, needsPause: Bool = false) {
+        (self.phrase, self.kind, self.act, self.executed, self.trained, self.needsPause) = (phrase, kind, act, executed, trained, needsPause)
     }
 }
 
@@ -38,11 +40,11 @@ public enum Commands {
         Command("open parenthesis", .layout, .parenOpen, executed: true),
         Command("close paren", .layout, .parenClose, executed: true),
         Command("close parenthesis", .layout, .parenClose, executed: true),
-        Command("question mark", .layout, .question),
-        Command("exclamation mark", .layout, .exclamation),
-        Command("exclamation point", .layout, .exclamation),
-        Command("period", .layout, .period),
-        Command("full stop", .layout, .period),
+        Command("question mark", .layout, .question, executed: true),
+        Command("exclamation mark", .layout, .exclamation, executed: true),
+        Command("exclamation point", .layout, .exclamation, executed: true),
+        Command("period", .layout, .period, executed: true, needsPause: true),
+        Command("full stop", .layout, .period, executed: true, needsPause: true),
         Command("scratch that", .cancel, .cancel, executed: true),
         Command("delete that", .cancel, .cancel, executed: true),
         Command("never mind", .cancel, .cancel),
@@ -103,8 +105,8 @@ public enum Commands {
             _ = Pipeline.dictationPrepass(heard) { name, changed in if changed { steps.insert(name) } }
             for kind in Set(found.map(\.kind)) {
                 c.withPhrase[kind, default: 0] += 1
-                let step = kind == .layout ? "spokenFormatting" : kind == .cancel ? "spokenCancel" : "correctedSmall"
-                if steps.contains(step) { c.executed[kind, default: 0] += 1 }
+                let by = kind == .layout ? ["spokenFormatting", "spokenMarks"] : kind == .cancel ? ["spokenCancel"] : ["correctedSmall"]
+                if !steps.isDisjoint(with: by) { c.executed[kind, default: 0] += 1 }
             }
             for phrase in Set(found.map(\.phrase)) { c.perPhrase[phrase, default: 0] += 1 }
         }
@@ -165,6 +167,8 @@ extension Pipeline {
 }
 
 // #182 step 3: is a candidate phrase a command or dictation? A yes/no score on base E2B, per candidate.
+// Measured and not used: AUC 0.53 on the fit pairs (0.81 for the best of three other wordings, no recall at no false
+// yes), against `Commands.cue`'s. Only `PoptalkBench --span-pairs --score` calls it.
 extension Pipeline {
     /// At or above this, a candidate is a command.
     /// ponytail: not fitted. `PoptalkBench --span-pairs training/span_pairs.jsonl --score MODEL` prints the threshold
@@ -286,5 +290,36 @@ extension Pipeline {
             return ([ChatMessage(role: "user", content: "A speaker dictated this to a dictation tool:\n<said>\(text)</said>\n"
                 + "Which text does the speaker want typed?\nA: \(done)\nB: \(text)\nAnswer A or B.")], "A", "B")
         }
+    }
+}
+
+// #182 step 3b: the layout commands the cue reads as commands, executed.
+extension Pipeline {
+    static func pausesBefore(_ text: String, _ at: String.Index) -> Bool {
+        text[..<at].last { !" \t".contains($0) }.map { ".,;:!?\n".contains($0) } == true
+    }
+
+    /// "question mark", "exclamation mark" / "point", "period", "full stop", "new line" and "new paragraph" where
+    /// `Commands.cue` reads a command: the dictation ends there, a pause is beside it, or a capitalized word follows,
+    /// and no determiner or verb governs it ("put a question mark after it" stays). "period" and "full stop" also
+    /// need a pause before them. An end mark goes on the word before, with the marks around it dropped ("lunch,
+    /// question mark" → "lunch?"); a break keeps the mark before it. The next letter is capitalized.
+    /// `spokenFormatting` has already taken the fully punctuated "new line"; an unclear phrase stays words.
+    public static func spokenMarks(_ s: String) -> String {
+        var out = s
+        for (range, c) in Commands.found(in: s).reversed() {
+            let breaks = c.act == .line || c.act == .paragraph
+            guard c.kind == .layout, breaks || [.question, .exclamation, .period].contains(c.act),
+                  Commands.cue(in: s, at: range, kind: .layout) == .command, !c.needsPause || pausesBefore(s, range.lowerBound) else { continue }
+            var (lo, hi) = (range.lowerBound, range.upperBound)
+            while lo > s.startIndex, case let p = s[s.index(before: lo)], " \t".contains(p) || (!breaks && ".,;:!?".contains(p)) { lo = s.index(before: lo) }
+            while hi < s.endIndex, " \t.,;:!?".contains(s[hi]) { hi = s.index(after: hi) }
+            guard lo > s.startIndex else { continue }
+            // `out` is unchanged up to `hi`: later phrases were replaced first.
+            let rest = out[hi...]
+            let next = rest.prefix(1).uppercased() + rest.dropFirst()
+            out = s[..<lo] + (breaks ? c.act.mark : String(c.act.mark.prefix(1)) + (rest.isEmpty || rest.first == "\n" ? "" : " ")) + next
+        }
+        return out
     }
 }

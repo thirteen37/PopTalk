@@ -16,7 +16,7 @@ import Testing
     let c = Commands.census([
         "Thanks for the review, new line, Bob",          // layout, executed
         "Draw a new line on the chart.",                 // layout said, not executed
-        "Are we on for lunch question mark",             // layout said, not executed
+        "Are we on for lunch question mark",             // layout, executed (step 3b)
         "Book it for Tuesday. Scratch that. Book it for Friday.",  // cancel, executed
         "Never mind, I found it.",                       // cancel said, not executed
         "Meet at three, no, four.",                      // correction said
@@ -24,7 +24,7 @@ import Testing
     ])
     #expect(c.dictations == 7)
     #expect(c.withPhrase == [.layout: 3, .cancel: 2, .correction: 1])
-    #expect(c.executed == [.layout: 1, .cancel: 1])
+    #expect(c.executed == [.layout: 2, .cancel: 1])
     #expect(c.perPhrase == ["new line": 2, "question mark": 1, "scratch that": 1, "never mind": 1, "no": 1])
 }
 
@@ -39,7 +39,8 @@ private func acts(_ s: String) -> [String] {
     #expect(acts("Hi team, new paragraph, the build is green.") == ["paragraph"])
     #expect(acts("She said quote see you soon unquote and left") == ["quoteOpen", "quoteClose"])
     #expect(acts("Draw a new line on the chart.") == ["?line"])
-    #expect(acts("Are we on for lunch question mark") == ["?question"])
+    #expect(acts("Is it open on Mondays question mark I want a cake") == ["?question"])
+    #expect(acts("Are we on for lunch question mark").isEmpty)
     #expect(acts("Book it for Tuesday. Scratch that. Book it for Friday.") == ["cancel"])
     #expect(acts("Never mind, I found it.") == ["?cancel"])
     #expect(acts("It will take 6 days, no, months.") == ["?correction"])
@@ -59,6 +60,9 @@ private func acts(_ s: String) -> [String] {
         case .parenOpen: ("the plan \(c.phrase) see below close paren", "the plan (see below)")
         case .parenClose: ("the plan open paren see below \(c.phrase)", "the plan (see below)")
         case .cancel: ("Book it for Tuesday. \(c.phrase). Book it for Friday.", "Book it for Friday.")
+        case .question: ("Is the gate open, \(c.phrase)", "Is the gate open?")
+        case .exclamation: ("The gate is open, \(c.phrase)", "The gate is open!")
+        case .period: ("The gate is open, \(c.phrase)", "The gate is open.")
         default: ("", "unexpected")
         }
         #expect(Pipeline.dictationPrepass(said) == want, "\(c.phrase)")
@@ -102,33 +106,61 @@ private func acts(_ s: String) -> [String] {
     #expect(n > 400)
 }
 
-// Step 3, shadow: candidate phrases get a yes/no score; nothing acts on it.
+// Step 3b: the layout commands the cue reads as commands are executed; the rest stay words.
+
+@Test(arguments: [
+    ("Are we still on for the hike on Sunday, question mark", "Are we still on for the hike on Sunday?"),
+    ("Did the plumber say when he can come back question mark", "Did the plumber say when he can come back?"),
+    ("Is it open, question mark, because I need to order a cake.", "Is it open? Because I need to order a cake."),
+    ("Is it open question mark. i want to order a cake.", "Is it open? I want to order a cake."),
+    ("That is fantastic news exclamation mark", "That is fantastic news!"),
+    ("What a great goal exclamation point Sam scored from there", "What a great goal! Sam scored from there"),
+    ("The parcel arrived, period. I will open it tonight", "The parcel arrived. I will open it tonight"),
+    ("Please water the plants, full stop", "Please water the plants."),
+    ("Thanks for the quick review new line Bob", "Thanks for the quick review\nBob"),
+    ("That covers the budget. New paragraph next is the schedule", "That covers the budget.\n\nNext is the schedule"),
+    // Unclear or a mention: words, as before.
+    ("Is the bakery open on Mondays question mark I want to order a cake.", "Is the bakery open on Mondays question mark I want to order a cake."),
+    ("Put a question mark after the second heading.", "Put a question mark after the second heading."),
+    ("There is still a big question mark over the venue.", "There is still a big question mark over the venue."),
+    ("We have maths in third period", "We have maths in third period"),
+    ("The parcel arrived this morning period I will open it", "The parcel arrived this morning period I will open it"),
+    ("The shop has a new line of winter coats.", "The shop has a new line of winter coats."),
+    ("Hi team new paragraph the build is green", "Hi team new paragraph the build is green"),
+    ("Question mark", "Question mark"),
+    // Cancels are never executed from a cue.
+    ("Let's meet at the station, never mind, let's meet at the cafe", "Let's meet at the station, never mind, let's meet at the cafe"),
+])
+func spokenMarksExecutesWhatReadsAsACommand(said: String, want: String) {
+    #expect(Pipeline.spokenMarks(said) == want)
+    #expect(Pipeline.dictationPrepass(said) == want)
+}
+
+@Test func commandCueIsTracedAndTheStepTurnsOff() async {
+    func run(_ said: String, off: Set<String> = []) async -> (sent: String, trace: [StageRecord]) {
+        let sent = Asked()
+        var features = DictationFeatures()
+        features.guardsOff = off
+        let p = Pipeline(complete: { _, m, _, _ in sent.prompts.append(m.last!.content); return "x" },
+                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                         cleanupModel: "s", editModel: "b", features: features)
+        let r = await p.run(Request(transcript: said, selection: nil, context: ScreenSnapshot()))
+        return (sent.prompts.last ?? "", r.trace)
+    }
+    let said = "Are we on for lunch on Sunday question mark"
+    let on = await run(said)
+    #expect(on.sent.contains("<transcript>Are we on for lunch on Sunday?</transcript>"))
+    #expect(on.trace.first { $0.name == "commandCue" } == StageRecord("commandCue", fired: true, note: "question:command"))
+    #expect(on.trace.first { $0.name == "spokenMarks" }?.fired == true)
+    let off = await run(said, off: ["spokenMarks"])
+    #expect(off.sent.contains("<transcript>Are we on for lunch on Sunday question mark</transcript>"))
+    #expect(off.trace.first { $0.name == "commandCue" }?.note == "question:command")
+    #expect((await run("Put a question mark after it and draw a new line under it.")).trace.first { $0.name == "commandCue" }
+            == StageRecord("commandCue", fired: false, note: "question:mention,line:mention"))
+    #expect(!(await run("The report is done and ready to send.")).trace.contains { $0.name == "commandCue" })
+}
 
 private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
-
-@Test func spanScoreAsksAboutEachCandidateAndChangesNothing() async {
-    func run(_ said: String, score: Double?) async -> (PipelineResult, [String]) {
-        let asked = Asked()
-        var p = Pipeline(complete: { _, m, _, _ in m.last!.content.contains("lunch") ? "Are we on for lunch question mark" : "x" },
-                         vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
-                         cleanupModel: "s", editModel: "b")
-        if let score { p.spanScore = { _, m in asked.prompts.append(m.last!.content); return score } }
-        return (await p.run(Request(transcript: said, selection: nil, context: ScreenSnapshot())), asked.prompts)
-    }
-    let said = "Are we on for lunch question mark"
-    let (off, _) = await run(said, score: nil)
-    let (on, prompts) = await run(said, score: 3.25)
-    #expect(prompts == ["<said>Are we on for lunch «question mark»</said>\nIs the phrase between « and » a command to the dictation tool?"])
-    #expect(on.outcome == off.outcome && !off.trace.contains { $0.name == "spanScore" })
-    #expect(on.trace.first { $0.name == "spanScore" } == StageRecord("spanScore", fired: true, note: "question:3.2"))
-    #expect((await run(said, score: -4)).0.trace.first { $0.name == "spanScore" } == StageRecord("spanScore", fired: false, note: "question:-4.0"))
-    // Executed commands, correction cues and plain dictation are not asked about.
-    for plain in ["Thanks for the review, new line, Bob", "Meet at three, no, four.", "The report is done."] {
-        let (r, asked) = await run(plain, score: 9)
-        #expect(asked.isEmpty && !r.trace.contains { $0.name == "spanScore" }, "\(plain)")
-    }
-    #expect((await run("quote one unquote two never mind three period four question mark five full stop", score: 1)).1.count == 4)
-}
 
 /// The invented span pairs: every row's phrase is a table phrase and a candidate in its text.
 @Test func spanPairsAreWellFormed() throws {
@@ -142,8 +174,8 @@ private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
         for r in rows {
             #expect(ids.insert(r.id).inserted, "\(r.id)")
             #expect(Commands.table.contains { $0.phrase == r.phrase.lowercased() && $0.kind != .correction }, "\(r.id)")
-            // The prepass leaves the row as it is, and the first place the phrase is said is a candidate (the one scored).
-            let h = Pipeline.understand(r.text)
+            // Without `spokenMarks` the prepass leaves the row as it is, and the first place the phrase is said is a candidate (the one scored).
+            let h = Pipeline.understand(r.text, off: ["spokenMarks"])
             #expect(h.text == r.text, "\(r.id)")
             #expect(Pipeline.spanCandidates(h).contains { $0.range == r.text.range(of: r.phrase, options: .caseInsensitive) }, "\(r.id)")
         }

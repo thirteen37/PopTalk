@@ -29,11 +29,11 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
 @Test func dictationTraceNamesWhatRanAndWhatChangedSomething() async {
     let r = await run("um No, send it, new line, thanks", reply: "<think></think>Send it,\nthanks.")
     #expect(r.outcome == .insert("No, send it,\nthanks.", label: "Dictated"))
-    #expect(fired(r) == ["stripHesitations", "spokenFormatting", "commandTags", "shortScreen", "cleanup", "stripChatter", "openingCue"])
+    #expect(fired(r) == ["stripHesitations", "commandCue", "spokenFormatting", "commandTags", "shortScreen", "cleanup", "stripChatter", "openingCue"])
     #expect(r.trace.first { $0.name == "commandTags" }?.note == "layout:1,correction:1")
     // Every step it reached is there, fired or not, in run order, and every name is a registered rule.
     let names = r.trace.map(\.name)
-    #expect(names == ["stripHesitations", "spokenFormatting", "spokenCancel", "spokenNumbers", "correctedSmall", "commandTags", "shortScreen", "cleanup",
+    #expect(names == ["stripHesitations", "commandCue", "spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedSmall", "commandTags", "shortScreen", "cleanup",
                       "stripChatter", "restoreMarks", "openingCue", "opener", "empty", "echoesContext", "length", "dropsContent",
                       "dropsCorrection", "dropsProtected", "fitToCursor"])
     #expect(Set(names).isSubset(of: Pipeline.rules.map(\.name)))
