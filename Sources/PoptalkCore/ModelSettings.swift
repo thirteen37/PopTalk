@@ -35,9 +35,14 @@ public enum ModelSettings {
         knownMLXModels.first { $0.id == id }?.name ?? (id as NSString).lastPathComponent
     }
 
-    /// Parakeet TDT speech models offered in Settings and by PoptalkBench `--speech-model` (#73), by stable id;
-    /// `Transcriber.version(_:)` maps each to FluidAudio's `AsrModelVersion`.
+    /// The default speech model (#172): Parakeet v2, v3 and Ultra hear each dictation and the language model picks the
+    /// transcript (`HypPick.recognizers`). Not a recognizer: `Transcriber.version(_:)` doesn't know it.
+    public static let bestOf = "best"
+
+    /// Speech models offered in Settings and by PoptalkBench `--speech-model` (#73), by stable id;
+    /// `Transcriber.version(_:)` maps each but `bestOf` to FluidAudio's `AsrModelVersion`.
     public static let speechModels: [(id: String, name: String, note: String)] = [
+        (bestOf, "Best of v2, v3 and Ultra", "English. Parakeet v2, v3 and Ultra each hear the dictation and the language model picks the likeliest transcript: fewer misheard words, about 0.1 s slower."),
         ("v2", "Parakeet TDT v2", "English."),
         ("v3", "Parakeet TDT v3", "25 European languages."),
         ("ultra", "Parakeet Ultra", "25 European languages; more accurate than v3 at the same speed."),
@@ -51,7 +56,7 @@ public enum ModelSettings {
     }
 
     public static let defaults: [String: String] = [
-        "speechModel": "v2",
+        "speechModel": bestOf,
         "provider": "mlx",  // mlx | lmstudio | apple
         "baseURL": "http://localhost:1234/v1",
         "mlxCleanupModel": fineTune,
@@ -67,8 +72,10 @@ public enum ModelSettings {
 
     /// Before per-provider fields, `cleanupModel`/`editModel` held LM Studio ids: move them to the LM Studio fields.
     /// #103: the fine-tune is the default again; old bundled fine-tunes fall back to it, and E4B (#101's default)
-    /// moves to it once.
+    /// moves to it once. #172: the hypothesis pick's toggle (`HypPick.Key.models`) became the `bestOf` speech model.
     public static func migrate(_ d: UserDefaults) {
+        if !(d.string(forKey: HypPick.Key.models) ?? "").isEmpty { d.set(bestOf, forKey: "speechModel") }
+        d.removeObject(forKey: HypPick.Key.models)
         let once = !d.bool(forKey: movedToFineTune)
         for key in ["mlxCleanupModel", "mlxEditModel"] {
             guard let v = d.string(forKey: key), oldFineTunes.contains(v) || (once && v == e4b) else { continue }

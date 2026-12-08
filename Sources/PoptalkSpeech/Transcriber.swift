@@ -50,6 +50,18 @@ public actor Transcriber {
         return version(id).map(Engine.parakeet)
     }
 
+    /// Whether a Parakeet model's files are in FluidAudio's cache, ready to load without a download (#172).
+    public static func isDownloaded(_ id: String) -> Bool {
+        guard let v = version(id) else { return false }
+        return AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: v), version: v)
+    }
+
+    /// Fetches a Parakeet model's files into the cache without loading it (#172: Best-of's extras, in the background).
+    public static func download(_ id: String) async throws {
+        guard let v = version(id) else { return }
+        try await AsrModels.download(version: v)
+    }
+
     public init(version: AsrModelVersion = .v2, extra: [AsrModelVersion] = [], progress: (@Sendable (Double) -> Void)? = nil) async throws {
         try await self.init(.parakeet(version), extra: extra.map(Engine.parakeet), progress: progress)
     }

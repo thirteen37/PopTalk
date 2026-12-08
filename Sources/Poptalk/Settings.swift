@@ -97,7 +97,7 @@ struct SettingsView: View {
     @AppStorage(DictationFeatures.Key.recaseTerms) private var recaseTerms = true
     @AppStorage(DictationFeatures.Key.skipGate) private var skipGate = false
     @AppStorage(AudioGate.skipSilentKey) private var skipSilent = true
-    @AppStorage(HypPick.Key.models) private var hypothesisPick = ""
+    @AppStorage(HypPick.Key.details) private var speechModelDetails = false
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
     @AppStorage(LivePreview.key) private var liveCleanup = true
@@ -221,6 +221,9 @@ struct SettingsView: View {
                 Text("Speech model")
             } footer: {
                 Text((ModelSettings.speechModels.first { $0.id == ModelSettings.speechModel(speechModel) }?.note ?? "")
+                     + (ModelSettings.speechModel(speechModel) != ModelSettings.bestOf ? ""
+                        : provider == "mlx" ? " v3 and Ultra download after v2; until then it runs as v2 alone."
+                        : " Runs as Parakeet v2 alone: picking needs the MLX language model.")
                      + " Downloads on first use; a change applies after the current dictation.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -298,10 +301,9 @@ struct SettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if provider == "mlx" {
-                    Toggle("Compare speech models (experimental)", isOn: Binding(
-                        get: { !hypothesisPick.isEmpty }, set: { hypothesisPick = $0 ? HypPick.settingModels : "" }))
-                    Text("Runs Parakeet v2, v3 and Ultra on each dictation and cleans up the transcript the language model finds most likely. Fewer misheard words; about 0.1 s slower, and two more speech models to download.")
+                if provider == "mlx" && ModelSettings.speechModel(speechModel) == ModelSettings.bestOf {
+                    Toggle("Show speech model details", isOn: $speechModelDetails)
+                    Text("When v2, v3 and Ultra heard different words, the result shows what each heard and which one was picked, and stays up half as long again.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
