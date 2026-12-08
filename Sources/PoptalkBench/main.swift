@@ -610,7 +610,8 @@ if let i = args.firstIndex(of: "--replay") {
             var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
-            let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr)
+            // Redacted as `ScreenContext.capture` does (#178); older history predates it.
+            let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
             let (a, b) = p.dictationPrefix(context: context, cleanup: .clean)
             try? await MLXProvider.prefill(model, a, b)

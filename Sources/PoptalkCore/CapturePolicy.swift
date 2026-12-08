@@ -6,6 +6,12 @@ public enum CapturePolicy {
         "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx",
         "com.bitwarden.desktop", "com.apple.keychainaccess", "com.apple.Passwords", "me.proton.pass.electron",
         "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "org.keepassxc.keepassxc", "in.sinew.Enpass-Desktop",
+        // #178: the rest of Cotypist's skip list (bundle IDs read from its binary).
+        "com.agilebits.onepassword", "com.lastpass.lastpassmacdesktop", "com.dashlane.Dashlane",
+        "com.keepersecurity.passwordmanager", "com.callpod.keepermac.lite", "com.sibersystems.RoboFormMac",
+        "com.nordsec.nordpass", "com.ascendo.DataVaultMac", "com.mseven.msecuremac",
+        "com.symantec.NortonPasswordManager.combined", "org.keepassx.keepassx", "com.selznick.PasswordWallet",
+        "com.outercorner.Secrets", "com.outercorner.osx.Secrets", "com.outercorner.Secrets-setapp",
     ]
 
     static let browsers: Set<String> = [
@@ -35,10 +41,11 @@ public enum CapturePolicy {
         subrole == "AXSecureTextField" || bundleID.map(passwordManagers.contains) == true
     }
 
-    /// A private/incognito browser window, by the marker each browser puts in its window title.
-    /// ponytail: title heuristic only; Safari private windows have no title marker and aren't detected.
-    public static func isPrivateWindow(bundleID: String?, title: String) -> Bool {
+    /// A private/incognito browser window, by the marker each browser puts in its window title. Safari's title has
+    /// none; its address field's AX description ends "in a private window" there (#178; English UI only, as is PopTalk).
+    public static func isPrivateWindow(bundleID: String?, title: String, addressField: String? = nil) -> Bool {
         guard let bundleID, browsers.contains(bundleID) else { return false }
+        if bundleID == "com.apple.Safari", addressField?.hasSuffix("in a private window") == true { return true }
         let t = title.lowercased()
         return ["incognito", "inprivate", "private browsing", "private window"].contains { t.contains($0) }
     }

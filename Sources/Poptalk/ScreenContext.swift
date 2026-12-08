@@ -28,13 +28,12 @@ enum ScreenContext {
         exposeTree(axApp, app)
         Timing.mark("context sensitive+exposeTree", since: start)
 
-        var windowFrame: CGRect?
-        if let window: AXUIElement = attr(axApp, kAXFocusedWindowAttribute) {
-            snap.windowTitle = attr(window, kAXTitleAttribute) ?? ""
-            windowFrame = frame(of: window)
-        }
+        let window: AXUIElement? = attr(axApp, kAXFocusedWindowAttribute)
+        let windowFrame = window.flatMap(frame)
+        snap.windowTitle = window.flatMap { attr($0, kAXTitleAttribute) } ?? ""
         let focused: AXUIElement? = attr(axApp, kAXFocusedUIElementAttribute)
-        let isPrivate = CapturePolicy.isPrivateWindow(bundleID: app.bundleIdentifier, title: snap.windowTitle)
+        let isPrivate = CapturePolicy.isPrivateWindow(bundleID: app.bundleIdentifier, title: snap.windowTitle,
+            addressField: app.bundleIdentifier == "com.apple.Safari" ? window.flatMap(addressFieldDescription) : nil)
         // The page's host, for matching and (if the profile allows) the prompt; not looked up when neither can use it.
         let wantsDomain = AppProfiles.needsDomain(bundleID: app.bundleIdentifier, isPrivate: isPrivate,
                                                   profiles: profiles, defaults: defaults)
@@ -75,7 +74,15 @@ enum ScreenContext {
             ocrState = "ran"
         }
         Timing.mark("context ocr done: \(ocrState), \(snap.ocrText.count) chars", since: start)
-        return (sources.apply(snap), profile)
+        return (sources.apply(snap).redacted(), profile)  // #178: secrets never reach the prompt, history or terms
+    }
+
+    /// The AX description of Safari's address field, which marks a private window (#178): window → toolbar → group → field.
+    private static func addressFieldDescription(_ window: AXUIElement) -> String? {
+        func kids(_ el: AXUIElement) -> [AXUIElement] { attr(el, kAXChildrenAttribute) ?? [] }
+        guard let bar = kids(window).first(where: { (attr($0, kAXRoleAttribute) as String?) == kAXToolbarRole }) else { return nil }
+        let field = kids(bar).flatMap(kids).first { (attr($0, kAXIdentifierAttribute) as String?) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" }
+        return field.flatMap { attr($0, kAXDescriptionAttribute) }
     }
 
     /// Chromium and Electron build their AX tree only when asked. Skips attributes already on, so it's
