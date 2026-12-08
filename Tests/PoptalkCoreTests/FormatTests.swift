@@ -285,6 +285,25 @@ private func dictate(_ t: String, _ style: AppFormat, cleanup: CleanupLevel = .c
     #expect(FormatCase.score(input: "Sure.", expected: "sure", output: "Sure", style: .chat, run: FormatRun(style: .chat)) == .mismatch)
 }
 
+/// The committed cases are consistent: every expected layout passes the word check against its input, the
+/// expected text scores itself a pass, and Chat's expected is the code rules' output.
+@Test func formatBenchCasesAreConsistent() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../bench/format-cases.jsonl")
+    let cases = try FormatCase.load(jsonl: String(contentsOf: url, encoding: .utf8))
+    #expect(cases.count >= 30 && Set(cases.map(\.id)).count == cases.count)
+    for style in [AppFormat.chat, .email, .prompt] { #expect(cases.contains { $0.style == style }) }
+    for c in cases {
+        #expect(Pipeline.formatKeepsWords(c.input, c.expected, style: c.style), "\(c.id)")
+        let run = FormatRun(style: c.style, messages: [], reply: c.expected, passed: true)
+        #expect(FormatCase.score(input: c.input, expected: c.expected, output: c.expected, style: c.style, run: run) == nil, "\(c.id)")
+        if c.style == .chat { #expect(Pipeline.chatRules(c.input, keep: c.keep ?? []) == c.expected, "\(c.id)") }
+        // Under the threshold nothing changes.
+        if c.input.split(whereSeparator: \.isWhitespace).count <= Pipeline.formatWords, c.style != .chat {
+            #expect(c.input == c.expected, "\(c.id)")
+        }
+    }
+}
+
 @Test func benchCasesLoad() throws {
     let line = #"{"id": "f-x", "style": "email", "input": "Hi.", "expected": "Hi.", "keep": ["Hi"]}"#
     let c = try FormatCase.load(jsonl: line + "\n\n")

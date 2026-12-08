@@ -2,7 +2,7 @@
 # Ship check for prompt, model and guard changes: replays real history dictations through Pipeline
 # (`PoptalkBench --replay`) for each config, back to back, and prints counts only. Run outside the sandbox.
 # Usage: scripts/replay.zsh [--model ID] [--timeout S] [--subset REGEX] [--guards -NAME,...] [--skip-gate on|off]
-#          [--fidelity on|shadow|off] [--history FILE]... [--words] [CONFIG ...]
+#          [--fidelity on|shadow|off] [--format on|off] [--history FILE]... [--words] [CONFIG ...]
 #   CONFIG: `current` (the built prompt; the default) or a dictation system prompt file (--dictation-prompt-file).
 #   --model defaults to the shipped E2B v7 fine-tune, --timeout to the app's 4 s; --history to this Mac's file plus every Mac's synced file.
 #   --subset adds rows for dictations whose transcript matches REGEX (jq regex, case-insensitive).
@@ -12,6 +12,9 @@
 #     reply and rejects; `shadow` only counts; `off` skips it. Adds a second table: replies the probe would reject, overlap with the deterministic rejects
 #     (guard), replies it rejected (acted), and its own ms per reply. Of the probe-only rejects: po-same have the
 #     transcript's words exactly (casing and punctuation only: likely false rejects), po-new add a word it lacks.
+#   --format: "Format for the app" (#170, PoptalkBench --format), off by default like the app: each dictation gets its
+#     app's automatic style by bundle ID. Adds a table per config and style: dictations, format model calls, word-check
+#     passes and rejects, errors (timeouts), and the call's ms (p50, p90). `stray` then counts its lists too.
 #   --words adds training/word_changes.py tables per config (#126): word changes from the transcript the model saw to
 #     its reply and to the inserted text, by transcript length; "other" counts grammar and content rewrites.
 # Input: opt-in history dictations (no selection) that called a model, deduped by id; app, window, screen text and
@@ -91,6 +94,25 @@ counts() {
           (if $s == [] then 0 else $s | add / length | r2 end), ($s | pct(0.5) | r2), ($s | pct(0.9) | r2)])
     | @tsv' --args $names | column -t -s $'\t'
   fidelity $names $@
+  formats $names $@
+}
+
+# The format step's table (#170), for configs whose outputs carry `format` (--format on).
+formats() {
+  local -a names=(${@[1,$# / 2]}) outs=(${@[$# / 2 + 1,-1]})
+  jq -se 'any(.[]; .format != null)' $outs > /dev/null 2>&1 || return 0
+  integer k
+  print
+  { print "config\tstyle\tn\tcalled\tpassed\trejected\terror\tp50ms\tp90ms"
+    for k in {1..$#outs}; do jq -sr --arg name $names[$k] '
+      def pct($p): if length == 0 then 0 else .[(length * $p | ceil) - 1] end;
+      map(select(.format != null and .format != "plain")) | group_by(.format)[]
+      | (map(.formatSeconds // empty | . * 1000) | sort) as $ms
+      | [$name, .[0].format, length, (map(select(.formatCalled)) | length),
+         (map(select(.formatPassed == true)) | length), (map(select(.formatPassed == false)) | length),
+         (map(select(.formatCalled and .formatPassed == null)) | length),
+         ($ms | pct(0.5) | round), ($ms | pct(0.9) | round)] | @tsv' $outs[$k]; done
+  } | column -t -s $'\t'
 }
 
 # The fidelity probe table (#75 step 2), for configs whose outputs carry `fidelity` (--fidelity on|shadow); over
@@ -126,10 +148,11 @@ if [[ ${1:-} == counts ]]; then
   names=(${@[2,-1]:t}); counts "$@"; exit
 fi
 
-zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -history+:=hist -words=words || exit 1
+zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words || exit 1
 model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
+[[ ${fmt[-1]:-off} == (on|off) ]] || { print -u2 -- "--format takes on or off"; exit 1 }
 files=(${^${hist:#--history}}(:A))
 (( $#files )) || files=(
   ~/Library/Application\ Support/Poptalk/history/history.jsonl(N)
@@ -157,7 +180,7 @@ for c in "${configs[@]}"; do
   scripts/wait-idle.zsh
   outs+=$dir/out-$#outs.jsonl
   print "== ${names[$#outs]}"
-  .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid \
+  .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid $fmt \
     ${c:+--dictation-prompt-file} $c
 done
 counts $dir/in.jsonl $outs

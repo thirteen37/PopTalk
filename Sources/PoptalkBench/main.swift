@@ -19,6 +19,8 @@ import PoptalkSpeech
 //     [--context-off text,ocr,title,vocab]   (#96: blank those sources in every case, as an app profile turning them off)
 //     [--guards -name,…]   (#108: turn off Pipeline.guardNames steps, or -prepass/-repairs/-rejects. Result files get
 //       a -guards suffix, -model with every repair and reject off: training/bench.zsh's model-only pass)
+//     [--format on]   (#170: the "Format for the app" switch on: each dictation gets its app's automatic style, None for
+//       every bench case (they name no bundle ID), so results must equal a run without it; -format suffix)
 //     [--levels]   (#96: send cases' `cleanup` level tag to the cleanup model, as if in ModelSettings.levelModels; -levels suffix.
 //       Verbatim cases skip the model with or without it, as in the app)
 //     [--pick v3,ultra,apple [--pick-margin NATS] [--pick-scorer adapter|base] [--pick-asr sequential]]   (#164, mlx, audio
@@ -35,6 +37,8 @@ import PoptalkSpeech
 //       with times and confidences, and the CTC log-likelihood of the raw and boosted text)
 //     [--audio-dir DIR]   (#99: DIR/<id>.wav, when there, replaces the case's audio; results go to bench/results-real/)
 //   swift run PoptalkBench --compare a.json b.json
+//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--runs 1] [--min-words 25]   (#170: the
+//     format step on its own; see below)
 //   PoptalkBench --record [--filter 's-*'] [--out bench/audio-real] [--redo]   (#99: read each case's script into the mic;
 //     see docs/real-voice-bench.md. Cases already recorded are skipped unless --redo.)
 //   PoptalkBench --vad LIST --out JSON   (#166: Silero VAD chunk probabilities per audio file; scripts/vad-history.zsh)
@@ -551,10 +555,83 @@ if args.contains("--pick-selfcheck") {
     exit(0)
 }
 
+// Format bench (#170, approach A): runs `Pipeline.format` on bench/format-cases.jsonl, the app's format step on its
+// own: Email and Prompt cases above --min-words (default Pipeline.formatWords) call the model with its LoRA layers off
+// (`MLXProvider.baseComplete`), Chat runs its code rules. Scores each run with `FormatCase.score` (word check, then
+// layout against `expected`; see its tolerance) and prints passes per style, failures by kind, the format call's
+// seconds (p50, p90) by input length, then every failing case with its input, expected and output (the reply, for a
+// reworded one): the cases are invented, so they can be shown. Writes the runs to --out (default bench/results).
+//   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--runs 1] [--filter 'f-e-*'] [--min-words 25] [--out DIR]
+if let path = opt("--format-cases") {
+    struct Run: Encodable {
+        var id: String, style: AppFormat, words: Int, output: String, reply: String?, passed: Bool?
+        var failure: FormatFailure?, seconds: Double?
+    }
+    struct Report: Encodable { var meta: [String: String]; var runs: [Run] }
+    let model = opt("--cleanup-model") ?? ModelSettings.fineTune
+    let minWords = opt("--min-words").flatMap(Int.init) ?? Pipeline.formatWords
+    do {
+        let cases = try FormatCase.load(jsonl: String(contentsOfFile: path, encoding: .utf8))
+            .filter { fnmatch(opt("--filter") ?? "*", $0.id, 0) == 0 }
+        _ = try await MLXProvider.make(preload: [model])
+        // Untimed: the base path's first prefill and the styles' prompt prefixes.
+        for style in [AppFormat.email, .prompt] {
+            _ = await Pipeline.format(Prompts.formatExamples[style]!.input, style: style, keep: [], model: model, call: MLXProvider.baseComplete, minWords: 0)
+        }
+        var runs: [Run] = []
+        for c in cases {
+            for _ in 0..<(Int(opt("--runs") ?? "1") ?? 1) {
+                let (text, run) = await Pipeline.format(c.input, style: c.style, keep: c.keep ?? [], model: model,
+                                                        call: MLXProvider.baseComplete, minWords: minWords)
+                runs.append(Run(id: c.id, style: c.style, words: c.input.split(whereSeparator: \.isWhitespace).count, output: text,
+                                reply: run?.reply, passed: run?.passed,
+                                failure: FormatCase.score(input: c.input, expected: c.expected, output: text, style: c.style, run: run),
+                                seconds: run?.messages == nil ? nil : run?.seconds))
+            }
+        }
+        func pct(_ xs: [Double], _ p: Double) -> Double { xs.isEmpty ? 0 : xs.sorted()[Int((Double(xs.count) * p).rounded(.up)) - 1] }
+        print("model \(model), min words \(minWords), \(cases.count) cases, \(runs.count) runs")
+        for style in [AppFormat.chat, .email, .prompt] {
+            let r = runs.filter { $0.style == style }
+            guard !r.isEmpty else { continue }
+            let ids = Set(r.map(\.id)), ok = ids.filter { id in r.allSatisfy { $0.id != id || $0.failure == nil } }
+            let kinds = Dictionary(grouping: r.compactMap(\.failure), by: { $0 }).map { "\($0.key.rawValue) \($0.value.count)" }.sorted()
+            print("\(style.rawValue): \(ok.count)/\(ids.count) cases, \(r.filter { $0.failure == nil }.count)/\(r.count) runs"
+                  + (kinds.isEmpty ? "" : "; failures: " + kinds.joined(separator: ", ")))
+        }
+        for (name, range) in [("26-50 words", 26...50), ("51-100 words", 51...100), ("101+ words", 101...Int.max)] {
+            let s = runs.filter { range.contains($0.words) }.compactMap(\.seconds)
+            if !s.isEmpty { print(String(format: "format call %@: n %d, p50 %.2fs, p90 %.2fs", name, s.count, pct(s, 0.5), pct(s, 0.9))) }
+        }
+        let byID = Dictionary(uniqueKeysWithValues: cases.map { ($0.id, $0) })
+        for kind in FormatFailure.allCases {
+            let failed = runs.filter { $0.failure == kind }
+            guard !failed.isEmpty else { continue }
+            print("\n== \(kind.rawValue) (\(failed.count))")
+            for r in failed {
+                print("\n[\(r.id)]\n-- input:\n\(byID[r.id]!.input)\n-- expected:\n\(byID[r.id]!.expected)\n-- \(r.reply != nil && r.passed == false ? "reply" : "output"):\n\(r.passed == false ? r.reply! : r.output)")
+            }
+        }
+        let day = DateFormatter()
+        day.dateFormat = BenchReport.dateFormat
+        let dir = URL(fileURLWithPath: opt("--out") ?? "bench/results")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("format-\(day.string(from: Date()))-\((model as NSString).lastPathComponent).json")
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try enc.encode(Report(meta: ["model": model, "minWords": "\(minWords)", "footprintMB": "\(MLXProvider.footprintMB())"], runs: runs))
+            .write(to: file)
+        print("\nwrote \(file.path)")
+    } catch { fail(error) }
+    exit(0)
+}
+
 // History replay: runs dictation requests through Pipeline with an MLX cleanup model, as the app would.
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
 //     [--skip-gate on]   (#122: the skip gate on; out also gets skippedLLM, gateStop? and gateSeconds?)
+//     [--format on]   (#170: "Format for the app" on: each row gets the automatic style of its `bundleID` (no profiles, no
+//       domain); out also gets format, formatCalled, formatPassed and formatSeconds)
 //     [--fidelity on|shadow|off]   (#75 step 2: the fidelity probe, `on` by default like the app: rejects below
 //       Pipeline.fidelityProbeThreshold; `shadow` scores without acting; `off` skips it. Out also gets fidelity?,
 //       fidelityRejects? and fidelitySeconds?)
@@ -568,7 +645,7 @@ if args.contains("--pick-selfcheck") {
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
 if let i = args.firstIndex(of: "--replay") {
-    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]? }
+    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]?; var bundleID: String? }
     struct Out: Encodable {
         var id, label, output: String; var reply, user, rejectedBy: String?; var repaired: [String]; var seconds: Double
         var skippedLLM: Bool?, gateStop: String?, gateSeconds: Double?
@@ -576,7 +653,9 @@ if let i = args.firstIndex(of: "--replay") {
         var transcript: String?, asrSeconds: Double?, pipelineSeconds: Double?
         var candidates: Int?, distinct: Int?, picked: String?, pickChanged: Bool?, pickSeconds: Double?
         var vadSkipped: Bool?
+        var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
     }
+    let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
     guard ["on", "shadow", "off"].contains(fidelity) else { fail("--fidelity takes on, shadow or off") }
     guard i + 2 < args.count, let model = opt("--cleanup-model") else { fail("usage: PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID") }
@@ -610,6 +689,7 @@ if let i = args.firstIndex(of: "--replay") {
             var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
+            if formatOn { p.formatComplete = MLXProvider.baseComplete }
             let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr)
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
             let (a, b) = p.dictationPrefix(context: context, cleanup: .clean)
@@ -640,7 +720,9 @@ if let i = args.firstIndex(of: "--replay") {
                 }
             }
             let pipelineStart = Date()
-            let res = await p.run(Request(transcript: transcript, selection: nil, context: context))
+            var request = Request(transcript: transcript, selection: nil, context: context)
+            if formatOn { request.format = AppFormat.automatic(bundleID: r.bundleID, host: nil, terminal: Terminal.contains(r.bundleID)) }
+            let res = await p.run(request)
             let pipelineSeconds = Date().timeIntervalSince(pipelineStart)
             try? FileManager.default.removeItem(at: dir)
             let (label, output): (String, String) = switch res.outcome {
@@ -655,7 +737,9 @@ if let i = args.firstIndex(of: "--replay") {
                         fidelitySeconds: res.fidelitySeconds,
                         transcript: asrSeconds == nil ? nil : transcript, asrSeconds: asrSeconds, pipelineSeconds: asrSeconds == nil ? nil : pipelineSeconds,
                         candidates: picked?.candidates, distinct: picked?.distinct, picked: picked.map { ([pickSpeechModel] + pickModels)[$0.index] },
-                        pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped)
+                        pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
+                        format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
+                        formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }
@@ -710,6 +794,8 @@ features.guardsOff = guardsOff
 if !guardsOff.isEmpty { meta["guards"] = guardsOff.sorted().map { "-" + $0 }.joined(separator: ",") }
 let levels = args.contains("--levels")
 if levels { meta["levels"] = "on" }
+let formatOn = opt("--format") == "on"
+if formatOn { meta["format"] = "on" }
 meta["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
 var size = 0
 sysctlbyname("hw.model", nil, &size, nil, 0)
@@ -779,6 +865,7 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
     var p = Pipeline(complete: calls?.wrap(complete) ?? complete, vocabulary: store,
                      cleanupModel: cleanupModel, editModel: editModel, features: features)
     if provider == "mlx" { p.termScore = MLXProvider.termScore }
+    if provider == "mlx", formatOn { p.formatComplete = MLXProvider.baseComplete }
     if levels { p.levels = true }
     return p
 }
@@ -804,6 +891,8 @@ for c in cases {
         if contextOff.contains("text") { (request.context.text, request.context.cursorOffset) = ("", nil) }
         if contextOff.contains("ocr") { request.context.ocrText = "" }
         if contextOff.contains("title") { request.context.windowTitle = "" }
+        // #170: what the app resolves for a case's app with no profiles; cases carry no bundle ID or domain.
+        if formatOn { request.format = AppProfiles.resolve(bundleID: nil, domain: nil, isPrivate: false, profiles: [], defaults: ContextSources()).format }
         var heard: Transcription?
         var pick: PickRun?
         var boost: [VocabTerm] = []
@@ -914,7 +1003,7 @@ if skipGate {
 
 let model = (provider == "lmstudio" || provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : appleVariant ?? "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
     + (guardsOff.isEmpty ? "" : guardsOff.isSuperset(of: guardGroups["repairs"]! + guardGroups["rejects"]!) ? "-model" : "-guards")
-    + (levels ? "-levels" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
+    + (levels ? "-levels" : "") + (formatOn ? "-format" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
 // Real-voice results hold what the user said, ad-libs included: gitignored, commit counts only (#99).
 let dir = URL(fileURLWithPath: opt("--out") ?? (audioDir == nil ? "bench/results" : "bench/results-real"))
 let file = dir.appendingPathComponent(BenchReport.fileName(date: date, provider: provider, model: model, filter: opt("--filter")))
