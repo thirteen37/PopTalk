@@ -20,6 +20,8 @@ the history folder (asr-cache/picker/tok-*.json) keyed by a hash of the text; fe
   pick_model.py lm base|v7 [--budget 480]   training/.venv/bin/python (mlx-lm); resumable, rerun until "done"
   pick_model.py report [--lm base] [--seeds 10] [--old] [--labels]   --old: the models from before the confidence features;
       --labels: pick_label.py's hand labels (not skips) replace the history clips' silver references
+  pick_model.py report --forward ISO-TIME [--lm base] [--seeds 10]   #166: train on the hand labels made up to then, score
+      those made after (and the dictations recorded after, when 30+); silver dropped, errors normalised as voices
   pick_model.py boost              #165: words the vocabulary boost fixed and broke on the clips it changed, against the
       hand labels and the silver reference, by term source; for the stored history and the current code (the last
       scripts/replay-audio.zsh run). Seconds; label more with pick_label.py --boost-changed
@@ -185,8 +187,12 @@ def cands(c, S, lm):
                  n_other=cls["other"], n_filler=cls["filler"], n_number=cls["number"],
                  char_dist=1 - difflib.SequenceMatcher(None, " ".join(d), " ".join(w)).ratio())
         out.append({"w": w, "recs": rs, "x": [float(f[k]) for k in FEATS], "lm": st[w][0] - st[d][0], "more": len(rs) - len(sup[d]), "cent": cent(w) - cent(d), "ctc": ctc, "v2dm": cd[4],
-                    "delta": H.ed(c["ref"], d) - H.ed(c["ref"], w) if c.get("ref") else None})
+                    "delta": cerr(c, d) - cerr(c, w) if c.get("ref") is not None else None})
     return d, out
+
+def cerr(c, w):
+    """Word errors of `w` against the clip's reference; a clip with "norm" (forward) has a `norm`ed one, so `w` is too."""
+    return H.ed(c["ref"], norm(w) if c.get("norm") else w)
 
 def prepare(clips, S, lm):
     for c in clips: c["d"], c["cands"] = cands(c, S, lm)
@@ -257,7 +263,7 @@ def oof(kind, cols, clips, n, seed):
 def tune(kind, cols, train, seed):
     """The threshold with the fewest silver errors on out-of-fold scores inside `train`; ties go to the stricter one."""
     S = oof(kind, cols, train, 4, seed + 1000)
-    return min(GRID.get(kind, GRID[None]), key=lambda t: (sum(H.ed(c["ref"], pick(c, S[c["key"]], t)) for c in train), -t))
+    return min(GRID.get(kind, GRID[None]), key=lambda t: (sum(cerr(c, pick(c, S[c["key"]], t)) for c in train), -t))
 
 def cv_picks(kind, cols, clips, seed):
     """{clip key: picked words} for the silver clips with a candidate, each scored by a model that never saw it."""
@@ -399,6 +405,54 @@ def report(sets, lm, seeds, configs=CONF):
             for name, cs in sets.items(): calibration(name, cs, S[:len(cs[0]["hyps"])])
         for name, cs in tests:
             if len(cs[0]["hyps"]) >= len(S): test_table(f"held out, {name}", hist, cs, min(seeds, 5), configs[:13])
+
+# ---- forward test (#166) ----
+
+FWD = [("lr", "small+cf"), ("gbt", "small+cf+ctc"), ("rf", "all+cf")]
+SHIP = "LM argmax, margin 1 (shipped)"
+
+def forward(hist, lm, cut, seeds, labels, rec_at, configs=FWD):
+    """Hand labels (`norm`ed, as the picks scored against them) made at or before `cut` train each picker, its
+    threshold tuned by cross-validation there; the labels made after are scored, and of those the dictations recorded
+    after `cut` alone when there are 30 or more. Returns {(candidate set, test set, picker): errors}."""
+    from datetime import datetime
+    after = lambda s: bool(s) and datetime.fromisoformat(s) > cut
+    cs = []
+    for c in hist:
+        i = c["key"].split(":", 1)[1]
+        lab = labels.get(i) or {}
+        c["ref"], c["norm"] = (norm(A.words(lab["text"])), True) if "text" in lab else (None, False)
+        if "text" in lab: c["fwd"], c["later"] = after(lab["at"]), after(rec_at.get(i)); cs.append(c)
+    train, test = [c for c in cs if not c["fwd"]], [c for c in cs if c["fwd"]]
+    subsets = [("labelled after", range(len(test)))]
+    later = [i for i, c in enumerate(test) if c["later"]]
+    if len(later) >= 30: subsets.append(("recorded after", later))
+    print(f"forward test at {cut.isoformat()}: {len(cs)} hand-labelled clips every recognizer heard; train {len(train)} labelled up to then, "
+          f"test {len(test)} labelled after, {len(later)} of them recorded after ({'scored' if len(later) >= 30 else 'under 30: not scored'}). "
+          f"Errors normalised (digits spelled out, {'/'.join(sorted(FILL))} dropped); trained rows mean of {seeds} seeds. saved: vs shipped, "
+          "b/w: clips better/worse, 95%: paired bootstrap over clips")
+    res = {}
+    for S in (RECS[:3], RECS):
+        prepare(cs, S, lm)
+        tr = [c for c in train if c["cands"]]
+        runs = {SHIP: [[lm_pick(c, 1) for c in test]]}
+        for kind, fs in configs:
+            runs[f"{kind}, {fs}"] = []
+            for s in range(seeds):
+                thr, score = tune(kind, SETS[fs], tr, s), fit(kind, SETS[fs], tr, s)
+                runs[f"{kind}, {fs}"].append([pick(c, score(c), thr) if c["cands"] else c["d"] for c in test])
+        runs["perfect"] = [[oracle(c) for c in test]]
+        print(f"\n===== candidate set {{{', '.join(S)}}}: train {len(tr)} clips with candidates, LM scores missing on "
+              f"{sum(c['lm_missing'] for c in cs)} =====")
+        for name, ix in subsets:
+            per = {label: [statistics.mean(cerr(test[i], p[i]) for p in ps) for i in ix] for label, ps in runs.items()}
+            print(f"{name}: {len(ix)} clips, {sum(len(test[i]['ref']) for i in ix)} reference words, candidates differ on {sum(bool(test[i]['cands']) for i in ix)}")
+            print(f"{'picker':34} {'errs':>7} {'saved':>7} {'b/w':>7} {'95%':>16}")
+            for label, e in per.items():
+                d = [b - x for b, x in zip(per[SHIP], e)]
+                res[(", ".join(S), name, label)] = sum(e)
+                print(f"{label:34} {sum(e):7.1f} {sum(d):+7.1f} {sum(x > 0 for x in d):3}/{sum(x < 0 for x in d):<3} [%+6.1f, %+6.1f]" % boot(d, random.Random(0)))
+    return res
 
 # ---- voices (#166) ----
 
@@ -604,6 +658,16 @@ def selftest():
     assert (r["v2 alone"], r["apple alone"], r["new alone"]) == ((3, 1), (5, 5), (1, 0)), r
     assert r["shipped v2+v3+ultra, pick"] == r["shipped v2+v3+ultra, perfect"] == (3, 1) and r["+new, pick"] == r["new for v3, pick"] == (2, 0), r
     assert r["+new, perfect"] == (0, 0) and set(r) >= {"new for ultra, perfect"}, r
+    # forward: labelled after the cut from clip 80 (40 test), recorded after from 85 (35: scored); 3 unlabelled
+    from datetime import datetime, timezone
+    f, fl = synth(123, "f:")
+    at = lambda i, n: f"2026-12-0{1 + 8 * (i >= n)}T00:00:00+0000"
+    labels = {c["key"][2:]: {"text": " ".join(c["ref"]), "at": at(i, 80)} for i, c in enumerate(f[:120])}
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = forward(f, fl, datetime(2026, 12, 5, tzinfo=timezone.utc), 2, labels, {c["key"][2:]: at(i, 85) for i, c in enumerate(f)})
+    for S in ("v2, v3, ultra", "v2, v3, ultra, apple"):
+        assert r[(S, "labelled after", "perfect")] <= r[(S, "labelled after", "lr, small+cf")] < r[(S, "labelled after", SHIP)], r
+        assert (S, "recorded after", "rf, all+cf") in r
     boost_selftest()
     print("selftest ok")
 
@@ -616,11 +680,17 @@ def main():
     p.add_argument("--seeds", type=int, default=10)
     p.add_argument("--old", action="store_true")
     p.add_argument("--labels", action="store_true")
+    p.add_argument("--forward", metavar="ISO-TIME")
     a = p.parse_args()
     warnings.filterwarnings("ignore")
     if a.cmd == "selftest": return selftest()
     try:
         if a.cmd == "lm": lm_run(a.name, a.budget)
+        elif a.cmd == "report" and a.forward:
+            from datetime import datetime
+            rows, _ = A.history()
+            forward(with_models(RECS, H.history_set), A.load(A.cache_dir("picker") / f"tok-{a.lm}.json"), datetime.fromisoformat(a.forward),
+                    a.seeds, P.load_labels(P.labels_path()), {r["id"]: r.get("at") for r in rows})
         elif a.cmd == "report":
             sets = load_sets()
             if a.labels: print(f"hand labels: {P.apply_labels(sets['history (raw)'])} history clips use one as the reference")

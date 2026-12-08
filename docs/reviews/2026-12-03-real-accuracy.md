@@ -263,6 +263,30 @@ is the only result that clears zero on the labels, and it is 0.8 points worse on
 behind the shipped pick on real voice. Not adopted; a forward test (train on these labels, score on dictations
 labelled later) is the fair check.
 
+### Forward test: no gain, not adopted
+
+`pick_model.py report --forward 2026-12-07T02:11Z`: the pickers above trained on the 334 labels made up to then (the
+cross-validation set), threshold tuned by cross-validation there, and scored on the 135 labels made later on clips
+every recognizer heard. Normalised as above; trained rows are the mean of 10 seeds; 95% is a paired bootstrap over
+clips of errors saved against the LM argmax in the same candidate set.
+
+| Picker | Errors, v2+v3+ultra | Saved (95%) | Errors, + apple | Saved (95%) |
+|---|---|---|---|---|
+| LM argmax, margin 1 (shipped) | 70 | | 57 | |
+| Logistic, small + confidence | 71.1 | −1.1 (−3.2 to 0) | 72.0 | −15.0 (−31.0 to 0) |
+| Gradient boosting, small + cf + CTC | 71.0 | −1.0 (−3.0 to 0) | 70.8 | −13.8 (−30.0 to +1.6) |
+| Random forest, all + confidence | 70.2 | −0.2 (−0.6 to 0) | 71.5 | −14.5 (−30.5 to +0.4) |
+| Perfect pick | 69 | +1 | 38 | +19 |
+
+The test set has 1,214 reference words, but `pick_label.py` shows the clips where the Parakeets differ first, so
+nearly all of those went into the first 334: the Parakeets differ on only 7 of the 135 later clips, and a perfect pick
+saves one error there. On those 7 every trained picker is at best level with the shipped pick. With apple, where the
+later clips do differ (128), each trained picker is 14–15 errors behind the LM argmax over the same four and level
+with the shipped pick (70); the intervals touch zero, so this is no proof they are worse, but nothing points to a gain.
+The cross-validated gain does not carry forward, and the real-voice bench was already against it: not adopted. Only
+23 labelled dictations were recorded after the cut, too few to score alone, and 28 labelled clips (25 of the later
+ones) are not in the offline recognizer caches yet.
+
 ### Bark 3 and Phonon 2 as pick voices: not adopted
 
 FluidAudio's `bark-3.0` (from ultra), `bark-3.0-clean` and `phonon-2` (from v3), run through the same boost and base
@@ -309,4 +333,3 @@ no-silver clips 21 words lower. Merged as Settings > Advanced > Features > "Skip
   the larger bet: +610 MB, an mlx-swift-lm change and a retrain).
 - A fine-tuned recognizer: about 65 minutes of history audio, half of it labelled, is too little, and Parakeet
   training targets CUDA plus a Core ML conversion. Worth revisiting at 2–3 hours of verified audio.
-- A forward test of the trained picker on labels gathered after 2026-12-07.
