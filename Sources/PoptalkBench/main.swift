@@ -273,6 +273,53 @@ if let path = opt("--term-shortlist") {
     exit(0)
 }
 
+// #179: screen terms per history press, as the app extracts them, and what extra terms could change. Each line of FILE:
+// {id, app, window, ax, ocr, vocabulary?, raw?, transcript?, terms?}. Prints {id, screen: `boostTerms(saved: [])` texts
+// over that context, cursor at the end}. With `terms` it adds `swaps`: those `applyBoosts` would let replace words of
+// `raw` were the rescorer to propose them over some span of 1 to 3 words (an upper bound: no acoustics), and
+// `recases`: those that change `recaseTerms` of `transcript` when added to the press's own terms and vocabulary.
+// Output is history text: write it to a private temp file (training/carryover.py does, and prints counts only).
+//   PoptalkBench --screen-terms rows.jsonl > out.jsonl
+if let path = opt("--screen-terms") {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    func swaps(_ raw: String, _ term: String) -> Bool {
+        let t = VocabTerm(text: term, aliases: Pipeline.boostAliases(term), fromScreen: true)
+        let words = raw.split(whereSeparator: \.isWhitespace).map(String.init), heard = SpeechMetrics.words(raw)
+        // Necessary for any swap: some run of words (a span plus the term's length either side) reaches minSimilarity.
+        let forms = ([term] + t.aliases).map { SpeechMetrics.words($0).joined() }, longest = 3 + 2 * (term.split(separator: " ").count + 1)
+        let near = heard.indices.contains { i in (i..<min(heard.count, i + longest)).contains { j in
+            let run = heard[i...j].joined()
+            return forms.contains { Pipeline.similarity(run, $0) >= Double(Pipeline.boostMinSimilarity) }
+        } }
+        guard near else { return false }
+        for n in 1...min(3, max(1, words.count)) where n <= words.count {
+            for i in 0...(words.count - n) {
+                let out = Pipeline.applyBoosts(raw, [(words[i..<(i + n)].joined(separator: " "), term)], terms: [t])
+                if SpeechMetrics.words(out) != heard { return true }
+            }
+        }
+        return false
+    }
+    for l in text.split(separator: "\n") {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any], let id = o["id"] as? String
+        else { fail("bad line in \(path)") }
+        let s = { (k: String) in o[k] as? String ?? "" }
+        let context = ScreenSnapshot(appName: s("app"), windowTitle: s("window"), text: s("ax"), ocrText: s("ocr"))
+        let screen = Pipeline.boostTerms(saved: [], context: context).map(\.text)
+        var out: [String: Any] = ["id": id, "screen": screen]
+        if let terms = o["terms"] as? [String] {
+            let raw = s("raw"), said = Pipeline.stripHesitations(s("transcript"))
+            let shown = context.titleAndDomain + "\n" + Prompts.trimmedContext(context)
+            let own = (o["vocabulary"] as? [String] ?? []) + screen
+            let base = Pipeline.recaseTerms(said, terms: own, screen: shown)
+            out["swaps"] = terms.filter { swaps(raw, $0) }
+            out["recases"] = terms.filter { Pipeline.recaseTerms(said, terms: own + [$0], screen: shown) != base }
+        }
+        print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: .sortedKeys), as: UTF8.self))
+    }
+    exit(0)
+}
+
 // #75 step 2: adds `rejectedBy` to each line of a training/fidelity_probe.py pairs file: the deterministic
 // `Pipeline.rejects` on (reply, transcript, screen), null when none holds. `--score MODEL` adds `scores`, the fidelity
 // probe per level (`MLXProvider.yesNoScore` of `Pipeline.fidelityCheck`), and prints ms per score (mean, p50, p90) to stderr.
