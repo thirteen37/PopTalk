@@ -227,17 +227,14 @@ public struct Pipeline: Sendable {
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
             }
-            var repaired: [String] = [], misaligned: [String] = []
+            var repaired: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
                 let next = step.run(out, transcript)
                 let changed = next.trimmingCharacters(in: .whitespacesAndNewlines) != out.trimmingCharacters(in: .whitespacesAndNewlines)
                 if changed { repaired.append(step.name) }
                 mark(step.name, changed)
-                // #182 step 2, shadow: the same repair off the word alignment, on the same input.
-                if let aligned = Self.alignedRepairs[step.name], aligned(out, transcript) != next { misaligned.append(step.name) }
                 return next
             }
-            mark("alignCheck", !misaligned.isEmpty, note: misaligned.isEmpty ? nil : misaligned.joined(separator: ","))
             // What the model saw (#143): a short dictation's prompt has no screen text.
             let seen = Self.cleanupContext(r.context, words: words)
             var rejectedBy = Self.rejectedBy(reply: cleaned, transcript: transcript,
@@ -737,12 +734,10 @@ extension Pipeline {
     /// Puts back marks the pre-pass made that the model changed (#75), before the fidelity guards:
     /// - straight quotes around a “ … ” span's words become curly again, and a , or . the model moved inside
     ///   goes back out (`"replace this with,"` → `“replace this with”,`);
-    /// - a line break the model flattened goes back between the same two words, when the reply has them
-    ///   next to each other. A break with no such place stays lost, so `dropsProtected` still falls back.
+    /// - a line break the model flattened goes back (`restoreBreaks`).
     /// - a list marker the model added to a single item goes (#77: v3 adds `- ` to some to-do-like sentences), unless the
     ///   transcript is a list: it says "bullet" or "first … second", has a line break, or starts with a marker.
-    static func restoreMarks(_ output: String, transcript: String,
-                             restoreBreaks: (String, String) -> String = { restoreBreaksBySearch($0, transcript: $1) }) -> String {
+    static func restoreMarks(_ output: String, transcript: String) -> String {
         func words(_ s: some StringProtocol) -> [String] { SpeechMetrics.words(String(s)) }
         var out = output
         if out.split(separator: "\n").filter({ $0.firstMatch(of: listMarker) != nil }).count == 1, let m = out.firstMatch(of: listMarker),
@@ -756,73 +751,16 @@ extension Pipeline {
             let inner = String(q.1).replacing(/[,.]+$/, with: "")
             out.replaceSubrange(q.range, with: "“\(inner)”" + q.1.dropFirst(inner.count))
         }
-        return restoreBreaks(out, transcript)
-    }
-
-    /// `restoreMarks`' line breaks, by searching the reply for each break's two words.
-    static func restoreBreaksBySearch(_ output: String, transcript: String) -> String {
-        var out = output
-        guard out.filter({ $0 == "\n" }).count < transcript.filter({ $0 == "\n" }).count else { return out }
-        let ns = transcript as NSString
-        var from = 0  // UTF-16 offset into `out`: each break goes after the previous one
-        for m in lineBreak.matches(in: transcript, range: NSRange(location: 0, length: ns.length)) {
-            let (before, br, after) = (ns.substring(with: m.range(at: 1)), ns.substring(with: m.range(at: 2)), ns.substring(with: m.range(at: 3)))
-            let o = out as NSString
-            guard let gap = try? NSRegularExpression(
-                pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: before) + #"[^\p{L}\p{N}\s]*(\h+)"#
-                    + NSRegularExpression.escapedPattern(for: after) + #"(?![\p{L}\p{N}])"#, options: .caseInsensitive),
-                let g = gap.firstMatch(in: out, range: NSRange(location: from, length: o.length - from))
-            else { continue }
-            out = o.replacingCharacters(in: g.range(at: 1), with: br)
-            from = g.range(at: 1).location + (br as NSString).length
-        }
-        return out
+        return restoreBreaks(out, transcript: transcript)
     }
 
     /// A cue word opening the transcript, after any hesitation.
     nonisolated(unsafe) static let openingCue = /^\W*(?:(?:u+m+|u+h+)\b\W*)?(no|sorry|wait|actually)\b/.ignoresCase()
 
-    /// Puts back a cue word that opens the transcript when an accepted cleanup lost it (#105): E2B v6 takes an opening
-    /// "no" or "sorry" for a self-correction with nothing before it. It goes back capitalized with ", ", and the output's
-    /// first word is lowercased unless it is "I" or an "I'" contraction, has more capitals (an acronym), or the transcript
-    /// capitalizes it mid-sentence (a name). Not after a spoken cancel ("never mind"), which can take the opener with it.
-    static func restoreOpeningCue(_ output: String, transcript: String) -> String {
-        let ns = transcript as NSString
-        guard let cue = transcript.firstMatch(of: openingCue)?.1, !isBlank(output),
-              cancelCue.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) == nil
-        else { return output }
-        let out = output.drop(while: \.isWhitespace)
-        let word = out.prefix(while: { $0.isLetter || "'’".contains($0) })
-        guard word.lowercased() != cue.lowercased() else { return output }
-        return cue.prefix(1).uppercased() + cue.dropFirst().lowercased() + ", " + lowercasingFirstWord(out, unlessNamedIn: transcript)
-    }
-
     /// Openers that start the transcript, with the marks between them: "so", "and", "but", "well", "okay", or an
     /// interjection followed by , . ! or ? ("great news" is no opener).
     nonisolated(unsafe) static let opener =
         /^(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+/.ignoresCase()
-
-    /// Puts back the openers starting the transcript when an accepted cleanup dropped them (#171): E2B v7 drops a
-    /// "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …"). Only when the
-    /// output starts with no opener of its own but with a word said after them, so a misheard name ("and I" for a
-    /// name) or a reworded start stays.
-    /// They go back as said, capitalized; the output's first word is lowercased as in `restoreOpeningCue`, unless they
-    /// end a sentence. Not after a spoken cancel, like `restoreOpeningCue`.
-    /// ponytail: openers only at the very start, and a dropped "Okay" before a kept "so" stays dropped.
-    static func restoreOpener(_ output: String, transcript: String) -> String {
-        let ns = transcript as NSString
-        guard let m = transcript.firstMatch(of: opener), !isBlank(output),
-              cancelCue.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) == nil
-        else { return output }
-        let out = output.drop(while: \.isWhitespace)
-        guard out.firstMatch(of: opener) == nil,
-              let first = SpeechMetrics.words(String(out.prefix(while: { !$0.isWhitespace }))).first,
-              SpeechMetrics.words(String(transcript[m.range.upperBound...])).contains(first)
-        else { return output }
-        let lead = m.0.trimmingCharacters(in: .whitespaces).drop(while: { !$0.isLetter })
-        let ends = lead.last.map { ".!?".contains($0) } == true
-        return lead.prefix(1).uppercased() + lead.dropFirst() + " " + (ends ? String(out) : lowercasingFirstWord(out, unlessNamedIn: transcript))
-    }
 
     /// `s` with its first word lowercased, unless it is "I" or an "I'" contraction, has more capitals (an acronym), or
     /// `text` capitalizes it mid-sentence (a name).
@@ -843,10 +781,6 @@ extension Pipeline {
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
     nonisolated(unsafe) static let listMarker = /^\h*(?:[-*•–]|\d{1,2}[.)])\h+/
-
-    /// A word, then a line break (and anything but words around it), then the next word (looked ahead, so it
-    /// can also start the next break).
-    private static let lineBreak = try! NSRegularExpression(pattern: #"([\p{L}\p{N}]+)[^\p{L}\p{N}\n]*(\n+)[^\p{L}\p{N}\n]*(?=([\p{L}\p{N}]+))"#)
 
     /// Removes reasoning blocks and echoed tags from a model reply, then undoes `Prompts.attr`'s escaping (#145).
     static func stripChatter(_ s: String) -> String {

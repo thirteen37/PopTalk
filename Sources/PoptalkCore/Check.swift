@@ -1,7 +1,7 @@
 import Foundation
 
 /// The reply's words aligned to the words of the transcript the model was sent (#182): one diff the Check stage's
-/// repairs read, in place of each searching the reply its own way.
+/// repairs read (`restoreBreaks`, `restoreOpeningCue`, `restoreOpener`).
 struct Alignment {
     struct Token { var word: String; var range: Range<String.Index> }
     let said: [Token], wrote: [Token]
@@ -44,21 +44,13 @@ struct Alignment {
 }
 
 extension Pipeline {
-    /// The repairs that read the alignment, by `repairs` name. Same results as the ones they replace wherever the
-    /// reply keeps the said words in order; the trace's `alignCheck` counts where they differ.
-    public static let alignedRepairs: [String: @Sendable (_ out: String, _ said: String) -> String] = [
-        "restoreMarks": { restoreMarks($0, transcript: $1) { alignedBreaks($0, transcript: $1) } },
-        "openingCue": { alignedOpeningCue($0, transcript: $1) },
-        "opener": { alignedOpener($0, transcript: $1) },
-    ]
-
     private static func saysCancel(_ transcript: String) -> Bool {
         cancelCue.firstMatch(in: transcript, range: NSRange(location: 0, length: (transcript as NSString).length)) != nil
     }
 
     /// A line break the model flattened goes back between the two words it was said between, when the reply keeps both
     /// next to each other with only spaces before the second. A break with no such place stays lost, for `dropsProtected`.
-    static func alignedBreaks(_ output: String, transcript: String) -> String {
+    static func restoreBreaks(_ output: String, transcript: String) -> String {
         guard output.filter({ $0 == "\n" }).count < transcript.filter({ $0 == "\n" }).count else { return output }
         let a = Alignment(said: transcript, wrote: output)
         var out = "", at = output.startIndex
@@ -74,16 +66,25 @@ extension Pipeline {
         return out + output[at...]
     }
 
-    /// `restoreOpeningCue` off the alignment: the transcript's first word is a cue and the reply's first word isn't it.
-    static func alignedOpeningCue(_ output: String, transcript: String) -> String {
+    /// Puts back a cue word that opens the transcript when an accepted cleanup lost it (#105): E2B v6 takes an opening
+    /// "no" or "sorry" for a self-correction with nothing before it. It goes back capitalized with ", ", and the output's
+    /// first word is lowercased unless it is "I" or an "I'" contraction, has more capitals (an acronym), or the transcript
+    /// capitalizes it mid-sentence (a name). Not after a spoken cancel ("never mind"), which can take the opener with it.
+    static func restoreOpeningCue(_ output: String, transcript: String) -> String {
         guard let cue = transcript.firstMatch(of: openingCue)?.1, !isBlank(output), !saysCancel(transcript),
               Alignment.tokens(output).first?.word != cue.lowercased() else { return output }
         let out = output.drop(while: \.isWhitespace)
         return cue.prefix(1).uppercased() + cue.dropFirst().lowercased() + ", " + lowercasingFirstWord(out, unlessNamedIn: transcript)
     }
 
-    /// `restoreOpener` off the alignment: the reply's first word is aligned to a word said after the openers.
-    static func alignedOpener(_ output: String, transcript: String) -> String {
+    /// Puts back the openers starting the transcript when an accepted cleanup dropped them (#171): E2B v7 drops a
+    /// "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …"). Only when the
+    /// output starts with no opener of its own and its first word is aligned to a word said after them, so a misheard
+    /// name ("and I" for a name), a reworded start or a reply that starts inside the opener stays.
+    /// They go back as said, capitalized; the output's first word is lowercased as in `restoreOpeningCue`, unless they
+    /// end a sentence. Not after a spoken cancel, like `restoreOpeningCue`.
+    /// ponytail: openers only at the very start, and a dropped "Okay" before a kept "so" stays dropped.
+    static func restoreOpener(_ output: String, transcript: String) -> String {
         guard let m = transcript.firstMatch(of: opener), !isBlank(output), !saysCancel(transcript) else { return output }
         let out = output.drop(while: \.isWhitespace)
         let a = Alignment(said: transcript, wrote: output)

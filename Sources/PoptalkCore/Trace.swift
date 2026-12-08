@@ -55,7 +55,6 @@ extension Pipeline {
         Rule("restoreMarks", .check, .repair, 75, 77),
         Rule("openingCue", .check, .repair, 105),
         Rule("opener", .check, .repair, 171),
-        Rule("alignCheck", .check, .repair, 182),
         Rule("empty", .check, .reject),
         Rule("echoesContext", .check, .reject, 29, 116, 143),
         Rule("length", .check, .reject, 100),
