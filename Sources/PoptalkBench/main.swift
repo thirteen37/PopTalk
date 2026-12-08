@@ -655,18 +655,48 @@ if let i = args.firstIndex(of: "--command-count") {
     exit(0)
 }
 
-// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl --score MODEL [--spans adapter] > scored.jsonl
+// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl [--misses] | --score MODEL [--spans adapter | --wording W] > scored.jsonl
 // Scores invented {id, text, phrase, command} rows with `Pipeline.spanCheck` on base E2B (or the adapter): each row
 // with its `score` to stdout; to stderr the AUC, the lowest threshold with no false yes, the recall there and ms per score.
 if let path = opt("--span-pairs") {
     struct Row: Codable { var id, text, phrase: String; var command: Bool; var score: Double? }
-    guard let text = try? String(contentsOfFile: path, encoding: .utf8), let model = opt("--score") else { fail("usage: --span-pairs FILE --score MODEL") }
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    // Without --score: the cue baseline (`Commands.cue`), no model. A command is a "yes"; `unclear` counted both ways.
+    guard let model = opt("--score") else {
+        var n: [String: Int] = [:]
+        for l in text.split(separator: "\n") {
+            guard let r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive),
+                  let c = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() }) else { fail("bad line in \(path)") }
+            let cue = Commands.cue(in: r.text, at: span, kind: c.kind)
+            n["\(r.command ? "command" : "mention") read as \(cue.rawValue)", default: 0] += 1
+            if args.contains("--misses"), (cue == .command) != r.command { print("\(r.id)\t\(r.command ? "command" : "mention")\t\(cue.rawValue)") }
+        }
+        func k(_ a: String, _ b: String) -> Int { n["\(a) read as \(b)"] ?? 0 }
+        func pr(_ name: String, tp: Int, fp: Int, fn: Int) {
+            print(String(format: "%@: precision %.2f (%d/%d), recall %.2f (%d/%d)", name, Double(tp) / Double(max(tp + fp, 1)), tp, tp + fp,
+                         Double(tp) / Double(max(tp + fn, 1)), tp, tp + fn))
+        }
+        for key in n.keys.sorted() { print("\(key)\t\(n[key]!)") }
+        pr("command cue only", tp: k("command", "command"), fp: k("mention", "command"), fn: k("command", "unclear") + k("command", "mention"))
+        pr("command or unclear", tp: k("command", "command") + k("command", "unclear"), fp: k("mention", "command") + k("mention", "unclear"),
+           fn: k("command", "mention"))
+        exit(0)
+    }
     let score = opt("--spans") == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore
+    // --wording purpose|effect|render: another question (`Pipeline.spanQuestion`), base scorer only.
+    let wording = opt("--wording")
+    if let wording, !Pipeline.spanWordings.contains(wording) { fail("--wording takes one of: " + Pipeline.spanWordings.joined(separator: ", ")) }
     var rows: [Row] = [], ms: [Double] = []
     for l in text.split(separator: "\n") {
         guard var r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive) else { fail("bad line in \(path): \(l.prefix(60))") }
         let start = Date()
-        r.score = try await score(model, Pipeline.spanCheck(text: r.text, span: span))
+        if let wording {
+            guard let act = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() })?.act else { fail("not a table phrase: \(r.phrase)") }
+            let q = Pipeline.spanQuestion(wording, text: r.text, span: span, act: act)
+            r.score = try await MLXProvider.baseChoiceScore(model, q.messages, q.yes, q.no)
+        } else {
+            r.score = try await score(model, Pipeline.spanCheck(text: r.text, span: span))
+        }
         if !rows.isEmpty { ms.append(Date().timeIntervalSince(start) * 1000) }  // the first one warms up
         rows.append(r)
         print(String(decoding: try JSONEncoder().encode(r), as: UTF8.self))

@@ -306,7 +306,11 @@ public enum MLXProvider {
 
     /// `yesNoScore` on the base model (#182 step 3): the LoRA layers off, as `hypScores(base: true)` does, with no
     /// stored prefix (those hold the adapter's KV) and no generation overlapping it.
-    public static let baseYesNoScore: Pipeline.YesNoScore = { model, messages in
+    public static let baseYesNoScore: Pipeline.YesNoScore = { try await baseChoiceScore($0, $1, "yes", "no") }
+
+    /// log P(`yes`) − log P(`no`) at the first reply token, on the base model; the two are any one-token replies
+    /// ("A" and "B"), each in its spellings with and without a leading space.
+    public static func baseChoiceScore(_ model: String, _ messages: [ChatMessage], _ yes: String, _ no: String) async throws -> Double {
         let (container, _, _, gate, _) = try await models.container(model)
         let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
         let start = Date()
@@ -323,7 +327,7 @@ public enum MLXProvider {
                 let text = LMInput(tokens: MLXArray(tokens.map(Int32.init))).text
                 let logits = context.model(text[.newAxis, 0...], cache: try context.model.newCache(parameters: nil), state: nil)
                     .logits[0, -1].asType(.float32)
-                return (logits[MLXArray(ids("yes"))].logSumExp() - logits[MLXArray(ids("no"))].logSumExp()).item(Float.self)
+                return (logits[MLXArray(ids(yes))].logSumExp() - logits[MLXArray(ids(no))].logSumExp()).item(Float.self)
             }
         }
         timing.info("base yes-no score \(Int(Date().timeIntervalSince(start) * 1000)) ms, \(tokens.count) tok")

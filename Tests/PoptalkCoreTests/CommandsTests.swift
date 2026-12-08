@@ -149,3 +149,37 @@ private final class Asked: @unchecked Sendable { var prompts: [String] = [] }
         }
     }
 }
+
+// Step 3: command or mention from the words around the phrase.
+
+@Test func cueReadsTheWordsAroundThePhrase() {
+    func cue(_ text: String, _ phrase: String) -> Commands.Cue {
+        Commands.cue(in: text, at: text.range(of: phrase)!, kind: Commands.table.first { $0.phrase == phrase }!.kind)
+    }
+    #expect(cue("Are we on for lunch question mark", "question mark") == .command)
+    #expect(cue("Did he call back, question mark, because I need to know", "question mark") == .command)
+    #expect(cue("Thanks for the quick review new line Bob", "new line") == .command)
+    #expect(cue("Put a question mark after the heading.", "question mark") == .mention)
+    #expect(cue("There is a big question mark over the venue.", "question mark") == .mention)
+    #expect(cue("You forgot to close paren on the last line.", "close paren") == .mention)
+    #expect(cue("Please don't delete that folder.", "delete that") == .mention)
+    #expect(cue("never mind the mess, come in", "never mind") == .mention)
+    #expect(cue("I'll bring the dessert delete that I'll bring the salad", "delete that") == .unclear)
+    #expect(cue("Hi team new paragraph the build is green", "new paragraph") == .unclear)
+    // A determiner two words back can't tell "the address" from "a big": read as a mention, so no command is invented.
+    #expect(cue("Can you send me the address question mark", "question mark") == .mention)
+}
+
+@Test func spanQuestionsShowThePhraseAndWhatItWouldDo() {
+    let text = "Are we on for lunch question mark thanks"
+    let span = text.range(of: "question mark")!
+    let purpose = Pipeline.spanQuestion("purpose", text: text, span: span, act: .question)
+    #expect(purpose.messages[0].content.contains("did the speaker say \"question mark\" to put a \"?\", or as part of the sentence?"))
+    #expect((purpose.yes, purpose.no) == ("A", "B"))
+    #expect(Pipeline.spanQuestion("effect", text: text, span: span, act: .question).messages[0].content.contains("lunch «question mark» thanks"))
+    #expect(Pipeline.spanQuestion("render", text: text, span: span, act: .question).messages[0].content
+        .contains("A: Are we on for lunch? thanks\nB: Are we on for lunch question mark thanks"))
+    let cancel = "Book it for Tuesday scratch that book it for Friday"
+    #expect(Pipeline.spanQuestion("render", text: cancel, span: cancel.range(of: "scratch that")!, act: .cancel).messages[0].content
+        .contains("A: Book it for Friday\nB: Book it"))
+}

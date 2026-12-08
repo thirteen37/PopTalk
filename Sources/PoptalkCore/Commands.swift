@@ -187,3 +187,104 @@ extension Pipeline {
             + "Is the phrase between « and » a command to the dictation tool?")]
     }
 }
+
+// #182 step 3: command or mention, from the words around the phrase. No model.
+extension Commands {
+    public enum Cue: String, Sendable { case mention, command, unclear }
+
+    private static let determiners: Set<String> = ["a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our",
+                                                  "their", "every", "each", "any", "some", "another", "one", "no"]
+    /// Words a verb follows: "to", auxiliaries, negations, frequency adverbs and subject pronouns ("to close paren",
+    /// "don't delete that", "I always forget the").
+    private static let governors: Set<String> = ["to", "can", "can't", "could", "will", "won't", "would", "should", "shouldn't", "must", "may",
+                                                "might", "do", "don't", "does", "doesn't", "did", "didn't", "never", "always", "often",
+                                                "sometimes", "usually", "please", "i", "you", "we", "they", "he", "she"]
+
+    /// Whether the phrase at `range` of `text` reads as a command to the dictation tool or as part of the sentence,
+    /// from cues that hold for every phrase of the table:
+    /// - mention: it opens the dictation; a `governors` word is right before it; or a determiner is right before it, or
+    ///   one word further back for a layout phrase ("a big question mark"). A cancel takes one after a noun ("the
+    ///   dessert, delete that"), so only the word right before counts there.
+    /// - command: otherwise, when it ends the dictation, has a pause (. , ; : ! ?) on either side, or a capitalized
+    ///   word other than "I" follows.
+    /// - unclear: neither.
+    /// ponytail: no part-of-speech tagging, so "the address question mark" reads as a mention like "a big question
+    /// mark" does: a command missed, never one invented.
+    public static func cue(in text: String, at range: Range<String.Index>, kind: Command.Kind) -> Cue {
+        let before = text[..<range.lowerBound].split(whereSeparator: \.isWhitespace).suffix(2).map(String.init)
+        let after = text[range.upperBound...]
+        func pause(_ s: some StringProtocol) -> Bool { s.last.map { ".,;:!?\n".contains($0) } == true }
+        func word(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .punctuationCharacters) }
+        guard let prev = before.last else { return .mention }
+        let pausedBefore = pause(prev) || text[..<range.lowerBound].last == "\n"
+        if !pausedBefore {
+            if governors.contains(word(prev)) || determiners.contains(word(prev)) { return .mention }
+            if kind == .layout, before.count == 2, !pause(before[0]), determiners.contains(word(before[0])) { return .mention }
+        }
+        let next = after.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let rest = after.drop(while: \.isWhitespace)
+        if pausedBefore || rest.first.map({ ".,;:!?".contains($0) }) == true || after.contains(where: { $0.isLetter || $0.isNumber }) == false { return .command }
+        if let next, next.first?.isUppercase == true, !["i", "i'll", "i'm", "i've", "i'd"].contains(word(next)) { return .command }
+        return .unclear
+    }
+}
+
+// #182 step 3: other wordings of the span question, for `PoptalkBench --span-pairs --wording`. Bench only.
+extension Command.Act {
+    /// What the command does, as the questions say it.
+    var effect: String {
+        switch self {
+        case .line: "start a new line"
+        case .paragraph: "start a new paragraph"
+        case .quoteOpen: "open a quotation"
+        case .quoteClose: "close a quotation"
+        case .parenOpen: "open a bracket"
+        case .parenClose: "close a bracket"
+        case .question: "put a \"?\""
+        case .exclamation: "put a \"!\""
+        case .period: "put a \".\""
+        case .cancel: "take back what they just said"
+        case .correction: "correct what they just said"
+        }
+    }
+    var mark: String {
+        switch self {
+        case .line: "\n"
+        case .paragraph: "\n\n"
+        case .quoteOpen: " “"
+        case .quoteClose: "” "
+        case .parenOpen: " ("
+        case .parenClose: ") "
+        case .question: "? "
+        case .exclamation: "! "
+        case .period: ". "
+        case .cancel, .correction: ""
+        }
+    }
+}
+
+extension Pipeline {
+    public static let spanWordings = ["purpose", "effect", "render"]
+
+    /// The span question in one of `spanWordings`, with the reply that means "command" and the one that means "dictation".
+    public static func spanQuestion(_ wording: String, text: String, span: Range<String.Index>, act: Command.Act)
+        -> (messages: [ChatMessage], yes: String, no: String) {
+        let phrase = text[span], before = text[..<span.lowerBound], after = text[span.upperBound...]
+        switch wording {
+        case "purpose":
+            return ([ChatMessage(role: "user", content: "<said>\(text)</said>\nIn this dictation, did the speaker say \"\(phrase)\" "
+                + "to \(act.effect), or as part of the sentence? Answer A (to \(act.effect)) or B (part of the sentence).")], "A", "B")
+        case "effect":
+            return ([ChatMessage(role: "user", content: "A dictation tool is typing what this speaker says.\n<said>\(before)«\(phrase)»\(after)</said>\n"
+                + "At «\(phrase)», does the speaker want the tool to \(act.effect) instead of typing the words \"\(phrase)\"? "
+                + "Answer yes or no.")], "yes", "no")
+        default:
+            let trim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:"))
+            let (head, tail) = (before.trimmingCharacters(in: trim), after.trimmingCharacters(in: trim))
+            let done = act == .cancel ? tail.prefix(1).uppercased() + tail.dropFirst()
+                : (head + act.mark + tail).trimmingCharacters(in: .whitespaces)
+            return ([ChatMessage(role: "user", content: "A speaker dictated this to a dictation tool:\n<said>\(text)</said>\n"
+                + "Which text does the speaker want typed?\nA: \(done)\nB: \(text)\nAnswer A or B.")], "A", "B")
+        }
+    }
+}
