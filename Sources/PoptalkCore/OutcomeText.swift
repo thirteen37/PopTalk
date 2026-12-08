@@ -1,27 +1,5 @@
-/// Lines of the outcome overlay (#56): what was heard (dimmed), the result, then the label.
-public struct OutcomeLines: Equatable, Sendable {
-    /// nil when there's no transcript or it matches the result.
-    public var heard: String?
-    public var result: String?
-    /// Empty when an edit's action moved onto the result line.
-    public var label: String
-}
-
+/// Fitting the outcome overlay's text to its line cap (#82, #184).
 public enum OutcomeText {
-    /// Characters per line before middle truncation: a first cut, a little over the overlay's four-line cap at its
-    /// max width, which `fit` then enforces (#82).
-    public static let limit = 400
-
-    /// `edit`: the label is an action ("Corrected"), shown as "Corrected → text" instead of on the label line.
-    public static func lines(heard: String?, result: String?, label: String, edit: Bool, limit: Int = limit) -> OutcomeLines {
-        let h = heard?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let r = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !r.isEmpty else { return OutcomeLines(heard: nil, result: nil, label: label) }
-        let body = middle(r, limit: limit)
-        return OutcomeLines(heard: h.isEmpty || h == r ? nil : middle(h, limit: limit),
-                            result: edit ? "\(label) → \(body)" : body, label: edit ? "" : label)
-    }
-
     /// At most `limit` characters, keeping the start and end around a "…", cut between words when it can be (#82).
     public static func middle(_ text: String, limit: Int) -> String {
         guard text.count > limit else { return text }
@@ -41,5 +19,64 @@ public enum OutcomeText {
             if fits(s) { (best, lo) = (s, mid + 1) } else { hi = mid - 1 }
         }
         return best
+    }
+
+    /// Sentences of `text`, without the whitespace around them: each ends after a run of ".!?" (and a closing quote or
+    /// bracket) followed by whitespace, or at a line break.
+    public static func sentences(_ text: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = [], start: String.Index?, end = text.startIndex
+        for i in text.indices {
+            let c = text[i]
+            guard c.isWhitespace else {
+                if start == nil { start = i }
+                end = text.index(after: i)
+                continue
+            }
+            guard let s = start else { continue }
+            let last = text[text.index(before: end)]
+            let stop = ".!?".contains(last)
+                || "\"”')]".contains(last) && end > text.index(after: s) && ".!?".contains(text[text.index(end, offsetBy: -2)])
+            if c.isNewline || stop { out.append(s..<end); start = nil }
+        }
+        if let s = start { out.append(s..<end) }
+        return out
+    }
+
+    /// The parts of `text` to show when it's too long for the overlay (#184), whole sentences in order, `nil` for each
+    /// run of sentences left out ("···", `joined`); `fits` says whether a choice fits. All of it if that fits. With
+    /// `marks` (an edit's changes): the sentences that hold them, else nil. Without: from the start and the end
+    /// alternately while they fit; nil when not even the first does.
+    public static func fold(_ text: String, keeping marks: [Range<String.Index>],
+                            fits: ([Range<String.Index>?]) -> Bool) -> [Range<String.Index>?]? {
+        let all = sentences(text)
+        guard let first = all.first, let last = all.last else { return nil }
+        func pieces(_ keep: Set<Int>) -> [Range<String.Index>?] {
+            var out: [Range<String.Index>?] = []
+            for (i, r) in all.enumerated() {
+                if !keep.contains(i) {
+                    if out.last != .some(nil) { out.append(nil) }
+                } else if keep.contains(i - 1), let prev = out.last, let p = prev {
+                    out[out.count - 1] = p.lowerBound..<r.upperBound
+                } else { out.append(r) }
+            }
+            return out
+        }
+        if fits([first.lowerBound..<last.upperBound]) { return [first.lowerBound..<last.upperBound] }
+        if !marks.isEmpty {
+            let keep = Set(all.indices.filter { i in marks.contains { $0.overlaps(all[i]) } })
+            return fits(pieces(keep)) ? pieces(keep) : nil
+        }
+        var keep = Set<Int>()
+        for k in 0..<all.count {
+            let i = k % 2 == 0 ? k / 2 : all.count - 1 - k / 2
+            guard fits(pieces(keep.union([i]))) else { break }
+            keep.insert(i)
+        }
+        return keep.isEmpty ? nil : pieces(keep)
+    }
+
+    /// `fold`'s parts of `text` as shown: a gap is "···".
+    public static func joined(_ text: String, _ pieces: [Range<String.Index>?]) -> String {
+        pieces.map { $0.map { String(text[$0]) } ?? "···" }.joined(separator: " ")
     }
 }

@@ -64,6 +64,76 @@ public enum HypPick {
         }
         return groups.count > 1 ? groups : []
     }
+
+    /// The outcome overlay's speech model details (#184): a row per place the `groups` disagree, words compared as
+    /// `SpeechMetrics.words` does (case doesn't count). Each row has up to `before` words of the picked text before it
+    /// and `after` after ("…" where more were left out), and what each group heard there, the picked one first,
+    /// groups that heard the same sharing it. `span`: the picked words, in the picked group's text.
+    public static func differences(_ groups: [PickGroup], before: Int = 2, after: Int = 1) -> [PickDiff] {
+        guard let ref = groups.firstIndex(where: \.picked) ?? groups.indices.first else { return [] }
+        let p = WordDiff.tokens(groups[ref].text)
+        let caseless = { (a: WordDiff.Token, b: WordDiff.Token) in a.key.lowercased() == b.key.lowercased() }
+        // Per group: its tokens, the token of it each picked word matched, and the picked ranges it differs over.
+        var heard: [(tokens: [WordDiff.Token], match: [Int?])] = [], spans: [Range<Int>] = []
+        for g in groups {
+            let t = WordDiff.tokens(g.text)
+            var match = [Int?](repeating: nil, count: p.count), (i, start) = (0, nil as Int?)
+            for op in WordDiff.align(p, t, removedFirst: true, same: caseless) {
+                switch op {
+                case .keep(let a, let b):
+                    if let s = start { spans.append(s..<a); start = nil }
+                    (match[a], i) = (b, a + 1)
+                case .remove(let a): start = start ?? a; i = a + 1
+                case .add: start = start ?? i
+                }
+            }
+            if let s = start { spans.append(s..<p.count) }
+            heard.append((t, match))
+        }
+        // Spans that overlap or touch are one row, so the words either side of a row are heard alike by every group.
+        var rows: [Range<Int>] = []
+        for s in spans.sorted(by: { ($0.lowerBound, $0.upperBound) < ($1.lowerBound, $1.upperBound) }) {
+            if let last = rows.last, s.lowerBound <= last.upperBound { rows[rows.count - 1] = last.lowerBound..<max(last.upperBound, s.upperBound) }
+            else { rows.append(s) }
+        }
+        func words(_ text: String, _ t: [WordDiff.Token], _ r: Range<Int>) -> String {
+            r.isEmpty ? "" : String(text[t[r.lowerBound].range.lowerBound..<t[r.upperBound - 1].range.upperBound])
+        }
+        return rows.map { r in
+            var found: [(text: String, key: [String], groups: [Int])] = []
+            for k in [ref] + groups.indices.filter({ $0 != ref }) {
+                let (t, match) = heard[k]
+                let lo = r.lowerBound > 0 ? match[r.lowerBound - 1]! + 1 : 0, hi = r.upperBound < p.count ? match[r.upperBound]! : t.count
+                let text = words(groups[k].text, t, lo..<hi), key = SpeechMetrics.words(text)
+                if let v = found.firstIndex(where: { $0.key == key }) { found[v].groups.append(k) } else { found.append((text, key, [k])) }
+            }
+            let variants = found.enumerated().map { n, v in
+                PickVariant(text: v.text, label: v.groups.sorted().map { groups[$0].label }.joined(separator: ", "), picked: n == 0)
+            }
+            let b = max(0, r.lowerBound - before), a = min(p.count, r.upperBound + after), text = groups[ref].text
+            return PickDiff(before: (b > 0 ? "…" : "") + words(text, p, b..<r.lowerBound),
+                            after: words(text, p, r.upperBound..<a) + (a < p.count ? "…" : ""),
+                            variants: variants,
+                            span: r.isEmpty ? nil : p[r.lowerBound].range.lowerBound..<p[r.upperBound - 1].range.upperBound)
+        }
+    }
+}
+
+/// A row of `HypPick.differences`: the words around a disagreement and what each group heard there.
+public struct PickDiff: Equatable, Sendable {
+    public var before: String
+    public var after: String
+    public var variants: [PickVariant]
+    public var span: Range<String.Index>?
+}
+
+/// What one or more groups heard at a `PickDiff`: "sync", heard by "v3, Ultra", the picked one.
+public struct PickVariant: Equatable, Sendable {
+    public var text: String
+    public var label: String
+    public var picked: Bool
+
+    public init(text: String, label: String, picked: Bool) { (self.text, self.label, self.picked) = (text, label, picked) }
 }
 
 /// One recognizer's hypothesis in a pick: its `ModelSettings.speechModels` id and boosted transcript. Stored in the

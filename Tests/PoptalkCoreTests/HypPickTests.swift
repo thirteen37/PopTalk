@@ -118,4 +118,35 @@ private final class Seen: @unchecked Sendable {
     private var value: [[ChatMessage]] = []
     var chats: [[ChatMessage]] { lock.withLock { value } }
     func set(_ c: [[ChatMessage]]) { lock.withLock { value = c } }
+
+    // #184: a row per place the recognizers disagree, the picked words first, with a little context.
+    @Test func differencesShowOnlyWhereRecognizersDisagree() {
+        func c(_ model: String, _ text: String, _ picked: Bool = false) -> HypCandidate {
+            HypCandidate(model: model, transcript: text, picked: picked)
+        }
+        let picked = "Okay, so push the fix and ping the sync channel once the build passes."
+        let rows = HypPick.differences(HypPick.groups([
+            c("v2", "okay so push the fix and ping the sink channel once the build passes"),
+            c("v3", picked, true),
+            c("ultra", "okay so push the fix and ping the sync channel once the bill passes")]))
+        #expect(rows.map(\.before) == ["…ping the", "…once the"])
+        #expect(rows.map(\.after) == ["channel…", "passes."])
+        #expect(rows.map { $0.variants } == [
+            [PickVariant(text: "sync", label: "v3, Ultra", picked: true), PickVariant(text: "sink", label: "v2", picked: false)],
+            [PickVariant(text: "build", label: "v2, v3", picked: true), PickVariant(text: "bill", label: "Ultra", picked: false)]])
+        #expect(rows.compactMap(\.span).map { String(picked[$0]) } == ["sync", "build"])
+    }
+
+    @Test func differencesCoverWordsAddedOrLeftOut() {
+        func c(_ model: String, _ text: String, _ picked: Bool = false) -> HypCandidate {
+            HypCandidate(model: model, transcript: text, picked: picked)
+        }
+        // Extra words in one hearing, and words missing at the start; case alone is no difference.
+        let rows = HypPick.differences(HypPick.groups([c("v2", "Send the file today", true), c("v3", "the File today please")]))
+        #expect(rows.map(\.before) == ["", "…file today"])
+        #expect(rows.map { $0.variants.map(\.text) } == [["Send", ""], ["", "please"]])
+        #expect(rows.map(\.after) == ["the…", ""])
+        #expect(rows.map { $0.span == nil } == [false, true])
+        #expect(HypPick.differences([]).isEmpty)
+    }
 }
