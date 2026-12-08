@@ -14,6 +14,24 @@ import Testing
     }
 }
 
+@Test func morePasswordManagersAreSensitive() {  // #178: the IDs in Cotypist's skip list
+    for id in ["com.agilebits.onepassword", "com.lastpass.lastpassmacdesktop", "com.dashlane.Dashlane",
+               "com.keepersecurity.passwordmanager", "com.callpod.keepermac.lite", "com.sibersystems.RoboFormMac",
+               "com.nordsec.nordpass", "com.ascendo.DataVaultMac", "com.mseven.msecuremac",
+               "com.symantec.NortonPasswordManager.combined", "org.keepassx.keepassx", "com.selznick.PasswordWallet",
+               "com.outercorner.Secrets", "com.outercorner.osx.Secrets", "com.outercorner.Secrets-setapp"] {
+        #expect(CapturePolicy.isSensitive(subrole: nil, bundleID: id), "\(id)")
+    }
+}
+
+@Test func safariPrivateWindowsByAddressField() {  // #178: Safari's title has no marker; its address field says so
+    #expect(CapturePolicy.isPrivateWindow(bundleID: "com.apple.Safari", title: "Start Page",
+                                          addressField: "smart search field in a private window"))
+    #expect(!CapturePolicy.isPrivateWindow(bundleID: "com.apple.Safari", title: "Start Page", addressField: "smart search field"))
+    #expect(!CapturePolicy.isPrivateWindow(bundleID: "com.apple.Safari", title: "Start Page", addressField: nil))
+    #expect(!CapturePolicy.isPrivateWindow(bundleID: "com.apple.Notes", title: "Notes", addressField: "in a private window"))
+}
+
 @Test func privateBrowserWindowsByTitle() {
     #expect(CapturePolicy.isPrivateWindow(bundleID: "com.google.Chrome", title: "New Tab - Google Chrome (Incognito)"))
     #expect(CapturePolicy.isPrivateWindow(bundleID: "org.mozilla.firefox", title: "Mozilla — Private Browsing"))
