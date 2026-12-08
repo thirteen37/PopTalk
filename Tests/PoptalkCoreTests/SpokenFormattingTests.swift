@@ -60,6 +60,29 @@ private let f = Pipeline.spokenFormatting
     #expect(f("hi team new paragraph the build is green") == "hi team new paragraph the build is green")
 }
 
+// #181: a spoken end mark as its own delimited unit (the "new line" rule) after a word replaces the punctuation
+// before it; the next letter is capitalized. Undelimited, or with no word before it, it is the noun.
+@Test func endMarksAsStandaloneUnits() {
+    #expect(f("Are we still on for lunch, question mark") == "Are we still on for lunch?")
+    #expect(f("Are we still on for lunch, question mark.") == "Are we still on for lunch?")
+    #expect(f("We shipped it. Exclamation mark.") == "We shipped it!")
+    #expect(f("We shipped it, exclamation point") == "We shipped it!")
+    #expect(f("That is the plan, period, nothing else changes.") == "That is the plan. Nothing else changes.")
+    #expect(f("Send it today, full stop. Then call me.") == "Send it today. Then call me.")
+    #expect(f("Can you join, question mark, we start at noon.") == "Can you join? We start at noon.")
+    #expect(f("Is it ready, question mark, new line, Bob") == "Is it ready?\nBob")
+    #expect(f("Is it ready, question mark\nThanks") == "Is it ready?\nThanks")
+}
+
+@Test func endMarkNounsStayLiteral() {
+    for s in ["it failed to add question mark punctuation", "put a question mark after it",
+              "the period ended", "Question mark", "question mark.", "Period.",
+              "Over the last period, sales grew.", "I came to a full stop at the light.",
+              "Add an exclamation point, please."] {
+        #expect(f(s) == s, "\(s)")
+    }
+}
+
 private func dictate(_ transcript: String, reply: @escaping @Sendable ([ChatMessage]) -> String) async -> Outcome {
     let p = Pipeline(complete: { _, m, _, _ in reply(m) },
                      vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
