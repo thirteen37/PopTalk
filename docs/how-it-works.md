@@ -112,6 +112,7 @@ Related matching elsewhere:
 - **Skip-cleanup gate** (experimental, off): a dictation goes in as heard only if it has no filler or correction cue, no spoken command, starts capitalized, ends with `.`, `!` or `?`, has at most 40 words, and the sound-alike shortlist finds no near-miss term in it (`Pipeline.skipsLLM`).
 - **Typed fixes:** when you fix a dictation by typing, PopTalk diffs your version against the insert word by word (`TypedCorrection`). A replaced word that came from the transcript, where your word didn't, counts as misheard and becomes a vocabulary offer, with what was heard as its alias.
 - **Re-dictation** (history only): a dictation into the same field within 30 s of the insert, or 120 s after it was deleted or undone, that is at least 0.6 similar to the last raw transcript is recorded as saying it again (`Redictation`).
+- **Trace** (history only, #182): each request's history line lists the stages and rules it reached (`Pipeline.rules`), whether each changed or decided anything, and seconds for the timed ones. Names and numbers only, no text. [`docs/guards.md`](guards.md) has the names.
 
 On an M-series Mac, the time from releasing the key to inserted text is usually under a second. The fixed start of each prompt (instructions, screen context) is cached between requests, which cuts prompt processing time. With MLX, once the screen is read during the hold, a dictation's prompt is prefilled up to the transcript and cached (#139), so release only processes the transcript.
 
