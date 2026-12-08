@@ -737,7 +737,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             p.remembers = false
             let t = Date()
             let res = await p.run(Request(transcript: r.transcript, selection: r.selection,
-                                          context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr)))
+                                          context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
             try? FileManager.default.removeItem(at: dir)
             let (action, label, output): (String, String, String) = switch res.outcome {
             case let .replaceSelection(s, l): ("replace", l, s)
