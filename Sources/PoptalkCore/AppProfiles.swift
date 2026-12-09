@@ -63,11 +63,14 @@ public struct AppProfile: Codable, Identifiable, Equatable, Sendable {
     public var terminal: Bool?
     /// "Format for the app" (#170); nil: automatic (`AppFormat.automatic`). Optional, so older profiles decode.
     public var format: AppFormat?
+    /// #199: a code editor's opt-in to learning writing conventions from typing (`CapturePolicy.isCodeEditor`); nil:
+    /// not learned from there. Other apps learn unless `off` has `.conventions`. App-only profiles only.
+    public var learnTyping: Bool?
 
     public init(bundleID: String = "", domain: String = "", off: Set<ContextSource> = [], cleanup: CleanupLevel? = nil,
-                terminal: Bool? = nil, format: AppFormat? = nil) {
+                terminal: Bool? = nil, format: AppFormat? = nil, learnTyping: Bool? = nil) {
         (self.bundleID, self.domain, self.off, self.cleanup, self.terminal) = (bundleID, domain, off, cleanup, terminal)
-        self.format = format
+        (self.format, self.learnTyping) = (format, learnTyping)
     }
 
     /// The host part of what a user typed: "https://Mail.Example.com/inbox" → "mail.example.com", "*.example.com" →
@@ -165,6 +168,14 @@ public enum AppProfiles {
         }
     }
 
+    /// #199: whether typing in app `bundleID` may teach writing conventions: not where its profile turns them off, and
+    /// a code editor only when its app-only profile opts in (`learnTyping`). Never a terminal or password manager.
+    public static func learnsTyping(bundleID: String, terminal: Bool, profiles: [AppProfile]) -> Bool {
+        let optedIn = profiles.first { $0.matchesAppOnly(bundleID) }?.learnTyping == true
+        return CapturePolicy.learnsTyping(bundleID: bundleID, terminal: terminal, optedIn: optedIn)
+            && resolve(bundleID: bundleID, domain: nil, isPrivate: false, profiles: profiles, defaults: ContextSources()).sources.conventions
+    }
+
     /// The menu's "Don't read the screen in ‹app›": whether `bundleID`'s app-only profile turns every screen source off.
     public static func screenOff(_ bundleID: String, in profiles: [AppProfile]) -> Bool {
         profiles.first { $0.matchesAppOnly(bundleID) }.map { ContextSource.screen.isSubset(of: $0.off) } ?? false
@@ -178,7 +189,8 @@ public enum AppProfiles {
             return
         }
         if on { profiles[i].off.formUnion(ContextSource.screen) } else { profiles[i].off.subtract(ContextSource.screen) }
-        if profiles[i].off.isEmpty, profiles[i].cleanup == nil, profiles[i].terminal == nil, profiles[i].format == nil { profiles.remove(at: i) }
+        if profiles[i].off.isEmpty, profiles[i].cleanup == nil, profiles[i].terminal == nil, profiles[i].format == nil,
+           profiles[i].learnTyping == nil { profiles.remove(at: i) }
     }
 }
 

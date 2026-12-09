@@ -220,10 +220,10 @@ public struct ConventionRuleSet: Sendable {
     static let stress = [String(repeating: "6 pm 10,000 e-mail $5.00 Dec 9th aaaa 1111 ", count: 50)]
         + [8, 16, 24, 32, 48].flatMap { n in ["1", "a", "A", "1 ", "a ", "1.", "1,"].map { String(repeating: $0, count: n) + "!" } }
 
-    /// Over 5 ms on a stress string, twice (a busy machine gets a second chance); stops at the first slow one.
+    /// Over 5 ms on a stress string three times running (a busy machine gets more chances); stops at the first slow one.
     static func slow(_ re: NSRegularExpression) -> Bool {
         stress.contains { s in
-            (0..<2).allSatisfy { _ in
+            (0..<3).allSatisfy { _ in
                 let start = Date()
                 _ = re.numberOfMatches(in: s, range: NSRange(s.startIndex..., in: s))
                 return Date().timeIntervalSince(start) > 0.005
@@ -249,7 +249,8 @@ public struct ConventionRuleSet: Sendable {
             if let g = t.groups.required.first(where: { !everyForm.contains($0) }) { throw fail("form \(f.id) writes {\(g)}, which not every form captures") }
             if let g = t.groups.optional.first(where: { !someForm.contains($0) }) { throw fail("form \(f.id) writes {\(g)}, which no form captures") }
         }
-        for f in forms where slow(f.regex) { throw fail("form \(f.id): the regex is too slow") }
+        // User rules only: the built-ins are timed by a unit test, so a busy launch can't turn one off.
+        for f in forms where user && slow(f.regex) { throw fail("form \(f.id): the regex is too slow") }
         for f in forms {
             guard !f.form.example.isEmpty, f.isWhole(f.form.example) else { throw fail("example \"\(f.form.example)\" doesn't match its form \(f.id)") }
             if let other = forms.first(where: { $0.id != f.id && $0.isWhole(f.form.example) }) {

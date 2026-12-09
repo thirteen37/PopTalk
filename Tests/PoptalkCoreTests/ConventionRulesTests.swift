@@ -12,6 +12,7 @@ private func rules(_ json: String) -> ConventionRuleSet { ConventionRuleSet.load
     #expect(set.rules.count >= 20)
     #expect(set.rules.contains { $0.rule.id == "time.ampm" })
     #expect(set.rules.filter { $0.key == "unit.length" }.count >= 6)
+    #expect(!set.rules.flatMap(\.forms).contains { ConventionRuleSet.slow($0.regex) })
 }
 
 @Test func templatesRenderGroupsFiltersAndOptionalParts() throws {

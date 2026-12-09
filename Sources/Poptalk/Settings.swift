@@ -667,6 +667,15 @@ private struct ProfileSheet: View {
                         Text("In a terminal, PopTalk undoes and edits with backspaces, since ⌘Z isn't a text undo there.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if CapturePolicy.isCodeEditor(draft.bundleID) {
+                        Section {
+                            Toggle("Learn writing conventions from typing here", isOn: Binding(
+                                get: { draft.learnTyping == true }, set: { draft.learnTyping = $0 ? true : nil }))
+                        } footer: {
+                            Text("Off by default in code editors, since most of what's typed there is code. Terminals are never learned from.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -674,7 +683,7 @@ private struct ProfileSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(others.contains { $0.id == draft.id } ? "Save" : "Add") {
                     draft.domain = AppProfile.host(draft.domain)
-                    if !appOnly { draft.terminal = nil }
+                    if !appOnly { (draft.terminal, draft.learnTyping) = (nil, nil) }
                     save(draft)
                     dismiss()
                 }

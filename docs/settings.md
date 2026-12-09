@@ -57,6 +57,7 @@ A profile for an app, a website, or an app and a website changes these for that 
 | Format | The app's [format style](how-it-works.md#format-for-the-app), in place of the automatic one. |
 | Terminal | Automatic (what PopTalk detects), On or Off. See [terminals](how-it-works.md#terminals). |
 | Learn and use writing conventions | On. Off: nothing typed in that app is learned from, and its dictations aren't rewritten, pins included. |
+| Learn writing conventions from typing here | Code editors only (app profiles): off by default, since what's typed there is mostly code. Terminals are never learned from. |
 
 ## Permissions
 

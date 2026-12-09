@@ -22,11 +22,14 @@ public enum CapturePolicy {
         "org.gnu.Emacs", "org.vim.MacVim", "com.neovide.neovide",
     ]
 
-    /// Whether typing in this app may teach writing conventions (#199): never in a terminal (`Terminal.isTerminal`), a
-    /// code editor or a password manager. Secure input, password fields and private windows are checked per key.
-    public static func learnsTyping(bundleID: String?, terminal: Bool) -> Bool {
-        guard let bundleID, !terminal else { return false }
-        return !passwordManagers.contains(bundleID) && !codeEditors.contains(bundleID) && !bundleID.hasPrefix("com.jetbrains.")
+    public static func isCodeEditor(_ bundleID: String) -> Bool { codeEditors.contains(bundleID) || bundleID.hasPrefix("com.jetbrains.") }
+
+    /// Whether typing in this app may teach writing conventions (#199): never in a terminal (`Terminal.isTerminal`) or a
+    /// password manager; in a code editor only `optedIn` (its app profile's `learnTyping`). Secure input, password
+    /// fields and private windows are checked per word.
+    public static func learnsTyping(bundleID: String?, terminal: Bool, optedIn: Bool = false) -> Bool {
+        guard let bundleID, !terminal, !passwordManagers.contains(bundleID) else { return false }
+        return optedIn || !isCodeEditor(bundleID)
     }
 
     static let browsers: Set<String> = [

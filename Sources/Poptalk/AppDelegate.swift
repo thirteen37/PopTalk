@@ -647,15 +647,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// #199: whether typing in the frontmost app may teach conventions, worked out when it comes to the front (or the
     /// profiles or terminal detection change), not per keystroke. Never PopTalk itself, a terminal (or an app still
-    /// being checked), a code editor or password manager, nor an app whose profile turns conventions off. Website
+    /// being checked) or password manager, a code editor unless its profile opts in, nor an app whose profile turns
+    /// conventions off. Website
     /// profiles aren't looked up per keystroke: they stop the rewriting, not the learning.
     private func updateConventionsFront() {
         guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { conventions.front = nil; return }
         let terminal = isTerminal(app)
         let allowed = app.processIdentifier != getpid() && !terminalPending.contains(id)
-            && CapturePolicy.learnsTyping(bundleID: id, terminal: terminal)
-            && AppProfiles.resolve(bundleID: id, domain: nil, isPrivate: false, profiles: AppProfiles.load(.standard),
-                                   defaults: ContextSources(.standard)).sources.conventions
+            && AppProfiles.learnsTyping(bundleID: id, terminal: terminal, profiles: AppProfiles.load(.standard))
         conventions.front = (app.processIdentifier, id, allowed)
     }
 

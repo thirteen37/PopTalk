@@ -167,6 +167,23 @@ private func pipeline(reply: String?) -> Pipeline {
     #expect(!r.sources.conventions && r.sources.focusedText)
 }
 
+// A code editor's app profile can opt in; a terminal or password manager can't.
+@Test func codeEditorsLearnOnlyWhenTheirProfileOptsIn() {
+    let vsc = "com.microsoft.VSCode"
+    #expect(CapturePolicy.isCodeEditor(vsc) && CapturePolicy.isCodeEditor("com.jetbrains.goland") && !CapturePolicy.isCodeEditor("com.example.Notes"))
+    #expect(!AppProfiles.learnsTyping(bundleID: vsc, terminal: false, profiles: []))
+    #expect(AppProfiles.learnsTyping(bundleID: vsc, terminal: false, profiles: [AppProfile(bundleID: vsc, learnTyping: true)]))
+    #expect(!AppProfiles.learnsTyping(bundleID: vsc, terminal: false, profiles: [AppProfile(bundleID: vsc, off: [.conventions], learnTyping: true)]))
+    #expect(!AppProfiles.learnsTyping(bundleID: vsc, terminal: false, profiles: [AppProfile(bundleID: vsc, domain: "example.com", learnTyping: true)]))
+    #expect(!AppProfiles.learnsTyping(bundleID: "com.example.Term", terminal: true, profiles: [AppProfile(bundleID: "com.example.Term", learnTyping: true)]))
+    #expect(!AppProfiles.learnsTyping(bundleID: "com.bitwarden.desktop", terminal: false, profiles: [AppProfile(bundleID: "com.bitwarden.desktop", learnTyping: true)]))
+    #expect(AppProfiles.learnsTyping(bundleID: "com.example.Notes", terminal: false, profiles: []))
+    #expect(!AppProfiles.learnsTyping(bundleID: "com.example.Notes", terminal: false, profiles: [AppProfile(bundleID: "com.example.Notes", off: [.conventions])]))
+    // Profiles saved before the field decode.
+    let old = try? JSONDecoder().decode(AppProfile.self, from: Data(#"{"id": "\#(UUID())", "bundleID": "a.b", "domain": "", "off": []}"#.utf8))
+    #expect(old?.learnTyping == nil)
+}
+
 @Test func aTypingRunEndsWordsAtWhitespaceAndKeepsTheLastCharacters() {
     var r = TypingRun()
     #expect(r.type("6") == nil && r.type("p") == nil && r.type("m") == nil)
