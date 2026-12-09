@@ -558,6 +558,25 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
         == "The events go through A B before they reach the warehouse.")
 }
 
+@Test func changeToASpellingUsesTheSpelledWordsCasing() async {
+    // The model carries the change out but cases the word its own way: the spelling's casing wins, as `spelledWord`'s.
+    let sel = "The events go through cafe before they reach the warehouse."
+    let shouted = await pipeline(reply: edit("correct", "The events go through KAFKA before they reach the warehouse."))
+        .run(req("Change cafe to K A F K A", selection: sel))
+    #expect(shouted.outcome == .replaceSelection("The events go through Kafka before they reach the warehouse.", label: "Corrected"))
+    let billing = "The billing service was rewritten in elastic last year."
+    let lower = await pipeline(reply: edit("correct", "The billing service was rewritten in elixir last year."))
+        .run(req("Change elastic to E L I X I R.", selection: billing))
+    #expect(lower.outcome == .replaceSelection("The billing service was rewritten in Elixir last year.", label: "Corrected"))
+    #expect(Pipeline.spliceChange("Kafka", utterance: "change cafe to all caps K A F K A", selection: sel)
+        == "The events go through KAFKA before they reach the warehouse.")
+    #expect(Pipeline.spliceChange("Kafka", utterance: "change cafe to capital K capital A F K A", selection: sel)
+        == "The events go through KAfka before they reach the warehouse.")
+    // X not in the text: the reply decides, as before.
+    #expect(Pipeline.spliceChange("The bus leaves at noon.", utterance: "change tram to K A F K A", selection: "The bus leaves at noon.")
+        == "The bus leaves at noon.")
+}
+
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
     for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {

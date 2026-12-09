@@ -581,6 +581,12 @@ extension Pipeline {
     /// selection if that shows up.
     static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
         guard let said = changeParts(utterance) else { return reply }
+        // #188: a Y spelled out ("to K A F K A", "all caps S Q L") is the word, cased as `spelledWord` cases it, in
+        // place of X whatever the reply did with it.
+        let letters = SpeechMetrics.words(said.y)
+        if letters.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
+           let word = spelledWord(said.y, selection: letters.filter { $0.count == 1 }.joined()),
+           let spliced = replacingWord(said.x, with: word, in: selection) { return spliced }
         // A change-shaped reply is an echo if its X is the utterance's, or it's mostly the utterance's words (reworded).
         let echo = changeParts(reply).map { r in
             let words = SpeechMetrics.words(reply)
@@ -591,10 +597,7 @@ extension Pipeline {
         let x = said.x
         guard echo || shortReplies && SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
         else { return reply }
-        // #188: a Y spelled out ("to D J A N G O") goes in as the word.
-        let letters = SpeechMetrics.words(said.y)
-        let spelled = letters.count >= 3 && letters.allSatisfy { $0.count == 1 && $0.first!.isLetter } ? letters.joined().capitalized : nil
-        let y = echo ? spelled ?? said.y : trimmedSpan(reply)
+        let y = echo ? said.y : trimmedSpan(reply)
         return y.isEmpty ? nil : replacingWord(x, with: y, in: selection)
     }
 
