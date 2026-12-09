@@ -269,7 +269,7 @@ struct SettingsView: View {
                 Toggle("Format for the app", isOn: $formatForApp)
                 LabeledContent("Styles") { Button("Edit Styles…") { editingStyles = true } }
             } footer: {
-                Text("Lays out each dictation in the style of the app it goes into, without changing a word: chat apps get a lowercase start and no final period; email gets its greeting, paragraphs, lists and sign-off on their own lines; terminals and Claude get paragraphs and lists. A style can also set casing, punctuation, and how numbers, dates and times are written. Edit the styles or add your own here, and pick one per app in Apps." + (provider == "mlx" ? "" : " Styles need an MLX model; other providers get Chat's lowercase start only."))
+                Text("Lays out each dictation for the app it goes into, without changing a word. Edit or add styles here, and pick one per app in Apps." + (provider == "mlx" ? "" : " Styles need an MLX model; other providers only lowercase the start in chat apps."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -748,7 +748,7 @@ private struct FormatStylesView: View {
                     .onTapGesture(count: 2) { editing = s }
                 }
             }
-            Text("A style's prompt tells the model how to lay out a dictation, and how to write casing, punctuation, numbers, dates and times. Words never change. Shipped Chat runs without the model; an edited or added style asks the model on every dictation, which takes a moment longer.")
+            Text("A style's prompt tells the model how to lay out a dictation; words never change. Shipped Chat runs without the model; an edited or added style asks it every time, which takes a moment longer.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Add Style…") { editing = .new(name: "", prompt: Self.template) }
