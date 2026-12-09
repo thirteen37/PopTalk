@@ -253,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `afterTap`: a double tap or a tap-then-hold (#110), which the delayed start tells apart.
     private func pressed(afterTap: Bool) {
         guard !busy else { return }  // one request at a time
+        let pressedAt = ContinuousClock.now
         syncVocabulary()
         loadTranscriber()  // retries after a failed load
         prepareModels()  // likewise for the MLX models
@@ -262,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { try recorder.start(deviceUID: Settings.inputDeviceUID) } catch {
             overlay.showError("Microphone unavailable"); return
         }
+        Timing.mark("press: mic running", since: pressedAt)  // #209
         recording = true
         (editLast, editTarget) = (afterTap, nil)
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
