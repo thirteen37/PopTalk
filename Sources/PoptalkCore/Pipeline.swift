@@ -788,9 +788,11 @@ extension Pipeline {
     nonisolated(unsafe) static let openingCue = /^\W*(?:(?:u+m+|u+h+)\b\W*)?(no|sorry|wait|actually)\b/.ignoresCase()
 
     /// Openers that start the transcript, with the marks between them: "so", "and", "but", "well", "okay", or an
-    /// interjection followed by , . ! or ? ("great news" is no opener).
+    /// interjection followed by , . ! or ? ("great news" is no opener). Or a first word "like" with no mark or um/uh
+    /// after it (#208: "like the blue one"); with a pause after it, or after another opener, it is filler.
+    /// ponytail: a filler "like" said without a pause goes back too; training rows fix that if it shows up.
     nonisolated(unsafe) static let opener =
-        /^(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+/.ignoresCase()
+        /^(?:\W*like\b(?!\h*[,.!?]|\W*(?:u+m+|u+h+)\b)|(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+)/.ignoresCase()
 
     /// `s` with its first word lowercased, unless it is "I" or an "I'" contraction, has more capitals (an acronym), or
     /// `text` capitalizes it mid-sentence (a name).

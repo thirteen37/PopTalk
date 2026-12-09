@@ -111,7 +111,7 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
 | `stripChatter` | `<think>…</think>` blocks, echoed `<transcript>` tags, and `&amp;`, `&lt;`, `&gt;`, `&quot;` copied from the escaped prompt ("R&amp;D") | Removes the blocks and tags, trims the reply, and unescapes the entities | chatter guard, 42dfd60 (no issue); #145 |
 | `restoreMarks` | Marks the prepass made that the model changed or added | Puts them back as the prepass wrote them | #75, #77 |
 | `openingCue` | An opening "no", "sorry", "wait" or "actually" the model dropped | Puts the cue back as "No, " | #105 |
-| `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", or an interjection before , . ! ? ("Oops,", "Great.", "By the way,") | Puts them back as said, capitalized | #171 |
+| `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", an interjection before , . ! ? ("Oops,", "Great.", "By the way,"), or a first-word "like" with no pause after it | Puts them back as said, capitalized | #171, #208 |
 
 - **`stripChatter`.** It unescapes `&amp;` last, so "&amp;lt;" stays "&lt;" (#145).
 - **`restoreMarks`.**
@@ -123,7 +123,8 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
   - Not after a spoken cancel (the `dropsContent` cues).
 - **`opener`.** E2B v7 drops "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …").
   - It lowercases the next word as `openingCue` does (not after a . ! ?).
-  - Only when the reply starts with no opener of its own but with a word said after them, so a misheard name ("and I" for a name) stays.
+  - Only when the reply starts with no opener of its own but with a word said after them, or letters spelled after them joined ("like G P S" → "GPS"), so a misheard name ("and I" for a name) stays.
+  - "Like" only as the first word with no mark or um/uh after it ("like the blue one", #208): "Like, …" and "so like …" are filler.
   - Not after a spoken cancel.
 
 ### Alignment
