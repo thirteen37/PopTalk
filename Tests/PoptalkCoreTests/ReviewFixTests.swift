@@ -78,7 +78,7 @@ private func dictate(_ reply: String, transcript: String = "send me the report",
 
 @Test func editParserSkipsThinkBlock() throws {
     let raw = #"<think>maybe {"action":"edit"}?</think>{"action":"correct","text":"Todoist","vocabulary":null,"remember":false}"#
-    #expect(try LLMClient.parseEditResult(raw).text == "Todoist")
+    #expect(try EditResult.parse(raw).text == "Todoist")
 }
 
 // Review #8: consecutive dictations get a separating space.

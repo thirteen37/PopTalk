@@ -6,7 +6,7 @@ public enum RunMode: Equatable, Sendable {
     case raw(String)
     case full
 
-    /// `llm` is the cleanup model's status; `.ready` for providers that don't load in-process.
+    /// `llm` is the cleanup model's status.
     public init(speech: ModelStatus, llm: ModelStatus) {
         switch speech {
         case .ready:

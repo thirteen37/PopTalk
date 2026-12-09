@@ -270,7 +270,7 @@ A recording with no voice in it ends as an empty transcript does ("Nothing"), wi
 
 | Speech model | Notes |
 | --- | --- |
-| Best of v2, v3 and Ultra | The default (#164, #172). Runs all three and keeps the likeliest transcript. Needs the MLX provider. |
+| Best of v2, v3 and Ultra | The default (#164, #172). Runs all three and keeps the likeliest transcript. |
 | Parakeet TDT v2 | What Best of falls back to |
 | Parakeet TDT v3, Ultra | Also part of Best of |
 | Bark 3.0 Clean, Phonon-2 | |
@@ -281,7 +281,7 @@ A single model can be picked in Settings → Models.
 
 - On history replayed from saved audio it removed about a quarter of the final-text word errors (155 to about 114).
 - It costs about 0.1 s at the median, 100 MB of memory and 600 MB of disk.
-- With LM Studio or Apple it runs as v2 alone. v3 and Ultra download in the background after v2 loads, and until they're there it runs as v2 alone too.
+- v3 and Ultra download in the background after v2 loads; until they're there it runs as v2 alone.
 - History records each recognizer's transcript (`candidates`).
 
 **Speech model details.** The outcome shows what was inserted, as with one recognizer. "Show speech model details" (Settings → Advanced) adds a row below it for each place the recognizers heard different words: two words before, each variant with the recognizers that heard it (the picked one first, in blue), and the word after. Those words are dotted in the inserted text (#184).
@@ -309,14 +309,12 @@ Opt-in, a screen term that changed a dictation is remembered on this Mac and hel
 
 ### Language model
 
-A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-process with [MLX](https://github.com/ml-explore/mlx-swift-lm). Other models and providers can be picked in Settings.
+A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-process with [MLX](https://github.com/ml-explore/mlx-swift-lm). MLX is the only provider (#204): PopTalk's prompts, guards and fine-tunes are tuned for Gemma. Other MLX models can be picked in Settings.
 
 | Option | Notes |
 | --- | --- |
 | E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v7`, applied unfused on the base, for both of PopTalk's jobs |
 | Base Gemma 4 E4B | With prompts tuned for it |
-| LM Studio | |
-| Apple's on-device model | The one for Macs with 8 GB of memory or less |
 | A custom model id | A local LoRA adapter folder (as `training/` makes), applied on its base at load |
 
 For E2B fine-tunes, words that match a term on screen or in your vocabulary up to case are first given its spelling ("meal prep" → "Meal Prep"): the [casing fix](matching-terms.md#casing-fix-before-cleanup).
@@ -385,7 +383,7 @@ The format model is picked in Settings → Advanced → Format model:
 - Shipped Email and Prompt call it for dictations over 25 words; shorter ones have nothing to lay out.
 - Shipped Chat never does. Its code rules lowercase the first word (not "I", a name, an acronym or a vocabulary or screen term) and drop one final period.
 - An edited or added style calls the model on every dictation, since its prompt may change a number or a capital in one line. An edited Chat then follows its prompt, and its code rules are the fallback.
-- A raw fallback, a Verbatim dictation, a skipped cleanup and any provider but MLX get no format call: Chat's code rules, or nothing.
+- A raw fallback, a Verbatim dictation and a skipped cleanup get no format call: Chat's code rules, or nothing.
 
 **Preview, history, logs.** The live preview includes the format step, so release reuses it. History (opt-in) records the style, the format call and whether the check passed. The timing log has the style id, the format time and the check result, no text.
 
@@ -523,7 +521,6 @@ Usage history is opt-in (Settings → Context). Besides each request, its reply 
 
 With the default model, PopTalk uses about 1.6 GB of memory (about 3 GB with Gemma 4 E4B).
 
-- Apple's on-device model runs in macOS, outside PopTalk, so it suits Macs with 8 GB or less; Settings suggests it there.
 - PopTalk keeps a text-only copy of the Gemma model (without its vision and audio weights) and reads Gemma's per-layer embeddings from that file on disk rather than holding them in memory.
 
 ## Settings

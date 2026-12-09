@@ -11,7 +11,6 @@ private func suite(_ saved: [String: String] = [:]) -> UserDefaults {
 
 @Test func freshInstallUsesMLXWithFineTune() {
     let s = ModelSettings.selection(suite())
-    #expect(s.provider == "mlx")
     #expect(s.cleanupModel == ModelSettings.fineTune)
     #expect(s.editModel == ModelSettings.fineTune)
     #expect(s.mlxModels == [ModelSettings.fineTune])
@@ -46,16 +45,21 @@ private func tempDir(_ files: [String: String]) -> URL {
     #expect(ModelSettings.adapter(ModelSettings.e4bFineTune, roots: [repo])?.base == ModelSettings.e4b)
 }
 
-// Saved LM Studio ids move to the LM Studio fields; MLX keeps its defaults.
-@Test func migrationKeepsLMStudioIdsForLMStudioOnly() {
-    let d = suite(["cleanupModel": "qwen/qwen3-4b", "editModel": "google/gemma-4-e4b"])
+// #204: MLX is the only provider. A saved LM Studio or Apple provider, its server URL and LM Studio model ids
+// (pre-per-provider ones too) are dropped on launch; the MLX models in effect are the saved or default ones.
+@Test func migrationDropsRemovedProviders() {
+    for p in ["lmstudio", "apple", "apple-pcc"] {
+        let d = suite(["provider": p, "baseURL": "http://localhost:1234/v1", "lmstudioCleanupModel": "qwen/qwen3-4b",
+                       "lmstudioEditModel": "qwen/qwen3-4b", "cleanupModel": "old", "editModel": "old"])
+        ModelSettings.migrate(d)
+        for k in ["provider", "baseURL", "lmstudioCleanupModel", "lmstudioEditModel", "cleanupModel", "editModel"] {
+            #expect(d.object(forKey: k) == nil, "\(p) \(k)")
+        }
+        #expect(ModelSettings.selection(d) == .init(cleanupModel: ModelSettings.fineTune, editModel: ModelSettings.fineTune), "\(p)")
+    }
+    let d = suite(["provider": "apple", "mlxCleanupModel": ModelSettings.e4bFineTune])
     ModelSettings.migrate(d)
-    #expect(d.object(forKey: "cleanupModel") == nil && d.object(forKey: "editModel") == nil)
-    #expect(ModelSettings.selection(d).cleanupModel == ModelSettings.fineTune)
-    d.set("lmstudio", forKey: "provider")
-    let s = ModelSettings.selection(d)
-    #expect(s.cleanupModel == "qwen/qwen3-4b")
-    #expect(s.editModel == "google/gemma-4-e4b")
+    #expect(ModelSettings.selection(d).mlxModels == [ModelSettings.e4bFineTune, ModelSettings.fineTune])
 }
 
 // #103: the E2B v6 fine-tune is the default again. E4B saved as the old default (#101) moves to it once; an
@@ -63,11 +67,11 @@ private func tempDir(_ files: [String: String]) -> URL {
 @Test func migrationMovesOldDefaultE4BToFineTuneOnce() {
     let d = suite(["mlxCleanupModel": ModelSettings.e4b, "mlxEditModel": ModelSettings.e4b])
     ModelSettings.migrate(d)
-    #expect(ModelSettings.selection(d) == .init(provider: "mlx", cleanupModel: ModelSettings.fineTune, editModel: ModelSettings.fineTune))
+    #expect(ModelSettings.selection(d) == .init(cleanupModel: ModelSettings.fineTune, editModel: ModelSettings.fineTune))
     d.set(ModelSettings.e4b, forKey: "mlxCleanupModel")
     d.set(ModelSettings.e4b, forKey: "mlxEditModel")
     ModelSettings.migrate(d)
-    #expect(ModelSettings.selection(d) == .init(provider: "mlx", cleanupModel: ModelSettings.e4b, editModel: ModelSettings.e4b))
+    #expect(ModelSettings.selection(d) == .init(cleanupModel: ModelSettings.e4b, editModel: ModelSettings.e4b))
 }
 
 // A fresh install has nothing to move, and an E4B picked later stays.
@@ -94,19 +98,7 @@ private func tempDir(_ files: [String: String]) -> URL {
     let local = "/Users/me/adapters/gemma-4-e2b-poptalk-v5"
     let d = suite(["mlxCleanupModel": local, "mlxEditModel": ModelSettings.e2b])
     ModelSettings.migrate(d)
-    #expect(ModelSettings.selection(d) == .init(provider: "mlx", cleanupModel: local, editModel: ModelSettings.e2b))
-}
-
-@Test func migrationDoesNotOverwriteNewerLMStudioIds() {
-    let d = suite(["cleanupModel": "old", "lmstudioCleanupModel": "new", "provider": "lmstudio"])
-    ModelSettings.migrate(d)
-    #expect(ModelSettings.selection(d).cleanupModel == "new")
-}
-
-@Test func appleIgnoresModelIds() {
-    let s = ModelSettings.selection(suite(["provider": "apple"]))
-    #expect(s.provider == "apple")
-    #expect(s.mlxModels.isEmpty)
+    #expect(ModelSettings.selection(d) == .init(cleanupModel: local, editModel: ModelSettings.e2b))
 }
 
 @Test func sharedMLXModelLoadsOnce() {
@@ -115,7 +107,6 @@ private func tempDir(_ files: [String: String]) -> URL {
     // Defaults share one model; distinct cleanup and edit models load both.
     #expect(ModelSettings.selection(suite()).mlxModels.count == 1)
     #expect(ModelSettings.selection(suite(["mlxEditModel": "mlx-community/Qwen3.5-2B-MLX-4bit"])).mlxModels.count == 2)
-    #expect(ModelSettings.selection(suite(["provider": "lmstudio"])).mlxModels.isEmpty)
 }
 
 @Test func modelNames() {

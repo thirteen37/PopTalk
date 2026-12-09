@@ -11,13 +11,12 @@ public enum HypPick {
     public static let settingModels = "v2,v3,ultra"  // `bestOf`'s recognizers, the default first
     public static let defaultMargin = 1.0  // #164: as good as 0 on history replay, with fewer picks made worse
 
-    /// The recognizers a speech model setting runs, the default first. `bestOf` needs the MLX provider (its model
-    /// scores the transcripts; else v2 alone) and runs only the extras `downloaded` says are there, so it is v2 alone
-    /// until v3 and Ultra have downloaded. Any other id is itself.
-    public static func recognizers(_ speechModel: String, provider: String, downloaded: (String) -> Bool) -> [String] {
+    /// The recognizers a speech model setting runs, the default first. `bestOf` runs only the extras `downloaded` says
+    /// are there, so it is v2 alone until v3 and Ultra have downloaded. Any other id is itself.
+    public static func recognizers(_ speechModel: String, downloaded: (String) -> Bool) -> [String] {
         guard speechModel == ModelSettings.bestOf else { return [speechModel] }
         let all = settingModels.split(separator: ",").map(String.init)
-        return provider == "mlx" ? [all[0]] + all.dropFirst().filter(downloaded) : [all[0]]
+        return [all[0]] + all.dropFirst().filter(downloaded)
     }
 
     /// The extra speech models of a `Key.models` value, without `primary` or repeats.

@@ -90,14 +90,14 @@ public struct Pipeline: Sendable {
     let features: DictationFeatures
     /// False for speculative runs (#43): a "remember" edit reports `remembered` without saving it.
     public var remembers = true
-    /// The yes/no term check for `DictationFeatures.soundAlikeTerms` (#75 step 2): MLX only; nil skips it.
+    /// The yes/no term check for `DictationFeatures.soundAlikeTerms` (#75 step 2): nil skips it.
     public var termScore: TermScore?
-    /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): MLX only; nil skips it.
+    /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): nil skips it.
     public var fidelityScore: YesNoScore?
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
     /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
-    /// The format step's model call (#170): the cleanup model with its LoRA layers off (MLX only); nil gives
+    /// The format step's model call (#170): the cleanup model with its LoRA layers off; nil gives
     /// Email and Prompt nothing to call, so only Chat's code rules run. Not wrapped by a `ModelCallRecorder`, so
     /// history's cleanup call stays the cleanup call.
     public var formatComplete: Complete?
@@ -217,7 +217,7 @@ public struct Pipeline: Sendable {
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
                                                   vocabulary: vocabulary.terms, cleanup: level)
             // Model chatter guard: a cleanup far longer than what was said is the model answering, not cleaning.
-            // Providers stop generating once a reply is certainly past it (#100), unless `length` is off (#118).
+            // MLX stops generating once a reply is certainly past it (#100), unless `length` is off (#118).
             let limit = Self.maxCleanupLength(transcript)
             mark("shortScreen", words <= Self.shortDictationWords)
             let reply: String?
@@ -324,7 +324,7 @@ public struct Pipeline: Sendable {
             let timedOut = (error as? URLError)?.code == .timedOut
             return PipelineResult(outcome: .error(timedOut ? "Model took too long" : "Couldn't reach the language model"))
         }
-        guard var edit = try? LLMClient.parseEditResult(raw) else {
+        guard var edit = try? EditResult.parse(raw) else {
             mark("editModel", false, seconds: Date().timeIntervalSince(called), note: "unparsed")
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
@@ -460,7 +460,7 @@ extension Pipeline {
 
     /// `maxCleanupLength` during a dictation cleanup's `complete`, nil otherwise (edits can legitimately grow, and
     /// with the `length` guard off the whole reply is wanted):
-    /// providers stop generating once `pastReplyLimit` holds, since that reply falls back to raw anyway (#100).
+    /// MLX stops generating once `pastReplyLimit` holds, since that reply falls back to raw anyway (#100).
     @TaskLocal public static var replyLimit: Int?
 
     /// True once `partial`, the start of a reply, is past `limit` however the reply goes on. What the guard measures

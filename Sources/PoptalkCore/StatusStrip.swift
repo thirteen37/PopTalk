@@ -6,7 +6,7 @@ public struct StatusBadge: Equatable, Sendable {
 
 /// Inactive or degraded subsystems, for the strip under the overlay text. Empty when all is normal.
 public enum StatusStrip {
-    /// `llm`: the cleanup model's status (`.ready` for providers that don't load in-process). `sources`: the press's
+    /// `llm`: the cleanup model's status. `sources`: the press's
     /// resolved sources; `appOff`: the ones an app profile turned off (#96, #127).
     public static func badges(_ s: AppStatus, llm: ModelStatus, sources: ContextSources, ocrWarm: Bool,
                               history: Bool, appOff: Set<ContextSource> = []) -> [StatusBadge] {

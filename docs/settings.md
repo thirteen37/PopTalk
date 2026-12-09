@@ -24,8 +24,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 
 | Setting | Default | Options | What it does |
 | --- | --- | --- | --- |
-| Speech model | Best of v2, v3 and Ultra (MLX only) | Parakeet TDT v2, v3, Ultra, Bark 3.0 Clean, Phonon-2 | See [speech recognition](how-it-works.md#speech-recognition). |
-| Provider | MLX | MLX, LM Studio (with its server and models), Apple | See [language model](how-it-works.md#language-model). |
+| Speech model | Best of v2, v3 and Ultra | Parakeet TDT v2, v3, Ultra, Bark 3.0 Clean, Phonon-2 | See [speech recognition](how-it-works.md#speech-recognition). |
 | Cleanup level | Clean | Verbatim, Clean, Polished | See [cleanup level](how-it-works.md#cleanup-level). Greyed out unless the cleanup model was trained for levels. Each app profile can set its own. |
 | Format for the app | Off | | See [format for the app](how-it-works.md#format-for-the-app). |
 | Edit Styles… | | | Edits a style's prompt (Reset to Default puts the shipped one back) or adds a style. |

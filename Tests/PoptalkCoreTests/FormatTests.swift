@@ -501,8 +501,6 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
     #expect(s.formatAdapter == ModelSettings.formatFineTune && s.formatModel == nil && s.mlxModels == ["a"])
     d.set(ModelSettings.e4b, forKey: ModelSettings.formatModelKey)
     #expect(ModelSettings.selection(d).formatAdapter == nil)
-    d.set("lmstudio", forKey: "provider")
-    #expect(ModelSettings.selection(d).formatAdapter == nil && ModelSettings.selection(d).formatModel == nil)
 }
 
 /// The held-out format set (training/format_data.py, Claude-written, never trained on) is consistent the same way, and
