@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        recorder.prepare(deviceUID: Settings.inputDeviceUID)  // #209: the first press's engine, built ahead
         // Set on the system-wide element, this is the process-wide AX timeout (default ~6 s): a hung app can't freeze us.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
         if ContextSources(.standard).ocr { ScreenContext.prewarmOCR() }
@@ -63,7 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.settingsWork?.cancel()
-                let work = DispatchWorkItem { self?.prepareModels(); self?.loadTranscriber() }
+                let work = DispatchWorkItem {
+                    self?.prepareModels(); self?.loadTranscriber()
+                    self?.recorder.prepare(deviceUID: Settings.inputDeviceUID)  // a no-op unless the input changed
+                }
                 self?.settingsWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
             }
@@ -254,16 +258,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func pressed(afterTap: Bool) {
         guard !busy else { return }  // one request at a time
         let pressedAt = ContinuousClock.now
+        // The mic first (#209): what a word said at the press needs most. `runMode` is `.noSpeech` exactly when there
+        // is no transcriber, and the loads below only set one later, so with none the mic stays closed.
+        var (micOn, micError) = (false, false)
+        if transcriber != nil {
+            do { try recorder.start(deviceUID: Settings.inputDeviceUID); micOn = true } catch { micError = true }
+            if micOn { Timing.mark("press: mic running", since: pressedAt) }
+        }
         syncVocabulary()
         loadTranscriber()  // retries after a failed load
         prepareModels()  // likewise for the MLX models
         let mode = runMode
         // No speech model, nothing to record: say why. Release and cancel then no-op (not recording).
-        if case .noSpeech(let msg) = mode { overlay.showNotice(msg); return }
-        do { try recorder.start(deviceUID: Settings.inputDeviceUID) } catch {
-            overlay.showError("Microphone unavailable"); return
+        if case .noSpeech(let msg) = mode {
+            if micOn { _ = recorder.stop() }  // can't happen (see above); never leave the mic open
+            overlay.showNotice(msg); return
         }
-        Timing.mark("press: mic running", since: pressedAt)  // #209
+        if micError { overlay.showError("Microphone unavailable"); return }
         recording = true
         (editLast, editTarget) = (afterTap, nil)
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier

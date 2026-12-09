@@ -53,6 +53,26 @@ func defaultInput() -> String {
     return kinds[transport] ?? "other"
 }
 
+/// Whether the mic is open, two ways: the default input device runs for any client ('gone'), and this process runs
+/// input ('piri', what the menu-bar mic indicator tracks). "device/process" as 0 or 1.
+func micOpen() -> String {
+    func get(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ qual: pid_t? = nil) -> UInt32 {
+        var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
+                                           mElement: kAudioObjectPropertyElementMain)
+        var v = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
+        if var pid = qual {
+            AudioObjectGetPropertyData(obj, &a, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &v)
+        } else {
+            AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v)
+        }
+        return v
+    }
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    let device = get(system, kAudioHardwarePropertyDefaultInputDevice)
+    let process = get(system, kAudioHardwarePropertyTranslatePIDToProcessObject, getpid())
+    return "\(get(device, kAudioDevicePropertyDeviceIsRunningSomewhere))/\(process == 0 ? "?" : String(get(process, kAudioProcessPropertyIsRunningInput)))"
+}
+
 setvbuf(stdout, nil, _IONBF, 0)
 let probe = Probe()
 let recordFor = 1.2
@@ -117,16 +137,22 @@ for gap in [0.5, 3.0, 10.0] {
 }
 reused.stop()
 // Prepared ahead: prepare() well before the press, then only start() at the press.
+print("mic open (device/process): before build \(micOpen())", terminator: "")
 let ahead = AVAudioEngine()
 ahead.inputNode.installTap(onBus: 0, bufferSize: 4096, format: ahead.inputNode.inputFormat(forBus: 0)) { _, _ in }
 ahead.prepare()
 Thread.sleep(forTimeInterval: 2)
+let tq = mach_absolute_time()
+_ = ahead.inputNode.inputFormat(forBus: 0)
+print(String(format: ", built + prepared 2 s %@ (format re-query %.2f ms)", micOpen() as NSString, ms(tq, mach_absolute_time())))
 capture("5 prepared 2s ahead", engine: ahead, then: stop)
+print("mic open (device/process): after stop \(micOpen())")
 // Running: the engine is already running when the "press" comes; the tap is added then.
 let live = AVAudioEngine()
 _ = live.inputNode.inputFormat(forBus: 0)
 try live.start()
 Thread.sleep(forTimeInterval: 2)
+print("mic open (device/process): engine running \(micOpen())")
 do {
     let format = live.inputNode.inputFormat(forBus: 0)
     probe.reset(rate: format.sampleRate)
