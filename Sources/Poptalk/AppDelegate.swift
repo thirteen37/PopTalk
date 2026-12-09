@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 self?.settingsWork?.cancel()
                 let work = DispatchWorkItem {
-                    self?.prepareModels(); self?.loadTranscriber()
+                    self?.prepareModels(); self?.loadTranscriber(); self?.updateConventionsFront()
                     self?.recorder.prepare(deviceUID: Settings.inputDeviceUID)  // a no-op unless the input changed
                 }
                 self?.settingsWork = work
@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 if let app = NSWorkspace.shared.frontmostApplication { self?.isTerminal(app) }
                 self?.conventions.reset()
+                self?.updateConventionsFront()
             }
         }
         hotkey = Hotkey(onPress: { [weak self] in self?.pressed(afterTap: $0) },
@@ -98,13 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
-        // #199: never in a terminal or code editor, nor where the app's profile turns conventions off. Website
-        // profiles aren't looked up per keystroke: an app-wide one (or one for any app) decides.
-        conventions.allowed = { [weak self] app in
-            guard let self, CapturePolicy.learnsTyping(bundleID: app.bundleIdentifier, terminal: isTerminal(app)) else { return false }
-            return AppProfiles.resolve(bundleID: app.bundleIdentifier, domain: nil, isPrivate: false,
-                                       profiles: AppProfiles.load(.standard), defaults: ContextSources(.standard)).sources.conventions
-        }
+        updateConventionsFront()
         installHotkeyWhenTrusted()  // also checks permissions
         if let tab = status.value.launchTab { openSettings(at: tab) }
     }
@@ -647,6 +642,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Bundle ID → `Terminal.detect` (#92).
     private var terminalApps: [String: Bool] = [:]
+    /// Apps `Terminal.detect` is still checking: not learned from until it's done (#199).
+    private var terminalPending: Set<String> = []
+
+    /// #199: whether typing in the frontmost app may teach conventions, worked out when it comes to the front (or the
+    /// profiles or terminal detection change), not per keystroke. Never PopTalk itself, a terminal (or an app still
+    /// being checked), a code editor or password manager, nor an app whose profile turns conventions off. Website
+    /// profiles aren't looked up per keystroke: they stop the rewriting, not the learning.
+    private func updateConventionsFront() {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { conventions.front = nil; return }
+        let terminal = isTerminal(app)
+        let allowed = app.processIdentifier != getpid() && !terminalPending.contains(id)
+            && CapturePolicy.learnsTyping(bundleID: id, terminal: terminal)
+            && AppProfiles.resolve(bundleID: id, domain: nil, isPrivate: false, profiles: AppProfiles.load(.standard),
+                                   defaults: ContextSources(.standard)).sources.conventions
+        conventions.front = (app.processIdentifier, id, allowed)
+    }
 
     /// Whether `app` is a terminal: its app profile's Terminal setting (#152), else the bundle-ID list, else
     /// `Terminal.detect`, started off the main thread the first time an app is seen (on activation, see launch).
@@ -656,7 +667,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let listed = Terminal.contains(id)
             terminalApps[id] = listed
             if !listed, let url = app.bundleURL {
-                Task { @MainActor in terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value }
+                terminalPending.insert(id)
+                Task { @MainActor in
+                    terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value
+                    terminalPending.remove(id)
+                    updateConventionsFront()
+                }
             }
         }
         return Terminal.isTerminal(id, profiles: AppProfiles.load(.standard), detected: terminalApps[id] ?? false)

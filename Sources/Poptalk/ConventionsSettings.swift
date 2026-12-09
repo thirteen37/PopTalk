@@ -38,7 +38,7 @@ struct ConventionsSection: View {
             Text("PopTalk watches the keys you type in other apps and counts the forms it recognizes, like 6pm or 6 PM. The text itself is never stored or logged.")
         }
         .confirmationDialog("Stop learning and forget what was learned?", isPresented: $confirmOff, titleVisibility: .visible) {
-            Button("Turn Off and Forget", role: .destructive) { learning = false; learner.store.forgetAll(keepPins: true); refresh() }
+            Button("Turn Off and Forget", role: .destructive) { learning = false; learner.stopLearning(); refresh() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Forms you pinned stay and still apply.")
@@ -68,7 +68,8 @@ struct ConventionsSheet: View {
         var seen = Set<String>()
         return learner.rules.rules.compactMap { r in
             guard seen.insert(r.key).inserted else { return nil }
-            return (r.key, r.rule.name, r.rule.forms.map { ($0.id, $0.example) })
+            // Only forms the postpass can write: a pin on one without `write` would do nothing.
+            return (r.key, r.rule.name, r.rule.forms.filter { $0.write != nil }.map { ($0.id, $0.example) })
         }
     }
 
