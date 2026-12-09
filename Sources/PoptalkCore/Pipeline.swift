@@ -376,7 +376,8 @@ public struct Pipeline: Sendable {
         // Only a term the edit actually produced, and not just the selection, is worth saving.
         guard let term = edit.vocabulary,
               edit.text.localizedCaseInsensitiveContains(term.text),
-              term.text.caseInsensitiveCompare(selection) != .orderedSame
+              term.text.caseInsensitiveCompare(selection) != .orderedSame,
+              !Self.isNumberPhrase(term.text)
         else { return PipelineResult(outcome: outcome, modelAction: edit.action.rawValue) }
         if edit.remember, !remembers { return PipelineResult(outcome: outcome, remembered: term, modelAction: edit.action.rawValue) }
         if edit.remember, (try? vocabulary.add(term)) != nil {

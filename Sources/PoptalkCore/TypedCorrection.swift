@@ -132,7 +132,7 @@ public struct TypedCorrection: Equatable, Sendable {
             let text = words.joined(separator: " ")
             let heard = c.old.map(Self.normalized).joined(separator: " ")
             let saved = known.first { $0.text.lowercased() == text.lowercased() }
-            guard !text.isEmpty, saved?.aliases.contains(where: { $0.lowercased() == heard }) != true,
+            guard !text.isEmpty, !Pipeline.isNumberPhrase(text), saved?.aliases.contains(where: { $0.lowercased() == heard }) != true,
                   words.contains(where: { w in !isWord(w) || w.contains(where: \.isNumber) || w.dropFirst().contains(where: \.isUppercase) })
             else { continue }
             return VocabTerm(text: text, aliases: [heard])

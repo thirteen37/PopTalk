@@ -101,6 +101,15 @@ extension Pipeline {
     /// Every word of `term` is a dictionary word (`isCommonWord`): "Inbox", "Meal Prep", "Pull Requests".
     static func isDictionaryPhrase(_ term: String) -> Bool { term.split(separator: " ").allSatisfy { isCommonWord(String($0)) } }
 
+    /// Only a number, time or amount ("425", "4:25", "6 PM", "3rd", "twenty-two", "$40"): never vocabulary. A name with a
+    /// digit in it ("E4B", "Parakeet v3") isn't one.
+    public static func isNumberPhrase(_ term: String) -> Bool {
+        let tokens = term.lowercased().split { !$0.isLetter && !$0.isNumber }
+        return !tokens.isEmpty && tokens.allSatisfy { t in
+            t.wholeMatch(of: /\d+(st|nd|rd|th|am|pm|s|k)?/) != nil || ["am", "pm"].contains(t) || isNumberWord(t)
+        }
+    }
+
     nonisolated(unsafe) private static var common: [String: Bool] = [:]
     private static let commonLock = NSLock()
 

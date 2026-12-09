@@ -498,3 +498,21 @@ private let ferryTwice = ferry + " The ferry leaves the pier at a quarter to nin
     // Extending with a sentence that reuses a few of the selection's words.
     #expect(!Pipeline.doublesSelection(ferry + " The pier is closed on board days.", selection: ferry))
 }
+
+// A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
+@Test func numbersAreNotVocabulary() async {
+    for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {
+        #expect(Pipeline.isNumberPhrase(t), "\(t)")
+    }
+    for t in ["E4B", "Parakeet v3", "v3", "M3 Max", "Todoist", "May 5", "Q3 Notes"] {
+        #expect(!Pipeline.isNumberPhrase(t), "\(t)")
+    }
+    let store = VocabularyStore(url: tmp())
+    for remember in [false, true] {
+        let reply = #"{"action":"correct","text":"425","vocabulary":{"text":"425","aliases":["four twenty five"]},"remember":\#(remember)}"#
+        let r = await pipeline(reply: reply, store: store).run(req("four twenty five", selection: "415"))
+        #expect(r.outcome == .replaceSelection("425", label: "Corrected"))
+        #expect(r.vocabularyOffer == nil && r.remembered == nil)
+    }
+    #expect(store.terms.isEmpty)
+}
