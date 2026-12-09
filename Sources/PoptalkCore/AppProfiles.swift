@@ -3,10 +3,12 @@ import Foundation
 /// A context source a per-app profile can turn off (#96); each names a `ContextSources` field.
 public enum ContextSource: String, Codable, CaseIterable, Sendable {
     case focusedText, nearbyText, ocr, windowTitle, webDomain, screenVocabulary, rememberScreenTerms, learnScreenTerms
+    /// #199: learn writing conventions from typing here, and apply them to dictations here.
+    case conventions
 
     /// What "Don't read this app's screen" turns off: every source read from the screen, and learning from it.
-    /// Remembered terms are still used: they aren't read from this app.
-    public static let screen = Set(allCases).subtracting([.rememberScreenTerms])
+    /// Remembered terms are still used: they aren't read from this app; nor are writing conventions.
+    public static let screen = Set(allCases).subtracting([.rememberScreenTerms, .conventions])
 }
 
 extension ContextSources {
@@ -25,6 +27,7 @@ extension ContextSources {
         case .screenVocabulary: \.screenVocabulary
         case .rememberScreenTerms: \.rememberScreenTerms
         case .learnScreenTerms: \.learnScreenTerms
+        case .conventions: \.conventions
         }
     }
 }

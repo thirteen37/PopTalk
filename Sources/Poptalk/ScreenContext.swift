@@ -147,6 +147,14 @@ enum ScreenContext {
                                          bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
 
+    /// The frontmost window is a private browser window (see `CapturePolicy.isPrivateWindow`).
+    static func isPrivateWindow() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        let window: AXUIElement? = attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
+        return CapturePolicy.isPrivateWindow(bundleID: app.bundleIdentifier, title: window.flatMap { attr($0, kAXTitleAttribute) } ?? "",
+            addressField: app.bundleIdentifier == "com.apple.Safari" ? window.flatMap(addressFieldDescription) : nil)
+    }
+
     private static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success else { return nil }

@@ -71,6 +71,7 @@ struct SettingsView: View {
     let status: StatusModel
     let store: VocabularyStore
     let learned: LearnedTerms
+    let conventions: TypingLearner
     let history: HistoryStore
     let stats: UsageStatsStore
     /// Retries whatever failed to load (speech model and/or LLM models).
@@ -198,6 +199,7 @@ struct SettingsView: View {
                 Text("What PopTalk reads on each press to understand what you're writing. Selected text is always used (edits need it), saved vocabulary always boosts recognition, and password fields are never read. Screen text needs Screen Recording. Apps turns sources off for one app or website.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            ConventionsSection(learner: conventions)
             HistorySection(history: history)
         }
         .formStyle(.grouped)
@@ -816,6 +818,7 @@ private extension ContextSource {
         case .screenVocabulary: "Boost recognition with words on screen"
         case .rememberScreenTerms: "Use remembered screen terms"
         case .learnScreenTerms: "Remember screen terms from here"
+        case .conventions: "Learn and use writing conventions"
         }
     }
 }

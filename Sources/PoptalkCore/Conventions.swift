@@ -256,3 +256,31 @@ extension Pipeline {
 private extension Character {
     init?(utf16 u: unichar) { guard let s = Unicode.Scalar(u) else { return nil }; self.init(s) }
 }
+
+/// What was typed since the caret last jumped (#199), for matching conventions at each word end: at most `limit`
+/// characters, in memory only, never logged.
+public struct TypingRun: Sendable {
+    public static let limit = 64
+    public private(set) var text = ""
+
+    public init() {}
+
+    public mutating func reset() { text = "" }
+    public mutating func backspace() { if !text.isEmpty { text.removeLast() } }
+
+    /// Appends a keystroke's characters; returns the run when they end a word (whitespace after anything else). A
+    /// control or function-key character (arrows, Home, Tab, Escape) moves the caret or focus: the run starts over.
+    public mutating func type(_ s: String) -> String? {
+        var ended: String?
+        for c in s {
+            if c != "\n", c != " ", c.unicodeScalars.contains(where: {
+                [.control, .privateUse].contains($0.properties.generalCategory) }) {
+                reset(); return nil
+            }
+            if c.isWhitespace, let last = text.last, !last.isWhitespace { ended = text + String(c) }
+            text.append(c)
+        }
+        if text.count > Self.limit { text = String(text.suffix(Self.limit)) }
+        return ended
+    }
+}

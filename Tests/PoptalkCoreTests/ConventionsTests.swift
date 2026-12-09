@@ -131,3 +131,31 @@ private func pipeline(reply: String?) -> Pipeline {
     #expect(all.fixObservations(old: "Github", new: "GitHub") == [ConventionObservation(.word(wrote: "Github"), key: "github", form: "GitHub")])
     #expect(all.fixObservations(old: "the cat", new: "a dog").isEmpty)
 }
+
+// Where typing is never learned from, and the per-app switch, which isn't a screen source.
+@Test func typingIsNotLearnedInTerminalsEditorsOrPasswordManagers() {
+    #expect(CapturePolicy.learnsTyping(bundleID: "com.example.Notes", terminal: false))
+    #expect(!CapturePolicy.learnsTyping(bundleID: "com.example.Notes", terminal: true))
+    #expect(!CapturePolicy.learnsTyping(bundleID: nil, terminal: false))
+    #expect(!CapturePolicy.learnsTyping(bundleID: "com.microsoft.VSCode", terminal: false))
+    #expect(!CapturePolicy.learnsTyping(bundleID: "com.jetbrains.pycharm", terminal: false))
+    #expect(!CapturePolicy.learnsTyping(bundleID: "com.bitwarden.desktop", terminal: false))
+    #expect(!ContextSource.screen.contains(.conventions))
+    #expect(ContextSources().conventions)
+    let r = AppProfiles.resolve(bundleID: "com.example.Notes", domain: nil, isPrivate: false,
+                                profiles: [AppProfile(bundleID: "com.example.Notes", off: [.conventions])], defaults: ContextSources())
+    #expect(!r.sources.conventions && r.sources.focusedText)
+}
+
+@Test func aTypingRunEndsWordsAtWhitespaceAndKeepsTheLastCharacters() {
+    var r = TypingRun()
+    #expect(r.type("6") == nil && r.type("p") == nil && r.type("m") == nil)
+    #expect(r.type(" ") == "6pm ")
+    #expect(r.type(" ") == nil)  // a second space ends nothing
+    r.backspace(); r.backspace(); r.backspace()
+    #expect(r.text == "6p")
+    #expect(r.type("\n") == "6p\n")
+    #expect(r.type("\u{F702}") == nil && r.text.isEmpty)  // an arrow key's character: the caret moved
+    for _ in 0..<100 { _ = r.type("a") }
+    #expect(r.text.count == TypingRun.limit)
+}
