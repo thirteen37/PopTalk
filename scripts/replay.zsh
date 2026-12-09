@@ -38,6 +38,10 @@
 #   (`Pipeline.rules`) changed or decided something in, per config.
 #   A CONFIG `off:NAME[,NAME]` (#182) is `current` with those guards off (PoptalkBench --guards), in place of
 #     --guards: `replay.zsh off:spokenMarks current` shows in `diff` what the step changes.
+#   A CONFIG `conventions:FILE` (#199) is `current` with the writing-conventions postpass, FILE (conventions.json format)
+#     pinning the forms: `replay.zsh current conventions:bench/conventions-fixture.json` is its ship check. `diff` then
+#     counts the dictations the postpass changed, and the fired table's `conventions` row the ones it rewrote: equal
+#     unless the model itself varied.
 #   After the fired table, a cue table (#182 step 3): per layout command said ("question mark", "new line", ...), how
 #     many times it read as a command, unclear or a mention.
 #   --edits (#182) replays history edits instead (a selection, or a tap-then-hold edit of the last insert), with
@@ -252,11 +256,16 @@ files=(${^${hist:#--history}}(:A))
   ~/Library/Mobile\ Documents/com~apple~CloudDocs/PopTalk/history/history-*.jsonl(N)
 )
 (( $#files )) || { print -u2 "No history files found."; exit 1 }
-configs=()
+configs=() convs=()
 for c in ${@:-current}; do
+  if [[ $c == conventions:* ]]; then
+    [[ -r ${c#conventions:} ]] || { print -u2 "Can't read conventions file ${c#conventions:}"; exit 1 }
+    configs+=("") convs+=(${${c#conventions:}:A}) names+=conventions:${${c#conventions:}:t}
+    continue
+  fi
   [[ $c == current || $c == off:* || -r $c ]] || { print -u2 "Can't read prompt file $c"; exit 1 }
   if [[ $c == current || $c == off:* ]]; then configs+=(""); else configs+=(${c:A}); fi
-  names+=${c:t}
+  convs+=("") names+=${c:t}
 done
 
 cd "${0:A:h:h}"
@@ -288,8 +297,9 @@ for c in "${configs[@]}"; do
   outs+=$dir/out-$#outs.jsonl
   print "== ${names[$#outs]}"
   off=""; [[ ${names[$#outs]} == off:* ]] && off=${names[$#outs]#off:}
+  conv=${convs[$#outs]}
   .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid $fmt ${off:+--guards} ${off:+-${off//,/,-}} \
-    ${c:+--dictation-prompt-file} $c
+    ${conv:+--conventions} $conv ${c:+--dictation-prompt-file} $c
 done
 counts $dir/in.jsonl $outs
 (( $#words )) || exit 0

@@ -95,6 +95,37 @@ private func seen(_ run: String) -> [String] { all.observations(endingAt: run).m
     #expect(w.entries.count <= WrittenWords.capacity)
 }
 
+private struct NoModel: Error {}
+
+private func pipeline(reply: String?) -> Pipeline {
+    Pipeline(complete: { _, _, _, _ in guard let reply else { throw NoModel() }; return reply },
+             vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")),
+             cleanupModel: "small", editModel: "big")
+}
+
+// The postpass runs last on a dictation, on the model's reply and on a raw fallback, and is traced.
+@Test func conventionsRewriteADictationAndAreTraced() async {
+    var r = Request(transcript: "lets meet at six pm", selection: nil, context: ScreenSnapshot())
+    r.conventions = set(["time.ampm": "compact_lower"])
+    let used = await pipeline(reply: "Let's meet at 6 PM.").run(r)
+    #expect(used.outcome == .insert("Let's meet at 6pm.", label: "Dictated"))
+    #expect(used.trace.contains { $0.name == "conventions" && $0.fired && $0.note == "1" })
+    let raw = await pipeline(reply: nil).run(r)
+    if case .insert(let text, _) = raw.outcome { #expect(!text.contains("PM")) } else { Issue.record("expected an insert") }
+    let none = await pipeline(reply: "Let's meet at 6 PM.").run(Request(transcript: "lets meet at six pm", selection: nil, context: ScreenSnapshot()))
+    #expect(none.outcome == .insert("Let's meet at 6 PM.", label: "Dictated"))
+    #expect(!none.trace.contains { $0.name == "conventions" })
+}
+
+// The replay's fixture (scripts/replay.zsh conventions:bench/conventions-fixture.json) pins a form for every pool.
+@Test func theReplayFixtureLoadsAndPinsEveryBuiltInKey() {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("bench/conventions-fixture.json")
+    let c = ConventionStore(url: url).conventions(all, learning: true)
+    #expect(Set(c.rules.map(\.rule.key)) == all.keys)
+    #expect(c.words.count == 4)
+}
+
 @Test func typedFixesGiveRuleAndWordEvidence() {
     #expect(all.fixObservations(old: "6 PM", new: "6pm") == [ConventionObservation(.rule(version: 1), key: "time.ampm", form: "compact_lower")])
     #expect(all.fixObservations(old: "Github", new: "GitHub") == [ConventionObservation(.word(wrote: "Github"), key: "github", form: "GitHub")])

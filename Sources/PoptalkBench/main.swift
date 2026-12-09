@@ -840,6 +840,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
 //       pickSeconds; `seconds` is then all of it. scripts/replay-audio.zsh runs it; out belongs in the history folder.)
 //       [--skip-silent off]   (#167: the app's silence check, on by default: a recording the VAD finds silent is an empty
 //       transcript, without the recognizers; out also gets vadSkipped. POPTALK_SKIP_SILENT=0 does the same, for the script.)
+//     [--conventions FILE]   (#199: the writing-conventions postpass on every dictation, with FILE's pins (and learned
+//       counts, as if learning were on) over the bundled rules; `fired` then lists "conventions" where it rewrote.)
 // `fired` (#182): the names of the `Pipeline.rules` that changed or decided something (`PipelineResult.trace`).
 // in: {id, transcript, app, window, ax, ocr, vocabulary: [String]} per line; out: {id, label, output, reply?, user?, rejectedBy?, repaired, seconds}
 // (`repaired`: the names of the repairs that changed the reply, #117).
@@ -861,6 +863,12 @@ if let i = args.firstIndex(of: "--replay") {
     let fidelity = opt("--fidelity") ?? "on"
     guard ["on", "shadow", "off"].contains(fidelity) else { fail("--fidelity takes on, shadow or off") }
     guard i + 2 < args.count, let model = opt("--cleanup-model") else { fail("usage: PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID") }
+    // #199: a conventions.json fixture (pins, or learned counts) and the bundled rules: the postpass on every dictation.
+    let conventions: ConventionSet? = opt("--conventions").map { path in
+        guard FileManager.default.fileExists(atPath: path) else { fail("no conventions file at \(path)") }
+        return ConventionStore(url: URL(fileURLWithPath: path)).conventions(ConventionRuleSet.load(), learning: true)
+    }
+    if let conventions { print("conventions: \(conventions.rules.count) rules, \(conventions.words.count) word pairs") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
         let complete = try await MLXProvider.make(preload: [model] + (formatOn ? [formatModel].compactMap { $0 } : [])).0
@@ -924,6 +932,7 @@ if let i = args.firstIndex(of: "--replay") {
             }
             let pipelineStart = Date()
             var request = Request(transcript: transcript, selection: nil, context: context)
+            request.conventions = conventions
             if formatOn {
                 request.format = AppFormatStyle.find(AppFormat.automatic(bundleID: r.bundleID, host: nil, terminal: Terminal.contains(r.bundleID)),
                                                   in: AppFormatStyle.builtIn)

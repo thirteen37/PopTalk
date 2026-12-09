@@ -59,7 +59,7 @@ public enum LivePreview {
     public static func sameInput(_ ran: Request, _ final: Request, heard: Int? = nil, of samples: [Float] = [],
                                  picked: Bool = false) -> Bool {
         guard ran.selection == final.selection, ran.context == final.context, ran.cleanup == final.cleanup,
-              ran.format == final.format else { return false }
+              ran.format == final.format, ran.conventions == final.conventions else { return false }
         if ran.transcript == final.transcript { return true }
         guard !picked, let heard, heard <= samples.count else { return false }
         let floor = max(0.003, 0.25 * rms(samples[...]))

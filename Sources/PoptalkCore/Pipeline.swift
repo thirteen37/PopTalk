@@ -13,6 +13,8 @@ public struct Request: Sendable {
     /// How a dictation is laid out for its app (#170, `AppFormatStyle`); nil (None) unless the "Format for the app"
     /// switch is on. Edits ignore it.
     public var format: AppFormatStyle?
+    /// The user's writing conventions (#199) for the postpass (`applyConventions`); nil: none. Dictations only.
+    public var conventions: ConventionSet?
 
     public init(transcript: String, selection: String?, context: ScreenSnapshot, cleanup: CleanupLevel = .clean) {
         self.transcript = transcript
@@ -178,6 +180,12 @@ public struct Pipeline: Sendable {
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
             func fit(_ s: String) -> String {
+                var s = s
+                if let c = r.conventions, !c.isEmpty {  // #199: last on the text, before it's fit to the cursor
+                    let (text, n) = Self.applyConventions(s, c, keep: terms)
+                    mark("conventions", n > 0, note: n > 0 ? "\(n)" : nil)
+                    s = text
+                }
                 let out = Self.fitToCursor(s, r.context, transcript: r.transcript)
                 mark("fitToCursor", out != s)
                 return out
