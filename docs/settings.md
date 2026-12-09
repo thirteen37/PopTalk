@@ -83,6 +83,7 @@ iCloud Drive sync. Each toggle is off by default, and turning one off offers to 
 | Environment variable | Effect |
 | --- | --- |
 | `POPTALK_PLE_MMAP=0` | Keeps the per-layer embeddings in memory. |
+| `POPTALK_LORA_SPLITK=0` | Runs LoRA layers as mlx-swift-lm's `QLoRALinear`, without #192's split-K decode step (also the `mlxLoRASplitK` default). |
 | `POPTALK_PROMPT_CACHE=0` | Turns off the prompt cache. |
 | `POPTALK_SKIP_LLM=1` | Forces the skip-cleanup gate on (`0` off). |
 

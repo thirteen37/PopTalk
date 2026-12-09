@@ -411,7 +411,13 @@ The format model is picked in Settings → Advanced → Format model:
 
 The held-out set is 93 Claude-written cases in styles the training never saw (`training/format_data.py` holds them out). The fine-tune's 74/93 there is Chat 8/9, Email 14/15, Prompt 13/15 and own styles 39/54. Its known weak spot: a non-Chat style that asks for a lowercase start, which the training data had too few of.
 
-**Speed.** For 26–50-word dictations, p50 is about 0.6 s (base E2B 0.48 s, base E4B 0.71 s; measured before the in-place swap, which took about 50 ms off each call). Per token it runs at the speed of the cleanup fine-tune. An unfused LoRA adds about 4 ms a token on E2B (7.9 ms with LoRA off, about 11.5–11.9 ms with v7's or the format adapter): the cost of the extra small matrix products in 112 adapted projections, which v7's cleanup pays too.
+**Speed.** For 26–50-word dictations, p50 is about 0.6 s (base E2B 0.48 s, base E4B 0.71 s; measured before the in-place swap, which took about 50 ms off each call). Per token it runs at the speed of the cleanup fine-tune.
+
+- **The LoRA's cost per token (#192).** An unfused LoRA added about 4 ms a token on E2B: 7.6–7.9 ms with LoRA off, 11.4–11.9 ms with v7's or the format adapter. Nearly all of it was one kernel: for a single token, `x @ lora_a` has 16 output columns, and MLX ran it as a long serial sum over the input, about 85 µs for each of the 16 down projections (12288 inputs).
+- **Split-K.** `FastQLoRALinear` (`FastLoRA.swift`) splits that sum into 16 partial products and adds them at the end, on one-token steps only (prefill is unchanged). v7 now runs at about 8.8 ms a token. A long format call (`PoptalkBench --format-swap-check`) went from 0.91 s to 0.69 s, and on the history replay the format call's p50 went from 504 to 403 ms (p90 828 → 665 ms).
+- **Same replies.** The F32 sums are added in another order, so a near-tie could pick another token. In practice the bench outputs were identical in all 1,986 runs, and the replay counts didn't change.
+- **Not the fix.** Compiling the LoRA branch per layer gained nothing measurable.
+- **Adapted projections.** v7 adapts 80 projections, not 112: E2B's last 16 layers have no k/v projections of their own.
 
 **Benching.** `PoptalkBench --format-cases bench/format-cases.jsonl` runs the step alone on invented cases (a case can carry an edited or added style's prompt), scored by `FormatCase.score`, with the app's default format model. `--format-model base-e2b` or `base-e4b` runs it on a base, `--format-adapter DIR` on another adapter. `scripts/replay.zsh --format on` replays history with the format fine-tune, `--format base` or `e4b` with a base.
 
