@@ -416,10 +416,12 @@ public final class ModelCallRecorder: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _call: Call?
-    private var start = Date()
+    private let now: @Sendable () -> Date
+    private var start: Date
     public var call: Call? { lock.withLock { _call } }
 
-    public init() {}
+    /// `now` is the clock for `firstTokenSeconds`; tests pass a fake one.
+    public init(now: @escaping @Sendable () -> Date = Date.init) { (self.now, start) = (now, now()) }
 
     public func prompt(tokens: Int, shared: Int) {
         lock.withLock { _call?.promptTokens = tokens; _call?.sharedPrefix = shared }
@@ -427,12 +429,12 @@ public final class ModelCallRecorder: @unchecked Sendable {
 
     /// The first reply chunk arrived; later calls keep the first time.
     public func firstToken() {
-        lock.withLock { if _call?.firstTokenSeconds == nil { _call?.firstTokenSeconds = Date().timeIntervalSince(start) } }
+        lock.withLock { if _call?.firstTokenSeconds == nil { _call?.firstTokenSeconds = now().timeIntervalSince(start) } }
     }
 
     public func wrap(_ complete: @escaping Pipeline.Complete) -> Pipeline.Complete {
         { [self] model, messages, json, timeout in
-            lock.withLock { (_call, start) = (Call(model: model, messages: messages, kind: json ? "edit" : "dictation"), Date()) }
+            lock.withLock { (_call, start) = (Call(model: model, messages: messages, kind: json ? "edit" : "dictation"), now()) }
             let reply = try await Self.$current.withValue(self) { try await complete(model, messages, json, timeout) }
             lock.withLock { _call?.reply = reply }
             return reply
