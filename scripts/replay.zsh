@@ -21,8 +21,8 @@
 # Input: opt-in history dictations (no selection) that called a model, deduped by id; app, window, screen text and
 #   vocabulary are read back from the recorded prompt, the transcript is the one Pipeline got. Older prompt formats
 #   that don't parse are skipped and counted.
-#   `audio` (the saved recording's file name) and `boost` ride along for scripts/replay-audio.zsh (#164); `at`, `text`
-#   (inserted) and `raw` for the history lexicon (#206). Vocabulary is the saved terms only: the lexicon terms a prompt
+#   `audio` (the saved recording's file name) and `boost` ride along for scripts/replay-audio.zsh (#164); `at` and `text`
+#   (inserted) for the history lexicon (#206). Vocabulary is the saved terms only: the lexicon terms a prompt
 #   listed after them (the trace's `lexicon` count) are dropped, since each config picks its own.
 # The history lexicon (#206): `current` gets it as the app does, built from the same history files up to each dictation's
 #   time (PoptalkBench --lexicon); `off:lexicon` is `current` without it. `replay.zsh off:lexicon current` is the ship
@@ -82,7 +82,7 @@ build() {
     | if $m == null then {skipped: true} else
         {id: $id, transcript: $t, app: ($m.app | unesc), window: ($m.window | unesc),
          bundleID: .bundleID, vocabulary: ([($m.vocab // "") | split(", ")[] | select(. != "") | unesc] | .[:length - $lex]),
-         audio: .audio, boost: (.boost // []), at: .at, text: .text, raw: .rawTranscript}
+         audio: .audio, boost: (.boost // []), at: .at, text: .text}
         + ($m.screen | unesc | split_screen)
       end'
 }

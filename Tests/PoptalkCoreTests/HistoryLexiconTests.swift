@@ -63,12 +63,6 @@ private func tempDir() -> URL {
     #expect(lex.terms(at: t0).map(\.text) == ["Corbex"])
 }
 
-@Test func lexiconBoostIsASmallCapOfNonDictionaryTerms() {
-    let terms = ["Harbor View", "Velmora"] + (1...40).map { "Zorvath\($0)" }
-    let boost = HistoryLexicon.boost(terms.map { LexiconTerm(text: $0, lastUsed: t0, count: 1) })
-    #expect(boost.count == HistoryLexicon.boostCap && boost.first?.text == "Velmora")
-}
-
 @Test func picksOnlyTermsThatSoundOrSpellCloseToWhatWasSaid() {
     let lex = ["Velmora", "Corbex", "Harbor View", "Brindelle Okafor", "QuillDesk"]
     // Near misses, by spelling or sound; casing alone on a name.

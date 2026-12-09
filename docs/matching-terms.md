@@ -4,7 +4,8 @@ Speech recognition often mishears names and jargon. Several steps match what was
 
 ```mermaid
 flowchart TD
-    T["Terms: saved vocabulary, learned screen terms,<br/>names you've used before, up to 60 screen terms, each with aliases"]
+    T["Terms: saved vocabulary, learned screen terms,<br/>up to 60 screen terms, each with aliases"]
+    L["Names you've used before<br/>(history on): up to 5 close to what was said"]
     A["Audio"] --> P["Parakeet TDT transcribes,<br/>without the terms"]
     P --> B["Boosting (FluidAudio):<br/>Parakeet CTC 110M proposes term replacements"]
     T --> B
@@ -14,6 +15,7 @@ flowchart TD
     C --> S["Sound-alike terms<br/>(experimental, off): the model says yes or no"]
     T --> S
     S --> M["Cleanup model, with the terms in its prompt"]
+    L --> M
 ```
 
 ## Which terms
@@ -24,7 +26,7 @@ Terms come from four places, in this order:
 | --- | --- | --- |
 | Saved vocabulary | Your terms in Settings → Vocabulary, with their "heard as" forms | |
 | Learned screen terms | Opt-in; [below](#learned-screen-terms) | `LearnedTerms` |
-| Names you've used before | With usage history on; [below](#names-youve-used-before) | `HistoryLexicon` |
+| Names you've used before | With usage history on, in the prompt only; [below](#names-youve-used-before) | `HistoryLexicon` |
 | Screen terms | Up to 60, from the screen context the model sees | `Pipeline.boostTerms`, `TermExtractor` |
 
 - **Screen terms** are proper nouns and capitalized phrases, camelCase, ALLCAPS, and identifiers with digits, `_` or `-`. They're ranked by closeness to the cursor, presence in the window title, and frequency.
@@ -115,6 +117,6 @@ With usage history on (#206), PopTalk keeps a lexicon of the names and jargon in
 - **Sources.** Dictations and voice corrections that were inserted and never undone, said again, corrected or typed over, plus the text of each typed fix (the latest per dictation).
 - **Terms.** Found as screen terms are (`TermExtractor`), without numbers. A single dictionary word ("Thanks" opening a line) is left out. Mixed-case, all-caps and multi-word terms stay even when every word is a dictionary word ("Harbor View"). A phrase with a name loses its leading dictionary words ("Ask Velmora" → "Velmora").
 - **Prompt.** Up to 5 go into the prompt's vocabulary list, after saved vocabulary: only terms that a run of 1–3 words of the transcript spells or sounds at least 0.75 like (`Pipeline.spelled`, no consonant skeletons), and not already spelled right. A phrase of dictionary words heard right but for case isn't listed. The rest never reach the model: a term near nothing said could only be a false swap. The prompt's text and layout are unchanged.
-- **Boost.** The 20 most used and recent terms that aren't only dictionary words are boosted and recased like learned screen terms. They're never learned into the learned-terms file.
+- **Not boosted.** Lexicon terms never join the boost list or the casing fix: in #200 boosting alone barely helped, and boosting the 20 top terms would have added 0.15 could-swap terms per dictation.
 
-On this Mac's history (1,077 dictations, counts only, `scripts/replay.zsh --lexicon-count`), the lexicon held 68 terms at the median. The prompt listed a lexicon term in 150 of 873 dictations that were never flagged: 0.20 terms per dictation, of which 0.19 weren't in the inserted text. Of 5 dictations whose typed fix or repeat added a lexicon term, 2 got it listed. At 0.85 the exposure falls to 0.05, but neither of those 2 is listed. The boost adds 14 terms a press, and 0.15 per dictation that the transcript could be swapped to, against 0.48 for the whole lexicon.
+On this Mac's history (1,077 dictations, counts only, `scripts/replay.zsh --lexicon-count`), the lexicon held 68 terms at the median. The prompt listed a lexicon term in 150 of 873 dictations that were never flagged: 0.20 terms per dictation, of which 0.19 weren't in the inserted text. Of 5 dictations whose typed fix or repeat added a lexicon term, 2 got it listed. At 0.85 the exposure falls to 0.05, but neither of those 2 is listed.

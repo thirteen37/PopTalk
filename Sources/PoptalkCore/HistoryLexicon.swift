@@ -12,9 +12,6 @@ public struct LexiconTerm: Equatable, Sendable {
 /// typed over, plus each typed fix's text (the latest per dictation). `HistoryStore` feeds it every line it writes,
 /// and rebuilds it from the files at launch (`loadLexicon`). Nothing of it is stored.
 public final class HistoryLexicon: @unchecked Sendable {
-    /// The most lexicon terms boosted per press (`boost`).
-    public static let boostCap = 20
-
     private struct Line: Decodable {
         var type: String, id: UUID, at: Date
         var action: String?, outcome: String?, selection: String?, text: String?
@@ -68,15 +65,9 @@ public final class HistoryLexicon: @unchecked Sendable {
                 by[t.lowercased()] = LexiconTerm(text: t, lastUsed: u.at, count: n + 1)
             }
         }
-        // ponytail: hand-tuned recency weight; fit it on history if the boost cap starts dropping wanted terms.
+        // ponytail: hand-tuned recency weight; it only orders ties among picks (`Pipeline.lexiconPicks`).
         func score(_ t: LexiconTerm) -> Double { Double(t.count) / (1 + max(0, now.timeIntervalSince(t.lastUsed)) / 604_800) }
         return by.values.sorted { (score($0), $0.lastUsed, $1.text) > (score($1), $1.lastUsed, $0.text) }
-    }
-
-    /// The first `boostCap` of `terms` (ranked) that aren't only dictionary words, for speech boosting with the
-    /// learned terms (`Pipeline.boostTerms` would drop the rest anyway).
-    public static func boost(_ terms: [LexiconTerm]) -> [VocabTerm] {
-        terms.lazy.filter { !Pipeline.isDictionaryPhrase($0.text) }.prefix(boostCap).map { VocabTerm(text: $0.text) }
     }
 
     /// The terms of `text` a lexicon keeps: `TermExtractor`'s, possessives as the name, without numbers, and without a

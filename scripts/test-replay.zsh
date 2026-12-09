@@ -76,12 +76,12 @@ h.jsonl line 1 0 1 0
 h.jsonl question 2 1 0 1
 EOF
 
-# The history lexicon (#206): build drops the lexicon terms a prompt listed (the trace's count) and keeps at, text and raw.
+# The history lexicon (#206): build drops the lexicon terms a prompt listed (the trace's count) and keeps at and text.
 jq -nc '{type: "request", id: "9", at: "2026-11-25T10:00:09Z", transcript: "ask vel mora", rawTranscript: "ask vel mora", text: "Ask Velmora.",
   trace: [{name: "lexicon", fired: true, note: "1"}],
   messages: [{role: "user", content: "<screen app=\"A\" window=\"W\">\n\n</screen>\n<vocabulary>Acme, Velmora</vocabulary>\n<transcript>ask vel mora</transcript>"}]}' > $dir/history-L.jsonl
-diff =(zsh ./replay.zsh build $dir/history-L.jsonl | jq -c '{id, vocabulary, at, text, raw}') - <<'EOF'
-{"id":"9","vocabulary":["Acme"],"at":"2026-11-25T10:00:09Z","text":"Ask Velmora.","raw":"ask vel mora"}
+diff =(zsh ./replay.zsh build $dir/history-L.jsonl | jq -c '{id, vocabulary, at, text}') - <<'EOF'
+{"id":"9","vocabulary":["Acme"],"at":"2026-11-25T10:00:09Z","text":"Ask Velmora."}
 EOF
 # The lexicon table: only for outputs with `lexicon`. lex+: a listed term in this output (whole word) but not the first config's.
 lx() { jq -nc --arg id $1 --arg o $2 --arg l "$3" '{id: $id, label: "Dictated", output: $o, reply: "x", seconds: 1, repaired: []}

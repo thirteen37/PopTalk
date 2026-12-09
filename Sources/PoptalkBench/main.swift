@@ -335,27 +335,6 @@ if let path = opt("--term-shortlist") {
     exit(0)
 }
 
-/// Whether `applyBoosts` would let `term`, boosted as a screen or learned term, replace words of `raw` were the rescorer
-/// to propose it over some span of 1 to 3 words (an upper bound: no acoustics). `--screen-terms` (#179), `--lexicon-count` (#206).
-func swaps(_ raw: String, _ term: String) -> Bool {
-    let t = VocabTerm(text: term, aliases: Pipeline.boostAliases(term), fromScreen: true)
-    let words = raw.split(whereSeparator: \.isWhitespace).map(String.init), heard = SpeechMetrics.words(raw)
-    // Necessary for any swap: some run of words (a span plus the term's length either side) reaches minSimilarity.
-    let forms = ([term] + t.aliases).map { SpeechMetrics.words($0).joined() }, longest = 3 + 2 * (term.split(separator: " ").count + 1)
-    let near = heard.indices.contains { i in (i..<min(heard.count, i + longest)).contains { j in
-        let run = heard[i...j].joined()
-        return forms.contains { Pipeline.similarity(run, $0) >= Double(Pipeline.boostMinSimilarity) }
-    } }
-    guard near else { return false }
-    for n in 1...min(3, max(1, words.count)) where n <= words.count {
-        for i in 0...(words.count - n) {
-            let out = Pipeline.applyBoosts(raw, [(words[i..<(i + n)].joined(separator: " "), term)], terms: [t])
-            if SpeechMetrics.words(out) != heard { return true }
-        }
-    }
-    return false
-}
-
 let isoDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 
 /// #206: `--lexicon FILE`, history JSONL (scripts/replay.zsh joins the history files into one): its lines in time order,
@@ -387,11 +366,9 @@ final class LexiconFeed {
 //   dictation, and terms the inserted text doesn't have ("absent": there a listed term could only swap). Then recall,
 //   over every dictation: "wanted", a lexicon term its typed fix or redictation has and its inserted text doesn't, and
 //   "hit", dictations where a wanted term was listed. ms: the pick's own time.
-// - Boost terms (`HistoryLexicon.boost`) beyond the recorded boost, and `swaps`: those the raw transcript could swap to
-//   and the inserted text doesn't have, for the capped list and for the whole lexicon (#206's +0.78).
 //   PoptalkBench --lexicon-count in.jsonl --lexicon history.jsonl
 if let path = opt("--lexicon-count") {
-    struct Row: Decodable { var id, transcript: String; var vocabulary: [String]; var at: Date?; var text, raw: String?; var boost: [String]? }
+    struct Row: Decodable { var id, transcript: String; var vocabulary: [String]; var at: Date?; var text: String? }
     struct Line: Decodable { var type: String; var id: String; var at: Date; var by, text: String? }
     guard let lexPath = opt("--lexicon"), let text = try? String(contentsOfFile: path, encoding: .utf8),
           let history = try? String(contentsOfFile: lexPath, encoding: .utf8) else {
@@ -411,24 +388,19 @@ if let path = opt("--lexicon-count") {
     func has(_ text: String, _ terms: [String]) -> Set<String> { Set(Pipeline.termsWritten(from: "", to: text, terms: terms, saved: [])) }
     let feed = LexiconFeed(lexPath)
     let mins = [0.75, 0.8, 0.85, 0.9, 1.0]
-    struct Seen { var id: String; var size: Int; var picks, absent: [Int]; var wanted: Bool; var hit: [Bool]; var ms: Double; var boost, boostSwaps, allSwaps: Int }
+    struct Seen { var id: String; var size: Int; var picks, absent: [Int]; var wanted: Bool; var hit: [Bool]; var ms: Double }
     var seen: [Seen] = []
     for l in text.split(separator: "\n") {
         guard let r = try? isoDecoder.decode(Row.self, from: Data(l.utf8)), let at = r.at else { continue }
         let lex = feed.terms(before: at).map(\.text), said = Pipeline.stripHesitations(r.transcript)
-        let out = r.text ?? "", raw = r.raw ?? r.transcript
+        let out = r.text ?? ""
         let fix = [fixed[r.id]?.text, again[r.id].flatMap { inserted[$0] }].compactMap { $0 }.joined(separator: "\n")
         let wanted = has(fix, lex).subtracting(has(out, lex))
         let start = Date()
         let picks = mins.map { Pipeline.lexiconPicks(said, lexicon: lex, saved: r.vocabulary, minScore: $0) }
         let ms = Date().timeIntervalSince(start) * 1000 / Double(mins.count)
-        let own = Set((r.boost ?? []).map { $0.lowercased() })
-        let boost = HistoryLexicon.boost(feed.terms(before: at)).map(\.text).filter { !own.contains($0.lowercased()) }
-        let all = lex.filter { !own.contains($0.lowercased()) }
-        func swapping(_ ts: [String]) -> Int { let there = has(out, ts); return ts.filter { !there.contains($0) && swaps(raw, $0) }.count }
         seen.append(Seen(id: r.id, size: lex.count, picks: picks.map(\.count), absent: picks.map { p in p.count - has(out, p).count },
-                         wanted: !wanted.isEmpty, hit: picks.map { !wanted.isDisjoint(with: $0) }, ms: ms,
-                         boost: boost.count, boostSwaps: swapping(boost), allSwaps: swapping(all)))
+                         wanted: !wanted.isEmpty, hit: picks.map { !wanted.isDisjoint(with: $0) }, ms: ms))
     }
     _ = feed.terms(before: .distantFuture)  // every later undo and fix, to split off the flagged dictations
     let clean = seen.filter { !(UUID(uuidString: $0.id).map(feed.lexicon.flagged) ?? false) }
@@ -441,7 +413,6 @@ if let path = opt("--lexicon-count") {
                mean(clean.map { $0.absent[k] }), "\(seen.count(where: \.wanted))", "\(seen.count { $0.hit[k] })"].joined(separator: "\t"))
     }
     print(String(format: "pick ms p50 %.1f, p90 %.1f", pct(seen.map(\.ms), 0.5) ?? 0, pct(seen.map(\.ms), 0.9) ?? 0))
-    print("unflagged, per dictation: boost terms added \(mean(clean.map(\.boost))), could swap \(mean(clean.map(\.boostSwaps))); whole lexicon could swap \(mean(clean.map(\.allSwaps)))")
     exit(0)
 }
 
@@ -454,6 +425,24 @@ if let path = opt("--lexicon-count") {
 //   PoptalkBench --screen-terms rows.jsonl > out.jsonl
 if let path = opt("--screen-terms") {
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
+    func swaps(_ raw: String, _ term: String) -> Bool {
+        let t = VocabTerm(text: term, aliases: Pipeline.boostAliases(term), fromScreen: true)
+        let words = raw.split(whereSeparator: \.isWhitespace).map(String.init), heard = SpeechMetrics.words(raw)
+        // Necessary for any swap: some run of words (a span plus the term's length either side) reaches minSimilarity.
+        let forms = ([term] + t.aliases).map { SpeechMetrics.words($0).joined() }, longest = 3 + 2 * (term.split(separator: " ").count + 1)
+        let near = heard.indices.contains { i in (i..<min(heard.count, i + longest)).contains { j in
+            let run = heard[i...j].joined()
+            return forms.contains { Pipeline.similarity(run, $0) >= Double(Pipeline.boostMinSimilarity) }
+        } }
+        guard near else { return false }
+        for n in 1...min(3, max(1, words.count)) where n <= words.count {
+            for i in 0...(words.count - n) {
+                let out = Pipeline.applyBoosts(raw, [(words[i..<(i + n)].joined(separator: " "), term)], terms: [t])
+                if SpeechMetrics.words(out) != heard { return true }
+            }
+        }
+        return false
+    }
     for l in text.split(separator: "\n") {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any], let id = o["id"] as? String
         else { fail("bad line in \(path)") }
@@ -974,7 +963,7 @@ if let i = args.firstIndex(of: "--replay") {
         let feed = opt("--lexicon").map(LexiconFeed.init)
         for (n, line) in lines.enumerated() {
             let r = try isoDecoder.decode(In.self, from: Data(line.utf8))
-            // #206: the history lexicon as of this dictation, boosted (recased here) and picked from as in the app.
+            // #206: the history lexicon as of this dictation, picked from as in the app.
             let lex = feed.flatMap { f in r.at.map { f.terms(before: $0) } } ?? []
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-replay-\(UUID())")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -986,7 +975,7 @@ if let i = args.firstIndex(of: "--replay") {
             features.guardsOff = guardsOff
             features.skipGate = opt("--skip-gate") == "on"
             (features.fidelityShadow, features.fidelityProbe) = (fidelity == "shadow", fidelity == "on")
-            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: HistoryLexicon.boost(lex), lexicon: lex.map(\.text),
+            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, lexicon: lex.map(\.text),
                              cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
