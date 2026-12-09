@@ -76,6 +76,24 @@ h.jsonl line 1 0 1 0
 h.jsonl question 2 1 0 1
 EOF
 
+# The history lexicon (#206): build drops the lexicon terms a prompt listed (the trace's count) and keeps at and text.
+jq -nc '{type: "request", id: "9", at: "2026-11-25T10:00:09Z", transcript: "ask vel mora", rawTranscript: "ask vel mora", text: "Ask Velmora.",
+  trace: [{name: "lexicon", fired: true, note: "1"}],
+  messages: [{role: "user", content: "<screen app=\"A\" window=\"W\">\n\n</screen>\n<vocabulary>Acme, Velmora</vocabulary>\n<transcript>ask vel mora</transcript>"}]}' > $dir/history-L.jsonl
+diff =(zsh ./replay.zsh build $dir/history-L.jsonl | jq -c '{id, vocabulary, at, text}') - <<'EOF'
+{"id":"9","vocabulary":["Acme"],"at":"2026-11-25T10:00:09Z","text":"Ask Velmora."}
+EOF
+# The lexicon table: only for outputs with `lexicon`. lex+: a listed term in this output (whole word) but not the first config's.
+lx() { jq -nc --arg id $1 --arg o $2 --arg l "$3" '{id: $id, label: "Dictated", output: $o, reply: "x", seconds: 1, repaired: []}
+  + (if $l == "none" then {} else {lexicon: ($l | split(",") | map(select(. != "")))} end)' }
+{ lx 1 'Ask Velmora.' none; lx 5 'Call vel mora.' none; lx 6 'Same.' none } > $dir/l0.jsonl
+{ lx 1 'Ask Velmora.' Velmora; lx 5 'Call Velmora.' 'Velmora,C++ Kit'; lx 6 'Same.' '' } > $dir/l1.jsonl
+diff =(zsh ./replay.zsh counts $dir/in.jsonl $dir/l0.jsonl $dir/l1.jsonl | sed '1,/^$/d' | awk '{$1=$1; print}') - <<'EOF'
+config n given terms diff lex+
+l0.jsonl 3 0 0 0 0
+l1.jsonl 3 2 3 1 1
+EOF
+
 # The edit pass (#182): requests with a selection, with or without a model call, and counts of invented outputs.
 {
   req 6 'make it formal' $'<screen app="Notes" window="N &amp; M">\nab\n</screen>\n<vocabulary>Acme</vocabulary>\n<selection>hey</selection>\n<utterance>make it formal</utterance>' 'hey'
@@ -117,4 +135,24 @@ d.jsonl email 3 3 1 1 1 1200 3500
 d.jsonl prompt 1 0 0 0 0 0 0
 EOF
 [[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on, off, base or e4b" ]]
+
+# --keep (#210): a new 0700 run folder per run, only the newest 3 kept.
+mkdir -p $dir/replays/20200101-00000{1,2,3,4}
+run=$(zsh ./replay.zsh keep-dir $dir/replays)
+[[ -d $run && $(stat -f %Lp $run) == 700 ]]
+kept=($dir/replays/*(/on:t))
+[[ "$kept" == "20200101-000003 20200101-000004 ${run:t}" ]]
+# replay-diff.zsh: counts by default, ids with tags with --ids, configs by name or position.
+print -l off:lexicon current > $run/configs
+{ lx 1 'Ask Velmora.' none; lx 5 'Call vel mora.' none; lx 6 'Same.' none } > $run/out-0.jsonl
+{ lx 1 'Ask Velmora.' Velmora; lx 5 'Call Velmora.' 'Velmora'; lx 6 'Same!' '' } | jq -c 'if .id == "6" then .label = "Dictated (raw)" | .repaired = ["opener"] else . end' > $run/out-1.jsonl
+diff =(zsh ./replay-diff.zsh $run off:lexicon current | awk '{$1=$1; print}') - <<'EOF'
+n diff label repaired lex+
+3 2 1 1 1
+EOF
+diff =(zsh ./replay-diff.zsh $run 1 2 --ids | awk '{$1=$1; print}') - <<'EOF'
+5 lex+
+6 label,+opener
+EOF
+[[ $(zsh ./replay-diff.zsh $run nope current 2>&1) == "no config nope in $run (configs: off:lexicon, current)" ]]
 print "replay: ok"

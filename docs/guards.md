@@ -79,6 +79,7 @@ Two steps shape the transcript before the guards see it. Both are in [Matching n
 | `stripHesitations` | Drops um, uh, er, erm and hmm. An empty result inserts nothing. | Every path |
 | Casing fix (`recaseTerms`, #75, #71) | Gives words that match a saved, learned or screen term up to case its spelling | E2B fine-tunes, with "Fix screen-term casing before cleanup" on |
 | Sound-alike check (`soundAlikeTerms`) | Can write a term the model confirms | Experimental, off |
+| History lexicon (`lexicon`, #206) | Lists up to 5 names you've used before in the prompt's vocabulary, only ones close to something said. The trace notes how many. | Usage history on |
 
 ## Prepass
 
@@ -310,7 +311,7 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | --- | --- |
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
-| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
+| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
 | The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe` |
 | Shadow records and tags | `commandCue`, `commandTags`, `cancelShadow`, `targetShadow` |
 

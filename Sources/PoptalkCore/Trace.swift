@@ -50,6 +50,7 @@ extension Pipeline {
         Rule("correctedSmall", .understand, .normalise, 106),
         Rule("correctedUnit", .understand, .command, 182),
         Rule("commandTags", .understand, .parse, 182),
+        Rule("lexicon", .understand, .term, 206),
         Rule("verbatim", .gate, .gate, 96),
         Rule("skipGate", .gate, .gate, 75, 120, 122),
         Rule("shortScreen", .gate, .hygiene, 116, 143),

@@ -912,6 +912,7 @@ private struct HistorySection: View {
     var body: some View {
         Section {
             Toggle("Keep usage history", isOn: $enabled)
+                .onChange(of: enabled) { history.loadLexicon() }  // #206: built when on, emptied when off
             Toggle("Also save audio", isOn: $audio).disabled(!enabled)
             LabeledContent("Stored") {
                 HStack {
@@ -922,7 +923,7 @@ private struct HistorySection: View {
         } header: {
             Text("Recording")
         } footer: {
-            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model. Nothing leaves the Mac unless you sync it (see Sync).")
+            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model and to spell the names you've used before right. Nothing leaves the Mac unless you sync it (see Sync).")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .task { stats = await historyStats(history) }

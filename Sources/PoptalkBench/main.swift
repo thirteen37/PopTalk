@@ -335,6 +335,87 @@ if let path = opt("--term-shortlist") {
     exit(0)
 }
 
+let isoDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+
+/// #206: `--lexicon FILE`, history JSONL (scripts/replay.zsh joins the history files into one): its lines in time order,
+/// fed to a `HistoryLexicon` up to each replayed dictation's time, so each sees the lexicon it would have had.
+final class LexiconFeed {
+    let lexicon = HistoryLexicon()
+    private let lines: [(at: Date, line: Data)]
+    private var next = 0
+
+    init(_ path: String) {
+        struct At: Decodable { var at: Date }
+        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        lines = text.split(separator: "\n").compactMap { l in
+            let d = Data(l.utf8)
+            return (try? isoDecoder.decode(At.self, from: d)).map { ($0.at, d) }
+        }.sorted { $0.at < $1.at }
+    }
+
+    /// The lexicon as of `at` (lines strictly before it), ranked at that time.
+    func terms(before at: Date) -> [LexiconTerm] {
+        while next < lines.count, lines[next].at < at { lexicon.add(lines[next].line); next += 1 }
+        return lexicon.terms(at: at)
+    }
+}
+
+// #206: what the history lexicon adds per replayed dictation, with no model, each dictation seeing the lexicon of the
+// history before it. Prints counts only (scripts/replay.zsh --lexicon-count).
+// - Prompt terms (`Pipeline.lexiconPicks`) per `minScore`, on the unflagged dictations: dictations given any, terms per
+//   dictation, and terms the inserted text doesn't have ("absent": there a listed term could only swap). Then recall,
+//   over every dictation: "wanted", a lexicon term its typed fix or redictation has and its inserted text doesn't, and
+//   "hit", dictations where a wanted term was listed. ms: the pick's own time.
+//   PoptalkBench --lexicon-count in.jsonl --lexicon history.jsonl
+if let path = opt("--lexicon-count") {
+    struct Row: Decodable { var id, transcript: String; var vocabulary: [String]; var at: Date?; var text: String? }
+    struct Line: Decodable { var type: String; var id: String; var at: Date; var by, text: String? }
+    guard let lexPath = opt("--lexicon"), let text = try? String(contentsOfFile: path, encoding: .utf8),
+          let history = try? String(contentsOfFile: lexPath, encoding: .utf8) else {
+        fail("usage: PoptalkBench --lexicon-count in.jsonl --lexicon history.jsonl")
+    }
+    // What each dictation was fixed to: its latest typed fix, or the text of the take that said it again.
+    var inserted: [String: String] = [:], fixed: [String: (at: Date, text: String)] = [:], again: [String: String] = [:]
+    for l in history.split(separator: "\n") {
+        guard let e = try? isoDecoder.decode(Line.self, from: Data(l.utf8)) else { continue }
+        switch e.type {
+        case "request": inserted[e.id] = e.text
+        case "typedCorrection": if let t = e.text, fixed[e.id].map({ $0.at <= e.at }) ?? true { fixed[e.id] = (e.at, t) }
+        case "redictation": if let by = e.by { again[e.id] = by }
+        default: break
+        }
+    }
+    func has(_ text: String, _ terms: [String]) -> Set<String> { Set(Pipeline.termsWritten(from: "", to: text, terms: terms, saved: [])) }
+    let feed = LexiconFeed(lexPath)
+    let mins = [0.75, 0.8, 0.85, 0.9, 1.0]
+    struct Seen { var id: String; var size: Int; var picks, absent: [Int]; var wanted: Bool; var hit: [Bool]; var ms: Double }
+    var seen: [Seen] = []
+    for l in text.split(separator: "\n") {
+        guard let r = try? isoDecoder.decode(Row.self, from: Data(l.utf8)), let at = r.at else { continue }
+        let lex = feed.terms(before: at).map(\.text), said = Pipeline.stripHesitations(r.transcript)
+        let out = r.text ?? ""
+        let fix = [fixed[r.id]?.text, again[r.id].flatMap { inserted[$0] }].compactMap { $0 }.joined(separator: "\n")
+        let wanted = has(fix, lex).subtracting(has(out, lex))
+        let start = Date()
+        let picks = mins.map { Pipeline.lexiconPicks(said, lexicon: lex, saved: r.vocabulary, minScore: $0) }
+        let ms = Date().timeIntervalSince(start) * 1000 / Double(mins.count)
+        seen.append(Seen(id: r.id, size: lex.count, picks: picks.map(\.count), absent: picks.map { p in p.count - has(out, p).count },
+                         wanted: !wanted.isEmpty, hit: picks.map { !wanted.isDisjoint(with: $0) }, ms: ms))
+    }
+    _ = feed.terms(before: .distantFuture)  // every later undo and fix, to split off the flagged dictations
+    let clean = seen.filter { !(UUID(uuidString: $0.id).map(feed.lexicon.flagged) ?? false) }
+    func pct<T: Comparable>(_ xs: [T], _ p: Double) -> T? { let s = xs.sorted(); return s.isEmpty ? nil : s[max(0, Int((Double(s.count) * p).rounded(.up)) - 1)] }
+    func mean(_ xs: [Int]) -> String { String(format: "%.2f", xs.isEmpty ? 0 : Double(xs.reduce(0, +)) / Double(xs.count)) }
+    print("dictations \(seen.count), unflagged \(clean.count); lexicon terms p50 \(pct(seen.map(\.size), 0.5) ?? 0), p90 \(pct(seen.map(\.size), 0.9) ?? 0)")
+    print(["min-score", "given", "terms/dict", "p90", "absent/dict", "wanted", "hit"].joined(separator: "\t"))
+    for (k, m) in mins.enumerated() {
+        print([String(m), "\(clean.count { $0.picks[k] > 0 })", mean(clean.map { $0.picks[k] }), "\(pct(clean.map { $0.picks[k] }, 0.9) ?? 0)",
+               mean(clean.map { $0.absent[k] }), "\(seen.count(where: \.wanted))", "\(seen.count { $0.hit[k] })"].joined(separator: "\t"))
+    }
+    print(String(format: "pick ms p50 %.1f, p90 %.1f", pct(seen.map(\.ms), 0.5) ?? 0, pct(seen.map(\.ms), 0.9) ?? 0))
+    exit(0)
+}
+
 // #179: screen terms per history press, as the app extracts them, and what extra terms could change. Each line of FILE:
 // {id, app, window, ax, ocr, vocabulary?, raw?, transcript?, terms?}. Prints {id, screen: `boostTerms(saved: [])` texts
 // over that context, cursor at the end}. With `terms` it adds `swaps`: those `applyBoosts` would let replace words of
@@ -827,6 +908,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
 // History replay: runs dictation requests through Pipeline with an MLX cleanup model, as the app would.
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
+//     [--lexicon history.jsonl]   (#206: the history lexicon, as of each row's `at`, as the app has it; out also gets
+//       lexicon, the terms the prompt listed)
 //     [--skip-gate on]   (#122: the skip gate on; out also gets skippedLLM, gateStop? and gateSeconds?)
 //     [--format on [--format-model base-e2b|base-e4b | --format-adapter DIR]]   (#170: "Format for the app" on, as the app
 //       by default (the format fine-tune) or with that format model: each row gets the automatic style of its
@@ -845,7 +928,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
 if let i = args.firstIndex(of: "--replay") {
-    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]?; var bundleID: String? }
+    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]?; var bundleID: String?; var at: Date? }
     struct Out: Encodable {
         var id, label, output: String; var reply, user, rejectedBy: String?; var repaired: [String]; var seconds: Double
         var skippedLLM: Bool?, gateStop: String?, gateSeconds: Double?
@@ -856,6 +939,7 @@ if let i = args.firstIndex(of: "--replay") {
         var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
         var fired: [String]?
         var cues: String?
+        var lexicon: [String]?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
@@ -876,8 +960,11 @@ if let i = args.firstIndex(of: "--replay") {
         FileManager.default.createFile(atPath: args[i + 2], contents: nil, attributes: [.posixPermissions: 0o600])
         let out = try FileHandle(forWritingTo: URL(fileURLWithPath: args[i + 2]))
         let start = Date(), saved = VocabularyStore()
+        let feed = opt("--lexicon").map(LexiconFeed.init)
         for (n, line) in lines.enumerated() {
-            let r = try JSONDecoder().decode(In.self, from: Data(line.utf8))
+            let r = try isoDecoder.decode(In.self, from: Data(line.utf8))
+            // #206: the history lexicon as of this dictation, picked from as in the app.
+            let lex = feed.flatMap { f in r.at.map { f.terms(before: $0) } } ?? []
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-replay-\(UUID())")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let store = VocabularyStore(url: dir.appendingPathComponent("v.json"))
@@ -888,7 +975,8 @@ if let i = args.firstIndex(of: "--replay") {
             features.guardsOff = guardsOff
             features.skipGate = opt("--skip-gate") == "on"
             (features.fidelityShadow, features.fidelityProbe) = (fidelity == "shadow", fidelity == "on")
-            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, cleanupModel: model, editModel: model,
+            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, lexicon: lex.map(\.text),
+                             cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
             if formatOn { (p.formatComplete, p.formatModel) = (formatCall, formatModel) }
@@ -947,7 +1035,7 @@ if let i = args.firstIndex(of: "--replay") {
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
                         fired: res.trace.filter { $0.fired || $0.name == "cancelShadow" }.map { $0.name == "cancelShadow" ? "cancelShadow:" + ($0.note ?? "") : $0.name },
-                        cues: res.trace.first { $0.name == "commandCue" }?.note)
+                        cues: res.trace.first { $0.name == "commandCue" }?.note, lexicon: feed == nil ? nil : res.lexicon)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

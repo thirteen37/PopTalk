@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
     /// The Stats tab's counts (#202), kept with history on or off; counts and saved-term keys only.
     let stats = UsageStatsStore()
+    /// Names and jargon from the opt-in history (#206), ranked; none with history off. Prompt vocabulary only, never boosted.
+    private func lexiconTerms() -> [String] { history.isEnabled ? history.lexicon.terms().map(\.text) : [] }
     private let recorder = AudioRecorder()
     let status = StatusModel()
     private var transcriber: Transcriber? { didSet { syncSpeech() } }
@@ -60,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let (stats, history, saved) = (stats, history, store.terms.map(\.text))
             Task.detached(priority: .utility) { stats.seed { UsageStats.seed(history.ownRecords(), saved: saved, now: Date()) } }
         }
+        history.loadLexicon()
         syncVocabulary()
         if !AXIsProcessTrusted() {
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -476,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let models = Settings.selection
         let calls = reused?.calls ?? ModelCallRecorder()
         var pipeline = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: learnedTerms(sources),
-                                cleanupModel: models.cleanupModel, editModel: models.editModel,
+                                lexicon: lexiconTerms(), cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
@@ -806,6 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// and boost terms the final pass also uses (`pressTerms`), and the model settings.
     private struct LiveInput {
         let context: ScreenSnapshot, selection: String?, cleanup: CleanupLevel, terms: [VocabTerm], boost: [VocabTerm], learned: [VocabTerm]
+        let lexicon: [String]
         let format: AppFormatStyle?
         let complete: Pipeline.Complete, models: ModelSettings.Selection, features: DictationFeatures
     }
@@ -828,6 +832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let learned = learnedTerms(sources)
         let (terms, boost) = pressTerms(context, sources, learned: learned)
         return LiveInput(context: context, selection: selection, cleanup: profile.cleanup, terms: terms, boost: boost, learned: learned,
+                         lexicon: lexiconTerms(),
                          format: formatStyle(profile), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
     }
 
@@ -850,7 +855,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func speculate(_ request: Request, _ fixed: LiveInput, heard: Int, since tick: ContinuousClock.Instant) {
         speculativeRuns += 1
         let calls = ModelCallRecorder()
-        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
+        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, lexicon: fixed.lexicon,
+                                cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
