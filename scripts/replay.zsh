@@ -2,7 +2,7 @@
 # Ship check for prompt, model and guard changes: replays real history dictations through Pipeline
 # (`PoptalkBench --replay`) for each config, back to back, and prints counts only. Run outside the sandbox.
 # Usage: scripts/replay.zsh [--model ID] [--timeout S] [--subset REGEX] [--guards -NAME,...] [--skip-gate on|off]
-#          [--fidelity on|shadow|off] [--format on|off|base|e4b] [--history FILE]... [--words] [--edits | --commands] [CONFIG ...]
+#          [--fidelity on|shadow|off] [--format on|off|base|e4b] [--history FILE]... [--words] [--edits | --commands] [--keep] [CONFIG ...]
 #   CONFIG: `current` (the built prompt; the default) or a dictation system prompt file (--dictation-prompt-file).
 #   --model defaults to the shipped E2B v7 fine-tune, --timeout to the app's 4 s; --history to this Mac's file plus every Mac's synced file.
 #   --subset adds rows for dictations whose transcript matches REGEX (jq regex, case-insensitive).
@@ -56,8 +56,11 @@
 #   --commands (#182) runs no model: counts the dictations that say a phrase of the command table (Commands.table),
 #     per kind and per phrase, and how many today's prepass executes one in.
 # Inputs and outputs are history content: they live in a private temp dir, deleted at exit, and are never printed.
+#   --keep (#210) keeps them instead, inside the opt-in history folder (a wipe deletes them):
+#     ~/Library/Application Support/Poptalk/history/replays/<timestamp>/, mode 0700, with `configs` (the config names,
+#     in order: out-0.jsonl is the first). Only the last `keep_runs` runs stay. scripts/replay-diff.zsh compares two configs.
 # Internal, for scripts/test-replay.zsh: `replay.zsh build HISTORY...`, `replay.zsh counts IN OUT...`,
-#   `replay.zsh build-edits HISTORY...` and `replay.zsh counts-edits OUT...`.
+#   `replay.zsh build-edits HISTORY...`, `replay.zsh counts-edits OUT...` and `replay.zsh keep-dir ROOT`.
 set -euo pipefail
 umask 077
 
@@ -257,9 +260,22 @@ fidelity() {
   } | column -t -s $'\t'
 }
 
+# A new run folder under ROOT for --keep (#210), mode 0700, printed; older runs past the newest `keep_runs` are deleted.
+keep_runs=3
+keep_dir() {
+  local root=$1 d
+  mkdir -p -m 700 -- $root
+  d=$root/$(date +%Y%m%d-%H%M%S)
+  mkdir -m 700 -- $d
+  local -a runs=($root/*(N/On))
+  (( $#runs > keep_runs )) && rm -rf -- ${runs[keep_runs + 1,-1]}
+  print -r -- $d
+}
+
 subset=""
 names=()
 if [[ ${1:-} == build ]]; then shift; build "$@"; exit; fi
+if [[ ${1:-} == keep-dir ]]; then keep_dir $2; exit; fi
 if [[ ${1:-} == build-edits ]]; then shift; build_edits "$@"; exit; fi
 if [[ ${1:-} == counts-edits ]]; then shift; names=(${@:t}); counts_edits "$@"; exit; fi
 if [[ ${1:-} == counts ]]; then
@@ -267,7 +283,7 @@ if [[ ${1:-} == counts ]]; then
   names=(${@[2,-1]:t}); counts "$@"; exit
 fi
 
-zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount -lexicon-count=lexcount || exit 1
+zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount -lexicon-count=lexcount -keep=keep || exit 1
 model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
@@ -289,8 +305,15 @@ done
 cd "${0:A:h:h}"
 mkdir -p .build
 swift build -c release --product PoptalkBench > .build/replay-build.log 2>&1 || { print -u2 "Build failed: .build/replay-build.log"; exit 1 }
-dir=$(mktemp -d "${TMPDIR:-/tmp}/poptalk-replay.XXXXXX")
-trap 'rm -rf -- $dir' EXIT
+if (( $#keep )); then
+  dir=$(keep_dir ~/Library/Application\ Support/Poptalk/history/replays)
+  print -l -- $names > $dir/configs
+  trap 'rm -f -- $dir/history.jsonl' EXIT  # a copy of the history files, not needed to inspect the run
+  print "keeping this run in $dir"
+else
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/poptalk-replay.XXXXXX")
+  trap 'rm -rf -- $dir' EXIT
+fi
 if (( $#edits )); then
   build_edits $files > $dir/in.jsonl
   print "history files: $#files; edits: $(jq -s length $dir/in.jsonl)"

@@ -60,6 +60,10 @@ private func lines(_ store: HistoryStore) throws -> [Data] {
     store.append(r)
     store.append(HistoryEvent(.undo, id: r.id, at: t0))
     store.saveFile("\(r.id).m4a") { try Data("audio".utf8).write(to: $0) }
+    // A replay kept with `scripts/replay.zsh --keep` (#210) lives in the history folder, so a wipe takes it too.
+    let kept = store.directory.appendingPathComponent("replays/20261209-120000")
+    try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: kept.appendingPathComponent("out-0.jsonl"))
     let s = store.stats()
     #expect(s.requests == 1 && s.bytes > 5)
     store.wipe()

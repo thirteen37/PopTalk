@@ -135,4 +135,24 @@ d.jsonl email 3 3 1 1 1 1200 3500
 d.jsonl prompt 1 0 0 0 0 0 0
 EOF
 [[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on, off, base or e4b" ]]
+
+# --keep (#210): a new 0700 run folder per run, only the newest 3 kept.
+mkdir -p $dir/replays/20200101-00000{1,2,3,4}
+run=$(zsh ./replay.zsh keep-dir $dir/replays)
+[[ -d $run && $(stat -f %Lp $run) == 700 ]]
+kept=($dir/replays/*(/on:t))
+[[ "$kept" == "20200101-000003 20200101-000004 ${run:t}" ]]
+# replay-diff.zsh: counts by default, ids with tags with --ids, configs by name or position.
+print -l off:lexicon current > $run/configs
+{ lx 1 'Ask Velmora.' none; lx 5 'Call vel mora.' none; lx 6 'Same.' none } > $run/out-0.jsonl
+{ lx 1 'Ask Velmora.' Velmora; lx 5 'Call Velmora.' 'Velmora'; lx 6 'Same!' '' } | jq -c 'if .id == "6" then .label = "Dictated (raw)" | .repaired = ["opener"] else . end' > $run/out-1.jsonl
+diff =(zsh ./replay-diff.zsh $run off:lexicon current | awk '{$1=$1; print}') - <<'EOF'
+n diff label repaired lex+
+3 2 1 1 1
+EOF
+diff =(zsh ./replay-diff.zsh $run 1 2 --ids | awk '{$1=$1; print}') - <<'EOF'
+5 lex+
+6 label,+opener
+EOF
+[[ $(zsh ./replay-diff.zsh $run nope current 2>&1) == "no config nope in $run (configs: off:lexicon, current)" ]]
 print "replay: ok"
