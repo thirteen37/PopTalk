@@ -78,6 +78,7 @@ extension Pipeline {
         Rule("blankReplacement", .edit, .reject),
         Rule("spliceChange", .edit, .repair, 155),
         Rule("doublesSelection", .edit, .reject, 163),
+        Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
     ]
 }

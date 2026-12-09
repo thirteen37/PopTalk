@@ -111,11 +111,12 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 | The spelling itself alike ("mail"/"male") | at least 0.5; 0.6 when X is heard as a word of its own |
 | Lead over every other spot | 0.2 |
 | Bare correction: `soundSimilarity` | 0.95, with the same 0.2 lead |
-| Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction |
+| Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction, or as a replacement made mostly of the words you said rather than the text's ("It should be synced.", #185) |
 
 - Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital.
 - Two sound-alikes in the text ("their … there"), or the word heard already in it as said, count as a tie.
 - A bare correction that finds no run: the model's answer is used as before.
+- A corrected name or term is offered for your vocabulary; a dictionary word ("whether" for "weather") isn't (#185).
 - Sound-alikes spelled far apart are missed ("right"/"write", "Erin"/"Aaron", "site"/"sight").
 
 ### The edit path

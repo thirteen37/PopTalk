@@ -358,6 +358,10 @@ public struct Pipeline: Sendable {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
             edit.text = action == .correct ? Self.bareCorrection(text, utterance: transcript, selection: selection) ?? text : text
+            // #185: a bare correction the model called `replace`.
+            let bareReplace = action == .replace ? Self.bareReplace(text, utterance: transcript, selection: selection) : nil
+            mark("bareReplace", bareReplace != nil)
+            if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
         }
         let outcome: Outcome = switch action {
         case .replace: .replaceSelection(edit.text.trimmingCharacters(in: .whitespaces), label: "Replaced")
@@ -378,7 +382,9 @@ public struct Pipeline: Sendable {
         if edit.remember, (try? vocabulary.add(term)) != nil {
             return PipelineResult(outcome: outcome, remembered: term, modelAction: edit.action.rawValue)
         }
-        return PipelineResult(outcome: outcome, vocabularyOffer: term, modelAction: edit.action.rawValue)
+        // #185: dictionary words ("whether" for "weather") aren't offered, as for screen terms (#130).
+        let offer = Self.isDictionaryPhrase(term.text) ? nil : term
+        return PipelineResult(outcome: outcome, vocabularyOffer: offer, modelAction: edit.action.rawValue)
     }
 }
 
