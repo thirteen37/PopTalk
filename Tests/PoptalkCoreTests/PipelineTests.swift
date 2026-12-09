@@ -499,6 +499,65 @@ private let ferryTwice = ferry + " The ferry leaves the pier at a quarter to nin
     #expect(!Pipeline.doublesSelection(ferry + " The pier is closed on board days.", selection: ferry))
 }
 
+// #188: an instruction the model answered by pasting it back, word for word, leaves the selection as it was.
+private let harbor = "The harbor tour is roughly two hours and leaves from the north pier."
+
+@Test func instructionPastedBackLeavesTheSelection() async {
+    let r = await pipeline(reply: edit("replace", "Remove roughly")).run(req("Remove roughly.", selection: harbor))
+    #expect(r.outcome == .nothing)
+    #expect(r.modelAction == "replace")
+    // Carried out, it goes in.
+    let done = await pipeline(reply: edit("edit", "The harbor tour is two hours and leaves from the north pier."))
+        .run(req("Remove roughly.", selection: harbor))
+    #expect(done.outcome == .replaceSelection("The harbor tour is two hours and leaves from the north pier.", label: "Edited"))
+}
+
+@Test func echoesInstructionNeedsAnEditVerbTheSelectionLacksAndAWordItHas() {
+    #expect(Pipeline.echoesInstruction("Remove roughly", utterance: "Remove roughly.", selection: harbor))
+    #expect(Pipeline.echoesInstruction("Please delete the north pier.", utterance: "please delete the north pier", selection: harbor))
+    // Carried out, or only part of it: not an echo.
+    #expect(!Pipeline.echoesInstruction("roughly", utterance: "Remove roughly.", selection: harbor))
+    #expect(!Pipeline.echoesInstruction("Lowercase", utterance: "Lowercase that.", selection: "Lowercase"))
+    // New text that opens with an edit verb: it names nothing in the selection (short words like "the" don't count),
+    // or the selection has the verb too.
+    #expect(!Pipeline.echoesInstruction("Add sunscreen to the packing list.", utterance: "add sunscreen to the packing list", selection: harbor))
+    #expect(!Pipeline.echoesInstruction("Make the harbor tour shorter.", utterance: "make the harbor tour shorter",
+                                        selection: "Make the harbor tour longer."))
+    // New text the edit intent reads as dictation.
+    #expect(!Pipeline.echoesInstruction("The tour leaves from the north pier.", utterance: "the tour leaves from the north pier", selection: harbor))
+}
+
+/// No expected edit in the bench or the held-out set reads as an echoed instruction.
+@Test func echoesInstructionPassesEveryExpectedBenchEdit() throws {
+    struct Line: Decodable { var kind: String?, transcript: String?, selection: String?, expectExact: String? }
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    var checked = 0
+    for file in ["bench/cases.jsonl", "training/heldout.jsonl"] {
+        for line in try String(contentsOf: repo.appendingPathComponent(file), encoding: .utf8).split(separator: "\n") {
+            let c = try JSONDecoder().decode(Line.self, from: Data(line.utf8))
+            guard c.kind == "edit", let said = c.transcript, let sel = c.selection, let want = c.expectExact else { continue }
+            checked += 1
+            #expect(!Pipeline.echoesInstruction(want, utterance: said, selection: sel), "\(said)")
+        }
+    }
+    #expect(checked > 30)
+}
+
+@Test func echoedChangeToASpellingJoinsTheLetters() async {
+    // A spelling unlike the word it replaces, so `spelledWord` leaves it to the model.
+    let sel = "The events go through cafe before they reach the warehouse."
+    let r = await pipeline(reply: edit("replace", "Change cafe to Kafka")).run(req("Change cafe to K A F K A", selection: sel))
+    #expect(r.outcome == .replaceSelection("The events go through Kafka before they reach the warehouse.", label: "Replaced"))
+    #expect(Pipeline.spliceChange("Change cafe to K-A-F-K-A.", utterance: "change cafe to K-A-F-K-A.", selection: sel)
+        == "The events go through Kafka before they reach the warehouse.")
+    let billing = "The billing service was rewritten in elastic last year."
+    let elixir = await pipeline(reply: edit("replace", "Change elastic to Elixir.")).run(req("Change elastic to E L I X I R.", selection: billing))
+    #expect(elixir.outcome == .replaceSelection("The billing service was rewritten in Elixir last year.", label: "Replaced"))
+    // Two letters aren't a spelling.
+    #expect(Pipeline.spliceChange("Change cafe to A B", utterance: "Change cafe to A B", selection: sel)
+        == "The events go through A B before they reach the warehouse.")
+}
+
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
     for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {

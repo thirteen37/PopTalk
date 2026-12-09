@@ -101,7 +101,7 @@ Say "change X to Y" ("replace X with Y", "X should be Y") to replace every whole
 
 Saying the misheard word often gets it heard as the word you meant ("change sync to sync" over "sink"). So when X isn't in the text, or is only there already spelled as Y, PopTalk looks for the run of 1–3 words that sounds like it, without the model (#176). If no run clearly wins, as when the model's answer can't be placed or changes nothing, the text stays as it was and the overlay says "Couldn't find which word to change".
 
-You can also just say the right word: a bare correction goes in place of the run that sounds like it. Spelling the word ("A J A Y") still works too (#50).
+You can also just say the right word: a bare correction goes in place of the run that sounds like it. Spelling the word ("A J A Y") still works too (#50). A spelled Y ("change cafe to K A F K A") goes to the model; if it only echoes the change back, the spelled word goes in (#188).
 
 Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 

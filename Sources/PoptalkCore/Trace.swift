@@ -76,8 +76,9 @@ extension Pipeline {
         Rule("targetShadow", .edit, .parse, 182),
         Rule("asksToInsert", .edit, .parse),
         Rule("blankReplacement", .edit, .reject),
-        Rule("spliceChange", .edit, .repair, 155),
+        Rule("spliceChange", .edit, .repair, 155, 188),
         Rule("doublesSelection", .edit, .reject, 163),
+        Rule("echoesInstruction", .edit, .reject, 188),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
     ]
