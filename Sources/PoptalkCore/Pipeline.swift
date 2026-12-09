@@ -183,7 +183,7 @@ public struct Pipeline: Sendable {
                 var s = s
                 if let c = r.conventions, !c.isEmpty {  // #199: last on the text, before it's fit to the cursor
                     let (text, n) = Self.applyConventions(s, c, keep: terms)
-                    mark("conventions", n > 0, note: n > 0 ? "\(n)" : nil)
+                    mark("conventions", n > 0, note: n > 0 ? "\(n)" : n < 0 ? "timed out" : nil)
                     s = text
                 }
                 let out = Self.fitToCursor(s, r.context, transcript: r.transcript)

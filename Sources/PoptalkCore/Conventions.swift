@@ -176,8 +176,12 @@ extension Pipeline {
     /// URLs, email addresses, anything with a slash or backslash (paths), code spans, `keep` terms (saved vocabulary
     /// and screen terms), and tokens glued to letters or digits. A capital starting a sentence stays; a period that
     /// ended the sentence stays when "p.m." becomes "pm"; a period isn't doubled. Returns the text and the rewrites.
-    public static func applyConventions(_ text: String, _ set: ConventionSet, keep: [String] = []) -> (text: String, count: Int) {
+    /// `deadline`: seconds after which it gives up and changes nothing (`NSRegularExpression` has no timeout; a user
+    /// rule's regex could still be slow on some text); the count is then -1.
+    public static func applyConventions(_ text: String, _ set: ConventionSet, keep: [String] = [],
+                                        deadline: TimeInterval = 0.05) -> (text: String, count: Int) {
         guard !set.isEmpty, !text.isEmpty else { return (text, 0) }
+        let end = Date().addingTimeInterval(deadline)
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
         var blocked = conventionSkipZones.flatMap { $0.matches(in: text, range: all).map(\.range) }
         for term in keep where term.count >= 2 {
@@ -200,7 +204,8 @@ extension Pipeline {
         }
         for (rule, target) in set.rules {
             guard let to = rule.form(target), to.template != nil else { continue }
-            for from in rule.forms where from.id != target {
+            for from in rule.forms where from.id != target && from.form.rewriteFrom != false {
+                guard Date() < end else { return (text, -1) }
                 for m in from.regex.matches(in: text, range: all) {
                     guard let out = to.render(from.groups(m, in: text)) else { continue }
                     take(m.range, ns.substring(with: m.range), out)
@@ -208,10 +213,11 @@ extension Pipeline {
             }
         }
         for pair in set.words where !pair.from.isEmpty {
+            guard Date() < end else { return (text, -1) }
             var forms = [pair.from]
             if let f = pair.from.first, f.isLowercase { forms.append(f.uppercased() + pair.from.dropFirst()) }
             for form in forms {
-                let re = try? NSRegularExpression(pattern: #"(?<![\p{L}\p{N}\-.])"# + NSRegularExpression.escapedPattern(for: form) + #"(?![\p{L}\p{N}]|-[\p{L}\p{N}])"#)
+                let re = try? NSRegularExpression(pattern: #"(?<![\p{L}\p{N}\-.])"# + NSRegularExpression.escapedPattern(for: form) + #"(?![\p{L}\p{N}]|[-.][\p{L}\p{N}])"#)
                 for m in re?.matches(in: text, range: all) ?? [] {
                     let source = ns.substring(with: m.range)
                     // The capitalized form only where it starts a sentence (it's the same word there).

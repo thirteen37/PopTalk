@@ -110,3 +110,14 @@ private func rules(_ json: String) -> ConventionRuleSet { ConventionRuleSet.load
     #expect(set.rules.map(\.rule.id) == ["p.a"])
     #expect(set.problems.first?.id == "p.b")
 }
+
+// A nested quantifier blows up on a long run of digits (a card or tracking number): it must not load.
+@Test func aCatastrophicallyBacktrackingRegexIsRejected() {
+    let set = rules(#"""
+    [{"id": "slow", "forms": [
+       {"id": "a", "example": "12x", "match": "(?<n>(\\d+)+)x", "write": "{n}x"},
+       {"id": "b", "example": "12 x", "match": "(?<n>(\\d+)+) x", "write": "{n} x"}]}]
+    """#)
+    #expect(set.rules.isEmpty)
+    #expect(set.problems.first?.message.contains("too slow") == true, "\(set.problems)")
+}

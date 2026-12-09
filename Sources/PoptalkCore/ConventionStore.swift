@@ -71,7 +71,13 @@ public final class ConventionStore: @unchecked Sendable {
         self.url = url
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        _file = (try? dec.decode(ConventionFile.self, from: Data(contentsOf: url))) ?? ConventionFile(since: now)
+        if let data = try? Data(contentsOf: url) {
+            if let f = try? dec.decode(ConventionFile.self, from: data) { _file = f; return }
+            // Unreadable: kept as conventions.json.bad, so the next save doesn't silently lose the pins in it.
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("bad"))
+            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("bad"))
+        }
+        _file = ConventionFile(since: now)
     }
 
     public var file: ConventionFile { lock.withLock { _file } }
@@ -83,7 +89,8 @@ public final class ConventionStore: @unchecked Sendable {
             switch o.kind {
             case .rule(let version):
                 var e = f.rules[o.key] ?? ConventionEntry()
-                if e.version != version { e.forms = [:]; e.version = version }
+                // A newer rule starts over; an older pool member (a user rule overrides one of them) just counts.
+                if version > e.version ?? 0 { e.forms = [:]; e.version = version }
                 e.forms[o.form] = Self.bump(e.forms[o.form] ?? ConventionEvidence(), fixed: fixed, now: now)
                 f.rules[o.key] = e
             case .word(let wrote):
@@ -125,16 +132,22 @@ public final class ConventionStore: @unchecked Sendable {
     public func forgetAll(keepPins: Bool = false, at now: Date = Date()) {
         lock.withLock {
             var f = ConventionFile(since: now)
-            if keepPins { f.rules = _file.rules.compactMapValues { $0.pinned.map { ConventionEntry(pinned: $0) } } }
+            if keepPins {
+                f.rules = _file.rules.compactMapValues { $0.pinned.map { ConventionEntry(pinned: $0) } }
+                f.words = _file.words.compactMapValues { w in w.pinned.map { WordConvention(wrote: w.wrote, pinned: $0) } }
+            }
             _file = f
             if keepPins { save() } else { try? FileManager.default.removeItem(at: url) }
         }
     }
 
-    /// Drops entries of rules that no longer exist (or are turned off).
-    public func prune(known: Set<String>) {
+    /// Drops the counts of rules that no longer exist (or are turned off). Not while any rule failed to load (a typo in
+    /// the rules file would wipe its rules' evidence), and never a pinned entry.
+    public func prune(_ rules: ConventionRuleSet) {
+        guard rules.problems.isEmpty else { return }
+        let known = rules.keys
         lock.withLock {
-            let kept = _file.rules.filter { known.contains($0.key) }
+            let kept = _file.rules.filter { known.contains($0.key) || $0.value.pinned != nil }
             if kept.count != _file.rules.count { _file.rules = kept; save() }
         }
     }

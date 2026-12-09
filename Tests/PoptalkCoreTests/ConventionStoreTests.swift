@@ -75,13 +75,18 @@ private let timeOther = ConventionObservation(.rule(version: 1), key: "time.ampm
     s.observe(time)
     s.pin(rule: "unit.length", "word")
     s.observe(ConventionObservation(.word(wrote: "Github"), key: "github", form: "GitHub"))
+    s.observe(ConventionObservation(.word(wrote: "e-mail"), key: "email", form: "email"))
+    s.pin(word: "email", "email")
     #expect(FileManager.default.fileExists(atPath: url.path))
     let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
     #expect(mode == 0o600)
     s.forget(rule: "time.ampm")
     #expect(s.file.rules["time.ampm"] == nil)
     s.forgetAll(keepPins: true)
-    #expect(s.file.rules["unit.length"]?.pinned == "word" && s.file.words.isEmpty)
+    // Review #6: word pins stay too, without their counts.
+    #expect(s.file.rules["unit.length"]?.pinned == "word" && s.file.words.keys.sorted() == ["email"])
+    #expect(s.file.words["email"]?.forms.isEmpty == true)
+    #expect(s.conventions(ConventionRuleSet(rules: [], problems: []), learning: false).words == [WordPair(from: "e-mail", to: "email")])
     s.forgetAll()
     #expect(!FileManager.default.fileExists(atPath: url.path))
     #expect(s.file.rules.isEmpty)
@@ -93,8 +98,28 @@ private let timeOther = ConventionObservation(.rule(version: 1), key: "time.ampm
     #expect(ConventionStore(url: url).file == s.file)
     s.observe(ConventionObservation(.rule(version: 2), key: "time.ampm", form: "dotted"))
     #expect(s.file.rules["time.ampm"]?.forms.keys.sorted() == ["dotted"])
-    s.prune(known: ["unit.length"])
+    // An older pool member's observation doesn't reset what a newer one counted.
+    s.observe(ConventionObservation(.rule(version: 1), key: "time.ampm", form: "dotted"))
+    #expect(s.file.rules["time.ampm"]?.forms["dotted"]?.typed == 2)
+    s.pin(rule: "gone.pinned", "x")
+    s.prune(ConventionRuleSet.load(builtIn: Data("[]".utf8)))
+    #expect(Array(s.file.rules.keys) == ["gone.pinned"])  // pinned entries stay
+}
+
+// Review #4: a rules file that fails to load (a trailing comma) mustn't wipe its rules' pins and counts.
+@Test func pruneDoesNothingWhileRulesHaveProblems() {
+    let (s, _) = tempStore()
+    s.observe(ConventionObservation(.rule(version: 1), key: "my.rule", form: "a"))
+    s.prune(ConventionRuleSet.load(builtIn: Data("[]".utf8), user: Data("[{\"id\": \"my.rule\"},]".utf8)))
+    #expect(s.file.rules["my.rule"] != nil)
+}
+
+@Test func aCorruptFileIsMovedAsideNotOverwritten() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("conventions-\(UUID()).json")
+    try Data("{ not json".utf8).write(to: url)
+    let s = ConventionStore(url: url, now: t0)
     #expect(s.file.rules.isEmpty)
+    #expect(try Data(contentsOf: url.appendingPathExtension("bad")) == Data("{ not json".utf8))
 }
 
 @Test func wordPairsAreCappedAndOldOnesGo() {

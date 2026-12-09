@@ -8,6 +8,9 @@ public struct ConventionForm: Codable, Equatable, Sendable {
     public var example: String
     public var match: String
     public var write: String?
+    /// false: typing it counts, but the postpass never rewrites it into another form, as when it can mean something
+    /// else ("6m": meters, minutes or millions).
+    public var rewriteFrom: Bool?
 }
 
 /// A writing convention as data (#199): its forms, learned from typing and applied by the postpass
@@ -122,7 +125,8 @@ public struct CompiledConventionForm: Sendable {
     public var id: String { form.id }
 
     init(_ f: ConventionForm) throws {
-        let edge = #"(?<![\p{L}\p{N}])(?:"#, after = #")(?![\p{L}\p{N}])"#
+        // Not glued to letters or digits, nor to a currency sign ("$6m") or a dotted name ("github.com", "v1.6pm").
+        let edge = #"(?<![\p{L}\p{N}\p{Sc}])(?<![\p{L}\p{N}]\.)(?:"#, after = #")(?![\p{L}\p{N}])(?!\.[\p{L}\p{N}])"#
         do {
             regex = try NSRegularExpression(pattern: edge + f.match + after)
             whole = try NSRegularExpression(pattern: #"\A(?:"# + f.match + #")\z"#)
@@ -211,6 +215,22 @@ public struct ConventionRuleSet: Sendable {
         return ConventionRuleSet(rules: out, problems: problems)
     }
 
+    /// Text like what a regex meets, then ever longer runs of one character (a card or tracking number) without a
+    /// match at the end: nested quantifiers take exponential time there, so they show up at a length that's still quick.
+    static let stress = [String(repeating: "6 pm 10,000 e-mail $5.00 Dec 9th aaaa 1111 ", count: 50)]
+        + [8, 16, 24, 32, 48].flatMap { n in ["1", "a", "A", "1 ", "a ", "1.", "1,"].map { String(repeating: $0, count: n) + "!" } }
+
+    /// Over 5 ms on a stress string, twice (a busy machine gets a second chance); stops at the first slow one.
+    static func slow(_ re: NSRegularExpression) -> Bool {
+        stress.contains { s in
+            (0..<2).allSatisfy { _ in
+                let start = Date()
+                _ = re.numberOfMatches(in: s, range: NSRange(s.startIndex..., in: s))
+                return Date().timeIntervalSince(start) > 0.005
+            }
+        }
+    }
+
     /// The load checks: a rewrite rule of two or more forms with distinct ids; regexes that compile and stay fast;
     /// templates naming only filters that exist and groups every form captures (or `{g?…}` ones some form does);
     /// each example a whole token of its own form only; rendering that round-trips between every pair of forms and
@@ -229,13 +249,7 @@ public struct ConventionRuleSet: Sendable {
             if let g = t.groups.required.first(where: { !everyForm.contains($0) }) { throw fail("form \(f.id) writes {\(g)}, which not every form captures") }
             if let g = t.groups.optional.first(where: { !someForm.contains($0) }) { throw fail("form \(f.id) writes {\(g)}, which no form captures") }
         }
-        let stress = String(repeating: "6 pm 10,000 e-mail $5.00 Dec 9th aaaa 1111 ", count: 50)
-        for f in forms {
-            let start = Date()
-            _ = f.regex.numberOfMatches(in: stress, range: NSRange(stress.startIndex..., in: stress))
-            // ponytail: 20 ms on a 2 KB string, roomy so a loaded test machine doesn't flake; catches backtracking blowups.
-            if Date().timeIntervalSince(start) > 0.02 { throw fail("form \(f.id): the regex is too slow") }
-        }
+        for f in forms where slow(f.regex) { throw fail("form \(f.id): the regex is too slow") }
         for f in forms {
             guard !f.form.example.isEmpty, f.isWhole(f.form.example) else { throw fail("example \"\(f.form.example)\" doesn't match its form \(f.id)") }
             if let other = forms.first(where: { $0.id != f.id && $0.isWhole(f.form.example) }) {

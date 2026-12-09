@@ -35,7 +35,7 @@ private func seen(_ run: String) -> [String] { all.observations(endingAt: run).m
     #expect(apply("Let's meet at 6 PM tomorrow.", ["time.ampm": "compact_lower"]) == "Let's meet at 6pm tomorrow.")
     #expect(apply("Call at 3:30 PM, then leave.", ["time.ampm": "compact_lower"]) == "Call at 3:30pm, then leave.")
     #expect(apply("The board is 6 meters long and 5 kilograms.", ["unit.length": "compact"]) == "The board is 6m long and 5kg.")
-    #expect(apply("Took 1 m of tape.", ["unit.length": "word"]) == "Took 1 meter of tape.")
+    #expect(apply("Took 1 km of tape.", ["unit.length": "word"]) == "Took 1 kilometer of tape.")
     #expect(apply("Okay, that works. Then okay again.", ["spell.okay": "ok"]) == "Ok, that works. Then ok again.")
     #expect(apply("My favorite color.", ["spell.region": "uk"]) == "My favourite colour.")
     #expect(apply("It was $40.00 and 5 percent off.", ["money.cents": "whole", "percent": "sign"]) == "It was $40 and 5% off.")
@@ -56,6 +56,26 @@ private func seen(_ run: String) -> [String] { all.observations(endingAt: run).m
     #expect(apply("Use the OK Studio app.", ["spell.okay": "ok"], keep: ["OK Studio"]) == "Use the OK Studio app.")
     #expect(apply("Model v6m and 6m2 stay.", t) == "Model v6m and 6m2 stay.")
     #expect(apply("Nothing to change here.", t) == "Nothing to change here.")
+    // Bare domains and filenames (review #5); a sentence's final period still lets the word through.
+    let w = [WordPair(from: "e-mail", to: "email"), WordPair(from: "github", to: "GitHub")]
+    #expect(apply("Open github.com and e-mail.txt, then e-mail.", [:], words: w) == "Open github.com and e-mail.txt, then email.")
+    #expect(apply("Version 1.6pm and notes.6pm stay.", t) == "Version 1.6pm and notes.6pm stay.")
+}
+
+// Review #7: "6m", "5g", "3h" may be millions, minutes or 5G: counted when typed, never rewritten from. Nothing after
+// a currency sign is rewritten either.
+@Test func ambiguousCompactUnitsAndAmountsAreNotRewritten() {
+    let words = ["unit.length": "word", "unit.time": "word"]
+    #expect(apply("Raised $6m, 6m left, a 5g phone, 3h ago.", words) == "Raised $6m, 6m left, a 5g phone, 3h ago.")
+    #expect(apply("Ran 6 km in 2 hours with 5kg.", words) == "Ran 6 kilometers in 2 hours with 5 kilograms.")
+    #expect(apply("It was $40 kilograms.", ["unit.length": "compact"]) == "It was $40 kilograms.")
+    #expect(seen("the rope is 6m ") == ["unit.length.compact"])
+}
+
+// Review #3: past the deadline the postpass gives up and leaves the text as it was.
+@Test func thePostpassGivesUpPastItsDeadline() {
+    let r = Pipeline.applyConventions("At 6 PM.", set(["time.ampm": "compact_lower"]), deadline: 0)
+    #expect(r.text == "At 6 PM." && r.count == -1)
 }
 
 @Test func earlierRulesWinAndNothingIsRewrittenTwice() {

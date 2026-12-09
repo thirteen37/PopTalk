@@ -6,7 +6,8 @@ extension ConventionRuleSet {
     /// conventions:bench/conventions-fixture.json`) before it ships; the user's own rules don't.
     /// Left out for now: "6:00pm" → "6pm" (needs a filter that drops zeros), date order ("Dec 9" / "9 Dec" clashes
     /// with the ordinal rule's examples), thousands separators (typed IDs and zip codes would count as "no commas"),
-    /// seconds ("the 90s"), and centre/grey ("Control Center", the surname Gray).
+    /// seconds ("the 90s"), and centre/grey ("Control Center", the surname Gray). "6m", "6 m", "5g" and "5h" are
+    /// counted but never rewritten from (`rewriteFrom`): they may be millions, minutes or 5G.
     public static let builtInJSON = #"""
     [
       {"id": "time.ampm", "name": "Times", "forms": [
@@ -17,8 +18,8 @@ extension ConventionRuleSet {
         {"id": "dotted", "example": "6:30 p.m.", "match": "(?<h>1[0-2]|0?[1-9])(?::(?<m>[0-5]\\d))? (?<ap>[ap])\\.m\\.", "write": "{h}{m?:} {ap|lower}.m."}]},
 
       {"id": "unit.meter", "name": "Length and weight units", "pool": "unit.length", "forms": [
-        {"id": "compact", "example": "6m", "match": "(?<n>\\d+(?:\\.\\d+)?)m", "write": "{n}m"},
-        {"id": "spaced", "example": "6 m", "match": "(?<n>\\d+(?:\\.\\d+)?) m", "write": "{n} m"},
+        {"id": "compact", "example": "6m", "match": "(?<n>\\d+(?:\\.\\d+)?)m", "write": "{n}m", "rewriteFrom": false},
+        {"id": "spaced", "example": "6 m", "match": "(?<n>\\d+(?:\\.\\d+)?) m", "write": "{n} m", "rewriteFrom": false},
         {"id": "word", "example": "6 meters", "match": "(?<n>\\d+(?:\\.\\d+)?) met(?:er|re)s?", "write": "{n} meter{n|s}"}]},
       {"id": "unit.kilometer", "name": "Length and weight units", "pool": "unit.length", "forms": [
         {"id": "compact", "example": "6km", "match": "(?<n>\\d+(?:\\.\\d+)?)km", "write": "{n}km"},
@@ -37,7 +38,7 @@ extension ConventionRuleSet {
         {"id": "spaced", "example": "5 kg", "match": "(?<n>\\d+(?:\\.\\d+)?) kg", "write": "{n} kg"},
         {"id": "word", "example": "5 kilograms", "match": "(?<n>\\d+(?:\\.\\d+)?) kilo(?:gram)?s?", "write": "{n} kilogram{n|s}"}]},
       {"id": "unit.gram", "name": "Length and weight units", "pool": "unit.length", "forms": [
-        {"id": "compact", "example": "5g", "match": "(?<n>\\d+(?:\\.\\d+)?)g", "write": "{n}g"},
+        {"id": "compact", "example": "5g", "match": "(?<n>\\d+(?:\\.\\d+)?)g", "write": "{n}g", "rewriteFrom": false},
         {"id": "spaced", "example": "5 g", "match": "(?<n>\\d+(?:\\.\\d+)?) g", "write": "{n} g"},
         {"id": "word", "example": "5 grams", "match": "(?<n>\\d+(?:\\.\\d+)?) grams?", "write": "{n} gram{n|s}"}]},
       {"id": "unit.milliliter", "name": "Length and weight units", "pool": "unit.length", "forms": [
@@ -63,7 +64,7 @@ extension ConventionRuleSet {
         {"id": "word", "example": "5 terabytes", "match": "(?<n>\\d+(?:\\.\\d+)?) terabytes?", "write": "{n} terabyte{n|s}"}]},
 
       {"id": "unit.hour", "name": "Durations", "pool": "unit.time", "forms": [
-        {"id": "compact", "example": "5h", "match": "(?<n>\\d+(?:\\.\\d+)?)h", "write": "{n}h"},
+        {"id": "compact", "example": "5h", "match": "(?<n>\\d+(?:\\.\\d+)?)h", "write": "{n}h", "rewriteFrom": false},
         {"id": "spaced", "example": "5 h", "match": "(?<n>\\d+(?:\\.\\d+)?) h", "write": "{n} h"},
         {"id": "word", "example": "5 hours", "match": "(?<n>\\d+(?:\\.\\d+)?) hours?", "write": "{n} hour{n|s}"}]},
       {"id": "unit.minute", "name": "Durations", "pool": "unit.time", "forms": [
