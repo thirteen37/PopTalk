@@ -84,7 +84,8 @@ public struct HistoryEvent: Codable, Equatable, Sendable {
     public var at: Date
     /// For a correction or redictation: the request that corrected or repeated it.
     public var by: UUID?
-    /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`).
+    /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`). For a vocabulary
+    /// offer accepted after a typed fix (#202): the term, which the request doesn't record.
     public var text: String?
 
     public init(_ type: Kind, id: UUID, at: Date = Date(), by: UUID? = nil, text: String? = nil) {
@@ -353,6 +354,12 @@ public final class HistoryStore: Sendable {
     /// Reads every file: call it off the hotkey path.
     public func records() -> [Data] {
         queue.sync { honorWipe(); return merged(sources().files).map(\.line) }
+    }
+
+    /// This Mac's lines only (#202): its local file and its own synced file, merged as in `records`, other Macs' left
+    /// out, sync on or off. Reads every file: call it off the hotkey path.
+    public func ownRecords() -> [Data] {
+        queue.sync { merged([file] + (sync.map { [$0.file] } ?? [])).map(\.line) }
     }
 
     /// Request count (merged as in `records`), size on disk and sync status, after any pending writes.

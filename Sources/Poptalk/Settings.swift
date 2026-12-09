@@ -54,6 +54,7 @@ extension SettingsTab {
         case .models: "cpu"
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
+        case .stats: "chart.bar"
         case .sync: "icloud"
         case .advanced: "slider.horizontal.3"
         }
@@ -62,8 +63,8 @@ extension SettingsTab {
 
 /// One Settings tab; `AppDelegate` hosts one per toolbar tab.
 struct SettingsView: View {
-    /// All 8 toolbar tabs show from 510 (7 at 500, #168); the rest is margin.
-    static let width: CGFloat = 560
+    /// All 9 toolbar tabs show from 565 (8 at 560, #202; 8 tabs from 510, #168); the rest is margin.
+    static let width: CGFloat = 580
     /// Content height cap for the form tabs: plus title bar and toolbar, fits a 1280×800 screen.
     static let maxHeight: CGFloat = 600
     let tab: SettingsTab
@@ -71,6 +72,7 @@ struct SettingsView: View {
     let store: VocabularyStore
     let learned: LearnedTerms
     let history: HistoryStore
+    let stats: UsageStatsStore
     /// Retries whatever failed to load (speech model and/or LLM models).
     let retry: () -> Void
 
@@ -103,6 +105,7 @@ struct SettingsView: View {
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
     @State private var editing: TermDraft?
+    @State private var usage: UsageStats?
 
     private let devices = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
@@ -116,6 +119,11 @@ struct SettingsView: View {
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
+            case .stats:
+                ScrollView {
+                    StatsView(stats: usage ?? stats.value, saved: terms.map(\.text)) { stats.update { $0.reset(at: Date()) }; usage = stats.value }
+                }
+                .frame(width: SettingsView.width, height: StatsView.height)
             case .sync: SyncSettings(history: history, vocabulary: store)
             case .advanced: advanced
             }
@@ -128,6 +136,7 @@ struct SettingsView: View {
                 if t != terms { terms = t }
                 let l = learned.terms()
                 if l != learnedTerms { learnedTerms = l }
+                if [.stats, .vocabulary].contains(tab) { let u = stats.value; if u != usage { usage = u } }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -347,8 +356,19 @@ struct SettingsView: View {
 
     private var vocabulary: some View {
         VStack(alignment: .leading) {
+            if !terms.isEmpty {
+                HStack {
+                    Text("Term")
+                    Spacer()
+                    Text("Uses").frame(width: Self.usesWidth, alignment: .trailing)
+                    Text("Last used").frame(width: Self.lastUsedWidth, alignment: .leading)
+                    Color.clear.frame(width: 44, height: 1)  // over the edit and delete buttons
+                }
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
+            }
             List {
                 ForEach(terms, id: \.text) { t in
+                    let use = usage?.terms[t.text.lowercased()]
                     HStack {
                         VStack(alignment: .leading) {
                             Text(t.text)
@@ -357,6 +377,10 @@ struct SettingsView: View {
                             }
                         }
                         Spacer()
+                        Text("\(use?.uses ?? 0)").monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: Self.usesWidth, alignment: .trailing)
+                        Text(use?.lastUsed.map { $0.formatted(.relative(presentation: .named)) } ?? "Never")
+                            .foregroundStyle(.secondary).lineLimit(1).frame(width: Self.lastUsedWidth, alignment: .leading)
                         Button { editing = TermDraft(t) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless)
                             .help("Edit")
                         Button { delete(t) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
@@ -378,6 +402,9 @@ struct SettingsView: View {
         .frame(width: SettingsView.width, height: learnedTerms.isEmpty ? 400 : 560)
         .sheet(item: $editing) { TermSheet(draft: $0, save: save) }
     }
+
+    /// The Vocabulary list's Uses and Last used columns (#202): times PopTalk wrote the term since Stats were reset.
+    private static let usesWidth: CGFloat = 40, lastUsedWidth: CGFloat = 100
 
     /// #87: screen terms remembered with "Remember screen terms that fix dictations", newest first.
     private var learnedSection: some View {

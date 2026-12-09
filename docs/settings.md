@@ -66,7 +66,32 @@ Your saved terms. Add, edit (double-click or the pencil) or delete them, each wi
 
 - PopTalk offers to remember a correction; it never saves one silently.
 - Imports from FluidVoice.
+- Each term shows its Uses (how many times PopTalk wrote it, since Stats were last reset) and when it was Last used. A use counts when the inserted text spells the term more often than the speech recognizer heard it, and is taken back if you undo the dictation or type or say over the term.
 - Below, "Learned from screen" lists [remembered screen terms](matching-terms.md#learned-screen-terms), up to 200, newest first: move one to your vocabulary, delete it, or forget all.
+
+## Stats
+
+How PopTalk has been doing on this Mac, as counts only (#202). Counted whether or not usage history is on; on first launch of the version that added it, it starts from this Mac's history, if any.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/settings-stats-dark.png">
+  <img src="images/settings-stats-light.png" width="580" alt="The Stats tab, with sample numbers: five figures across the top, a bar chart of words a day, and Corrections and Vocabulary side by side.">
+</picture>
+
+| Figure | What it counts |
+| --- | --- |
+| Words dictated | Words in what dictations inserted, with the average per day you dictated. |
+| Dictations | Inserts with nothing selected, with the average words in each. |
+| Active days | Days with a dictation, of the days since the start date. |
+| Kept as dictated | Dictations that nobody undid, fixed by voice, said again or fixed by typing while PopTalk was watching. |
+| Words changed | Words changed afterwards by typing or by a voice correction, per 100 words dictated. Undone and redictated takes aren't counted here. Not a word error rate. |
+| Usage history | Words or dictations a day, over 7 days, 30 days or all; hover a bar for the day's count. |
+| Corrections | Dictations fixed, and how: undone, fixed by voice, said again, fixed by typing. One dictation can be in two rows. Below, voice edits of text PopTalk didn't just insert. |
+| Vocabulary | Saved terms used at least once; vocabulary offers accepted of those shown, and how many accepted terms were used since; screen terms learned and later reused. |
+
+PopTalk sees a fix made soon after a dictation in the same field. Later fixes, ⌘Z pressed by hand, and fixes in terminals aren't counted, so the kept rate reads high; an undo to reword counts as a fix, so it can also read low.
+
+**Reset Stats…** asks first, then starts every count again from zero today. History, vocabulary and learned terms stay, and each term keeps its last-used date. Counts are per day in `stats.json` next to `vocabulary.json`: integers, dates and saved-term keys, never dictated or screen text. They stay on this Mac.
 
 ## Sync
 

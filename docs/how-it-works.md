@@ -190,7 +190,7 @@ Instead of dictating a correction, fix the dictated text in the field. If you re
 - PopTalk compares your version with what it inserted about 2 s after you stop typing. The offer stays up while you type.
 - It diffs the two word by word (`TypedCorrection`). A replaced word that came from the transcript, where your word didn't, counts as misheard.
 - PopTalk stops watching when you leave the field, dictate again or undo, or after 3 minutes.
-- With history on, your version is recorded with the dictation.
+- With history on, your version is recorded with the dictation. Stats count the fix either way.
 - Not in terminals or password fields, and only in apps whose text fields PopTalk can read.
 
 ## Terminals
@@ -525,6 +525,19 @@ Usage history is opt-in (Settings → Context). Besides each request, its reply 
 - **Trace** (#182): each request's history line lists the stages and rules it reached (`Pipeline.rules`), whether each changed or decided anything, and seconds for the timed ones. Names and numbers only, no text. [Dictation guards](guards.md#names-and-trace) has the names.
 
 **Protection** (#201): PopTalk doesn't encrypt the history itself; macOS does. FileVault protects the files on this Mac against a stolen disk. Sync (#76) writes plain JSON-lines files to iCloud Drive, end-to-end encrypted only with Advanced Data Protection on; without it, Apple holds the keys. Neither stops other apps running as you from reading the local history files.
+
+## Stats
+
+Settings → Stats (#202) shows counts kept per local calendar day in `stats.json` (Application Support, mode 0600, never synced): integers per day, and per saved term its uses, last use and whether it came from an offer. No dictated text, screen text or learned-term text. Totals are sums over the days.
+
+- **Dictation:** an applied insert with nothing selected. Words are `SpeechMetrics.words` of what was inserted.
+- **Fixed:** a dictation hit by at least one signal, counted once: PopTalk's undo, a voice correction of it (same field, within 180 s), saying it again (`Redictation`), or a typed fix (`TypedCorrection`). Each signal counts once per dictation, on the dictation's day. These run with history off too; only the history lines need it on.
+- **Words changed:** for a typed fix or voice correction, each run of changed words counts its longer side (`TypedCorrection.wordsChanged`).
+- **Saved-term uses:** a saved term the inserted text spells (whole word, case-sensitive) more often than the raw transcript. An undo, or a typed or voice fix that removes the term, takes the use back.
+- **Offers:** shown and accepted on all three paths (outcome, typed fix, redictation). Accepting a typed-fix offer now writes a `vocabularyAccepted` history line with the term.
+- **Learned from the screen:** terms `learn()` added, and writes of terms already on the list; an undo or typed fix takes them back. The terms themselves stay in memory.
+- **Seeding:** on first launch with Stats, `UsageStats.seed` replays this Mac's history (its local file and its own synced file) through the same updates, from its first request. History doesn't record learned terms or offers shown after a typed fix. A reset never re-seeds.
+- Per-term uses show in the Vocabulary tab. The Stats tab shows totals only.
 
 ## Memory
 
