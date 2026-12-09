@@ -73,14 +73,17 @@ public final class HistoryLexicon: @unchecked Sendable {
     /// The terms of `text` a lexicon keeps: `TermExtractor`'s, possessives as the name, without numbers, and without a
     /// single dictionary word ("Thanks" opening a line). Mixed-case, all-caps and multi-word terms stay even when every
     /// word is a dictionary word ("Harbor View", "ACE"); a phrase with a name loses its leading dictionary words
-    /// ("Ask Velmora" → "Velmora").
+    /// ("Ask Velmora" → "Velmora"), and single letters at its ends ("Should I" → "Should", then left out).
     static func terms(in text: String) -> [String] {
         var seen = Set<String>()
         return TermExtractor.terms(from: text, limit: .max).compactMap { t -> String? in
-            let t = t.text.replacing(/['’]s$/, with: "")
+            var words = t.text.replacing(/['’]s$/, with: "").split(separator: " ").map(String.init)
+            while words.count > 1, words.last!.count == 1 { words.removeLast() }
+            while words.count > 1, words.first!.count == 1 { words.removeFirst() }
+            let t = words.joined(separator: " ")
             // A contraction opening a line ("I'm", "Don't") isn't a name; "O'Brien" is.
             guard !Pipeline.isNumberPhrase(t), t.wholeMatch(of: /.*['’](m|ll|ve|d|t|re)/.ignoresCase()) == nil else { return nil }
-            let words = t.split(separator: " ").map(String.init), common = words.map(Pipeline.isCommonWord)
+            let common = words.map(Pipeline.isCommonWord)
             if common.contains(false) { return words.drop { Pipeline.isCommonWord($0) }.joined(separator: " ") }
             let mixed = zip(t, t.dropFirst()).contains { $0.isLowercase && $1.isUppercase }
             let caps = t.count >= 2 && t.allSatisfy { !$0.isLowercase }
@@ -99,8 +102,9 @@ extension Pipeline {
     /// near miss of in `transcript` (a run of 1–3 words spelled or sounding at least 0.75 like the term or one of its
     /// names, not already spelled right), at most `lexiconCap`, the closest first. Not `saved` ones (case-insensitive),
     /// and not a phrase of only dictionary words heard right but for case ("harbor view" for "Harbor View"): a casing
-    /// fix, not a misheard name. The rest of the lexicon never reaches the model: a term near nothing said can only
-    /// be a false swap.
+    /// fix, not a misheard name (a possessive "'s" heard counts as the name). A term of 5 letters or fewer needs the
+    /// same letters ("Mac OS" for "macOS", not "makes"). The rest of the lexicon never reaches the model: a term near
+    /// nothing said can only be a false swap.
     public static func lexiconPicks(_ transcript: String, lexicon: [String], saved: [String],
                                     minScore: Double = lexiconMinScore) -> [String] {
         let known = Set(saved.map { $0.lowercased() })
@@ -114,10 +118,13 @@ extension Pipeline {
         }
         for t in terms { owner[t] = t }
         var out: [String] = []
-        let scored = termShortlist(transcript, terms: terms).map { ($0, spelled(squash($0.heard), squash($0.term))) }
-        for (c, score) in scored.sorted(by: { $0.1 > $1.1 }) where score >= minScore {
-            guard let t = owner[c.term], !out.contains(t),
-                  !(isDictionaryPhrase(t) && squash(c.heard) == squash(t)) else { continue }
+        let scored = termShortlist(transcript, terms: terms).map { c in
+            let heard = squash(c.heard.replacing(/['’]s$/, with: ""))
+            return (c, heard, spelled(heard, squash(c.term)))
+        }
+        for (c, heard, score) in scored.sorted(by: { $0.2 > $1.2 }) where score >= minScore {
+            guard let t = owner[c.term], !out.contains(t), score == 1 || squash(c.term).count > 5,
+                  !(isDictionaryPhrase(t) && heard == squash(t)) else { continue }
             out.append(t)
             if out.count == lexiconCap { break }
         }

@@ -27,6 +27,8 @@ private func tempDir() -> URL {
     // A possessive is the name.
     #expect(HistoryLexicon.terms(in: "It was Tarnwick's idea.") == ["Tarnwick"])
     #expect(HistoryLexicon.terms(in: "I'm sure we can't wait. Don't worry.").isEmpty)
+    // "I" after a word opening a line isn't part of a name: "Should I" is just "Should" (#206 replay).
+    #expect(Set(HistoryLexicon.terms(in: "Should I ask Velmora?\nAlso I think so.\nWhen I see Brindelle Okafor.")) == ["Velmora", "Brindelle Okafor"])
 }
 
 @Test func lexiconTakesUnflaggedInsertsAndTypedFixes() {
@@ -78,7 +80,12 @@ private func tempDir() -> URL {
     #expect(Pipeline.lexiconPicks("a room with a harbor vew", lexicon: lex, saved: []) == ["Harbor View"])
     // Closeness by spelling or sound, not by consonant skeleton alone: "more" isn't "Mara".
     #expect(Pipeline.lexiconPicks("tell me more", lexicon: ["Mara"], saved: []).isEmpty)
-    // At most `lexiconCap`, the closest first.
+    // #206 replay: a term of 5 letters or fewer needs the same letters or sounds ("Mac OS"), not one edit ("makes").
+    #expect(Pipeline.lexiconPicks("this makes sense", lexicon: ["macOS"], saved: []).isEmpty)
+    #expect(Pipeline.lexiconPicks("on a Mac OS level", lexicon: ["macOS"], saved: []) == ["macOS"])
+    #expect(Pipeline.lexiconPicks("lgtm", lexicon: ["LGTM"], saved: []) == ["LGTM"])
+    // A possessive heard right but for case is still only a casing difference.
+    #expect(Pipeline.lexiconPicks("the HarborView's lobby", lexicon: ["Harbor View"], saved: []).isEmpty)    // At most `lexiconCap`, the closest first.
     let many = (0..<10).map { "Zarnak\($0 == 0 ? "" : String(UnicodeScalar(97 + $0)!))" }
     #expect(Pipeline.lexiconPicks("call zarnak", lexicon: many, saved: []).count == Pipeline.lexiconCap)
     #expect(Pipeline.lexiconPicks("call zarnak", lexicon: many, saved: []).first == "Zarnak")
