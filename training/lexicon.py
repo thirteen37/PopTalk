@@ -626,7 +626,7 @@ IMPERATIVES = [
     "order more printer paper", "clean up the downloads folder", "restart the router", "close the pull request",
     "pick up the dry cleaning on {D}", "schedule the review for early {M}", "ask {P} for the updated numbers",
     "grab a coffee for me on your way in", "merge the docs branch after the review",
-    "set a timer for twenty minutes", "invite {P} to the kickoff on {D}", "lock the front door",
+    "start a timer for twenty minutes", "invite {P} to the kickoff on {D}", "lock the front door",
     "email the venue about parking", "write the release notes by {D}", "review the draft and leave comments",
     "push the fix and let me know", "return the borrowed books by {D}", "pay the water bill",
     "save the form before you close it", "buy a birthday card for {P}", "start the dishwasher",
@@ -677,7 +677,7 @@ CANCEL_CUES = ["Scratch that.", "Never mind.", "Never mind that.", "Forget that.
                "No, forget that.", "Actually, never mind.", "Wait, scratch that.", "Never mind, forget it."]
 # "‹A› no ‹B› instead": B replaces A, never "not A". (template, slot kind, preposition a speaker repeats or None)
 INSTEAD_T = [
-    ("Forward the contract to {X}.", "person", "to"), ("Assign the ticket to {X}.", "person", "to"),
+    ("Forward the agreement to {X}.", "person", "to"), ("Assign the ticket to {X}.", "person", "to"),
     ("Hand the keys to {X} after the viewing.", "person", "to"), ("Seat {X} next to the window.", "person", None),
     ("Ship the samples on {X}.", "day", "on"), ("Move the team photo to {X}.", "day", "to"),
     ("Set the reminder for {X}.", "time", "for"), ("The bus picks us up at {X}.", "time", "at"),
@@ -696,7 +696,7 @@ KEEP_CUES = [
     "Wait until everyone has a seat.", "I always forget the code for the gate.",
     "The cat likes to scratch the new sofa.", "That's not what I meant at all.",
     "I thought the trip would be boring. Actually, it was the best week of the year.", "Make that call before lunch.",
-    "Never mind what the forecast says, we're going hiking.", "I'd rather walk than wait for the shuttle.",
+    "Never mind what the forecast says, we're going hiking.", "I'd rather cycle than wait for the shuttle.",
     "Wait, is the store open on Sunday?", "Let's play it by ear instead of planning every hour.",
     "Sorry, it took me so long to answer.",
 ]
@@ -716,7 +716,7 @@ KEEP_LEADS = [
     "No news from the landlord yet.", "No idea where I left my umbrella.", "No parking on the street after six.",
     "Sorry, I can't make it on Saturday.", "Sorry for the late reply.", "Sorry, I was on another call.",
     "Sorry about the noise last night.", "Sorry to bother you on the weekend.", "Sorry, the link I sent was broken.",
-    "Sorry, I forgot to water the plants.", "Sorry I missed your call this morning.", "Sorry, we're out of the large size.",
+    "Sorry, I forgot to water the plants.", "Sorry I missed the stand-up this morning.", "Sorry, we're out of the large size.",
     "Sorry, I won't be home for dinner.", "Sorry for the confusion about the dates.", "Sorry to hear about your trip.",
     "Sorry it took so long to send the photos.",
     "Wait for the bus at the second stop.", "Wait until the glue sets.", "Wait for me at the front entrance.",
