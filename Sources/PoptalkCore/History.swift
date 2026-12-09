@@ -84,7 +84,8 @@ public struct HistoryEvent: Codable, Equatable, Sendable {
     public var at: Date
     /// For a correction or redictation: the request that corrected or repeated it.
     public var by: UUID?
-    /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`).
+    /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`). For a vocabulary
+    /// offer accepted after a typed fix (#202): the term, which the request doesn't record.
     public var text: String?
 
     public init(_ type: Kind, id: UUID, at: Date = Date(), by: UUID? = nil, text: String? = nil) {
@@ -200,6 +201,9 @@ public final class HistoryStore: Sendable {
     public let directory: URL
     public var file: URL { directory.appendingPathComponent("history.jsonl") }
     public let sync: Sync?
+    /// Names and jargon from this history (#206), in memory only: fed each line written, rebuilt by `loadLexicon`,
+    /// cleared by a wipe.
+    public let lexicon = HistoryLexicon()
     private let enabled: @Sendable () -> Bool
     private let queue = DispatchQueue(label: "io.lyx.poptalk.history", qos: .utility)
 
@@ -245,6 +249,7 @@ public final class HistoryStore: Sendable {
             line.append(0x0A)
             Self.append(line, to: file)
             if let syncing { Self.append(line, to: syncing.file) }
+            lexicon.add(line)
         }
     }
 
@@ -264,6 +269,7 @@ public final class HistoryStore: Sendable {
         queue.async { [self] in
             let fm = FileManager.default
             try? fm.removeItem(at: directory)
+            lexicon.clear()
             guard let syncing else { return }
             guard allMacs else { try? fm.removeItem(at: syncing.file); return }
             let t = Int(now.timeIntervalSince1970 * 1000)
@@ -301,6 +307,16 @@ public final class HistoryStore: Sendable {
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.removeItem(at: syncing.file)
         syncing.wipeSeen = t
+        lexicon.clear()
+    }
+
+    /// Rebuilds `lexicon` from every file `records` reads, in the background; empties it with history off (#206).
+    /// At launch and when history is turned on. ponytail: other Macs' newer lines arrive at the next rebuild.
+    public func loadLexicon() {
+        queue.async { [self] in
+            honorWipe()
+            if enabled() { lexicon.load(merged(sources().files).map(\.line)) } else { lexicon.clear() }
+        }
     }
 
     /// The files to merge: this Mac's, then when syncing every downloaded Mac's synced file (including this
@@ -353,6 +369,12 @@ public final class HistoryStore: Sendable {
     /// Reads every file: call it off the hotkey path.
     public func records() -> [Data] {
         queue.sync { honorWipe(); return merged(sources().files).map(\.line) }
+    }
+
+    /// This Mac's lines only (#202): its local file and its own synced file, merged as in `records`, other Macs' left
+    /// out, sync on or off. Reads every file: call it off the hotkey path.
+    public func ownRecords() -> [Data] {
+        queue.sync { merged([file] + (sync.map { [$0.file] } ?? [])).map(\.line) }
     }
 
     /// Request count (merged as in `records`), size on disk and sync status, after any pending writes.

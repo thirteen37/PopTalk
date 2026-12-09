@@ -13,6 +13,8 @@ public struct Request: Sendable {
     /// How a dictation is laid out for its app (#170, `AppFormatStyle`); nil (None) unless the "Format for the app"
     /// switch is on. Edits ignore it.
     public var format: AppFormatStyle?
+    /// The user's writing conventions (#199) for the postpass (`applyConventions`); nil: none. Dictations only.
+    public var conventions: ConventionSet?
 
     public init(transcript: String, selection: String?, context: ScreenSnapshot, cleanup: CleanupLevel = .clean) {
         self.transcript = transcript
@@ -59,6 +61,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
+    public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
     public var trace: [StageRecord] = []
 
@@ -84,32 +88,36 @@ public struct Pipeline: Sendable {
     let vocabulary: VocabularyStore
     /// Learned screen terms (#87), boosted and recased like saved vocabulary; empty with the setting off.
     let learned: [VocabTerm]
+    /// The history lexicon (#206, `HistoryLexicon`), ranked; empty with history off. `lexiconPicks` lists a few in the prompt.
+    let lexicon: [String]
     let cleanupModel: String, editModel: String
     let cleanupTimeout: TimeInterval, editTimeout: TimeInterval
     /// Term recasing and the skip gate (#75); the app reads them from Settings on each press.
     let features: DictationFeatures
     /// False for speculative runs (#43): a "remember" edit reports `remembered` without saving it.
     public var remembers = true
-    /// The yes/no term check for `DictationFeatures.soundAlikeTerms` (#75 step 2): MLX only; nil skips it.
+    /// The yes/no term check for `DictationFeatures.soundAlikeTerms` (#75 step 2): nil skips it.
     public var termScore: TermScore?
-    /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): MLX only; nil skips it.
+    /// The fidelity probe (#75 step 2, `DictationFeatures.fidelityProbe`): nil skips it.
     public var fidelityScore: YesNoScore?
     /// The cleanup model was trained on the level tag (#96): `ModelSettings.levelModels`, or PoptalkBench `--levels`.
     /// Otherwise a dictation is sent and checked as Clean. Verbatim is never sent: `run` skips the model for it.
     public var levels: Bool
-    /// The format step's model call (#170): the cleanup model with its LoRA layers off (MLX only); nil gives
+    /// The format step's model call (#170): the cleanup model with its LoRA layers off; nil gives
     /// Email and Prompt nothing to call, so only Chat's code rules run. Not wrapped by a `ModelCallRecorder`, so
     /// history's cleanup call stays the cleanup call.
     public var formatComplete: Complete?
     /// The model `formatComplete` runs (#170); nil: the cleanup model.
     public var formatModel: String?
 
-    public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], cleanupModel: String, editModel: String,
+    public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], lexicon: [String] = [],
+                cleanupModel: String, editModel: String,
                 cleanupTimeout: TimeInterval = 4, editTimeout: TimeInterval = 20, features: DictationFeatures = DictationFeatures()) {
         self.features = features
         self.complete = complete
         self.vocabulary = vocabulary
         self.learned = learned
+        self.lexicon = lexicon
         self.cleanupModel = cleanupModel
         self.editModel = editModel
         self.cleanupTimeout = cleanupTimeout
@@ -177,7 +185,16 @@ public struct Pipeline: Sendable {
             }.joined(separator: ","))
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
+            // #206: the lexicon terms near something said; none when there's no lexicon, so no trace either.
+            let picks = Self.lexiconPicks(transcript, lexicon: lexicon, saved: saved)
+            if !lexicon.isEmpty { mark("lexicon", !picks.isEmpty, note: "\(picks.count)") }
             func fit(_ s: String) -> String {
+                var s = s
+                if let c = r.conventions, !c.isEmpty {  // #199: last on the text, before it's fit to the cursor
+                    let (text, n) = Self.applyConventions(s, c, keep: terms)
+                    mark("conventions", n > 0, note: n > 0 ? "\(n)" : n < 0 ? "timed out" : nil)
+                    s = text
+                }
                 let out = Self.fitToCursor(s, r.context, transcript: r.transcript)
                 mark("fitToCursor", out != s)
                 return out
@@ -202,6 +219,7 @@ public struct Pipeline: Sendable {
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
                 var res = PipelineResult(outcome: outcome, degraded: degraded, skippedLLM: skippedLLM)
                 res.recased = fixed
+                res.lexicon = picks
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
                 res.format = format
                 return res
@@ -215,9 +233,9 @@ public struct Pipeline: Sendable {
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
-                                                  vocabulary: vocabulary.terms, cleanup: level)
+                                                  vocabulary: vocabulary.terms + picks.map { VocabTerm(text: $0) }, cleanup: level)
             // Model chatter guard: a cleanup far longer than what was said is the model answering, not cleaning.
-            // Providers stop generating once a reply is certainly past it (#100), unless `length` is off (#118).
+            // MLX stops generating once a reply is certainly past it (#100), unless `length` is off (#118).
             let limit = Self.maxCleanupLength(transcript)
             mark("shortScreen", words <= Self.shortDictationWords)
             let reply: String?
@@ -324,7 +342,7 @@ public struct Pipeline: Sendable {
             let timedOut = (error as? URLError)?.code == .timedOut
             return PipelineResult(outcome: .error(timedOut ? "Model took too long" : "Couldn't reach the language model"))
         }
-        guard var edit = try? LLMClient.parseEditResult(raw) else {
+        guard var edit = try? EditResult.parse(raw) else {
             mark("editModel", false, seconds: Date().timeIntervalSince(called), note: "unparsed")
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
@@ -357,6 +375,10 @@ public struct Pipeline: Sendable {
             guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
+            mark("echoesInstruction", Self.echoesInstruction(text, utterance: transcript, selection: selection))
+            guard !Self.echoesInstruction(text, utterance: transcript, selection: selection) else {
+                return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
+            }
             edit.text = action == .correct ? Self.bareCorrection(text, utterance: transcript, selection: selection) ?? text : text
             // #185: a bare correction the model called `replace`.
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: transcript, selection: selection) : nil
@@ -376,7 +398,8 @@ public struct Pipeline: Sendable {
         // Only a term the edit actually produced, and not just the selection, is worth saving.
         guard let term = edit.vocabulary,
               edit.text.localizedCaseInsensitiveContains(term.text),
-              term.text.caseInsensitiveCompare(selection) != .orderedSame
+              term.text.caseInsensitiveCompare(selection) != .orderedSame,
+              !Self.isNumberPhrase(term.text)
         else { return PipelineResult(outcome: outcome, modelAction: edit.action.rawValue) }
         if edit.remember, !remembers { return PipelineResult(outcome: outcome, remembered: term, modelAction: edit.action.rawValue) }
         if edit.remember, (try? vocabulary.add(term)) != nil {
@@ -460,7 +483,7 @@ extension Pipeline {
 
     /// `maxCleanupLength` during a dictation cleanup's `complete`, nil otherwise (edits can legitimately grow, and
     /// with the `length` guard off the whole reply is wanted):
-    /// providers stop generating once `pastReplyLimit` holds, since that reply falls back to raw anyway (#100).
+    /// MLX stops generating once `pastReplyLimit` holds, since that reply falls back to raw anyway (#100).
     @TaskLocal public static var replyLimit: Int?
 
     /// True once `partial`, the start of a reply, is past `limit` however the reply goes on. What the guard measures
@@ -576,6 +599,12 @@ extension Pipeline {
     /// selection if that shows up.
     static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
         guard let said = changeParts(utterance) else { return reply }
+        // #188: a Y spelled out ("to K A F K A", "all caps S Q L") is the word, cased as `spelledWord` cases it, in
+        // place of X whatever the reply did with it.
+        let letters = SpeechMetrics.words(said.y)
+        if letters.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
+           let word = spelledWord(said.y, selection: letters.filter { $0.count == 1 }.joined()),
+           let spliced = replacingWord(said.x, with: word, in: selection) { return spliced }
         // A change-shaped reply is an echo if its X is the utterance's, or it's mostly the utterance's words (reworded).
         let echo = changeParts(reply).map { r in
             let words = SpeechMetrics.words(reply)
@@ -602,6 +631,18 @@ extension Pipeline {
         let rest = out[..<i] + out[(i + sel.count)...]
         let (shown, left) = (Set(sel), Set(rest))
         return 10 * rest.count(where: shown.contains) > 7 * rest.count && 10 * shown.count(where: left.contains) > 7 * shown.count
+    }
+
+    /// #188: the reply is the instruction itself, word for word ("Remove roughly" over a passage), so the edit
+    /// wasn't done. Only for an utterance `editIntent` reads as an instruction whose first word (the edit verb, or
+    /// "please") the selection lacks and that names a word of 4+ letters the selection has: new text that opens
+    /// with an edit verb names nothing there, and a re-dictation of the selection has its first word.
+    /// ponytail: a word match; an echo reworded or with a word added passes. Score similarity if history shows those.
+    static func echoesInstruction(_ reply: String, utterance: String, selection: String) -> Bool {
+        let said = SpeechMetrics.words(utterance), shown = Set(SpeechMetrics.words(selection))
+        guard SpeechMetrics.words(reply) == said, let first = said.first, !shown.contains(first),
+              editIntent(utterance) == .instruction else { return false }
+        return said.dropFirst().contains { $0.count > 3 && shown.contains($0) }
     }
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers
@@ -787,9 +828,11 @@ extension Pipeline {
     nonisolated(unsafe) static let openingCue = /^\W*(?:(?:u+m+|u+h+)\b\W*)?(no|sorry|wait|actually)\b/.ignoresCase()
 
     /// Openers that start the transcript, with the marks between them: "so", "and", "but", "well", "okay", or an
-    /// interjection followed by , . ! or ? ("great news" is no opener).
+    /// interjection followed by , . ! or ? ("great news" is no opener). Or a first word "like" with no mark or um/uh
+    /// after it (#208: "like the blue one"); with a pause after it, or after another opener, it is filler.
+    /// ponytail: a filler "like" said without a pause goes back too; training rows fix that if it shows up.
     nonisolated(unsafe) static let opener =
-        /^(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+/.ignoresCase()
+        /^(?:\W*like\b(?!\h*[,.!?]|\W*(?:u+m+|u+h+)\b)|(?:\W*(?:(?:so|and|but|well|okay|ok)\b|(?:oh|oops|great|yeah|yes|alright|anyway|by the way)(?=\h*[,.!?]))[,.!?]*)+)/.ignoresCase()
 
     /// `s` with its first word lowercased, unless it is "I" or an "I'" contraction, has more capitals (an acronym), or
     /// `text` capitalizes it mid-sentence (a name).

@@ -101,7 +101,7 @@ Say "change X to Y" ("replace X with Y", "X should be Y") to replace every whole
 
 Saying the misheard word often gets it heard as the word you meant ("change sync to sync" over "sink"). So when X isn't in the text, or is only there already spelled as Y, PopTalk looks for the run of 1–3 words that sounds like it, without the model (#176). If no run clearly wins, as when the model's answer can't be placed or changes nothing, the text stays as it was and the overlay says "Couldn't find which word to change".
 
-You can also just say the right word: a bare correction goes in place of the run that sounds like it. Spelling the word ("A J A Y") still works too (#50).
+You can also just say the right word: a bare correction goes in place of the run that sounds like it. Spelling the word ("A J A Y") still works too (#50). So does spelling Y ("change cafe to K A F K A" puts in "Kafka"; "all caps" and "capital" work as for a spelled word) when X is in the text (#188).
 
 Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 
@@ -170,6 +170,13 @@ The overlay quotes the instruction as heard and shows the change in place: remov
 - A fix in a text over 8 lines shows only the sentences it changed.
 - An edit that changes nothing ("No change — say it another way", "Couldn't find which word to change", or an error such as a timeout) quotes what was heard, says nothing changed, and shows how to try again: hold over the selection, or tap then hold for the last insert.
 
+### The compact pill
+
+An outcome's full card stays up for a read time, then shrinks into a pill for the rest of the undo window (#205): the icon, the label ("Corrected", "Dictated"), one hint ("⌥⌥ undo", or "tap to add" with a vocabulary offer) and the same countdown bar, about 200 × 46 pt. Undo, accept and typing work the same in both forms.
+
+- The read time is 1.5 s, or 3 s when there's more to read: an edit's diff (old text shown) or the speech models' differing hearings. If that would leave under 1.5 s of pill (a short undo window), the card stays up for the whole window. Errors and notices never shrink.
+- The panel's frame shrinks toward its anchor in about 0.3 s with a light spring; the card's text fades out first and the pill's in after. The countdown bar moves with the frame and keeps draining. With Reduce Motion on, the two crossfade instead.
+
 ### Position and status icons
 
 The overlay moves above the field you're typing in if it would cover it. Drag it to move it: the position is remembered per display, and right-clicking it resets that display.
@@ -183,8 +190,18 @@ Instead of dictating a correction, fix the dictated text in the field. If you re
 - PopTalk compares your version with what it inserted about 2 s after you stop typing. The offer stays up while you type.
 - It diffs the two word by word (`TypedCorrection`). A replaced word that came from the transcript, where your word didn't, counts as misheard.
 - PopTalk stops watching when you leave the field, dictate again or undo, or after 3 minutes.
-- With history on, your version is recorded with the dictation.
+- With history on, your version is recorded with the dictation. Stats count the fix either way.
 - Not in terminals or password fields, and only in apps whose text fields PopTalk can read.
+
+## Writing conventions
+
+With Settings → Context → "Learn how I write from my typing" on (off by default), PopTalk learns how you write a few things and writes your dictations the same way: "6pm" or "6 PM", "6m" or "6 meters", "$40" or "$40.00", "5%" or "5 percent", "Dec 9th" or "Dec 9", "ok" or "okay", "alright" or "all right", US or UK spelling, and words you spell differently from PopTalk ("email" where it wrote "e-mail").
+
+- **Rules are data.** Each rule lists its forms, each a regex `match`, a `write` template (`{h}{m?:}{ap|lower}m`) and an example. The built-in rules ship with PopTalk; yours go in `convention-rules.json` next to it (Conventions… → Open Rules File). A rule with a built-in's id replaces it, and `"enabled": false` turns one off. On load each rule is checked: every example matches only its own form, each form's rendering reads back as that form and doesn't change on a second pass, the regex takes under 5 ms on long text and on long runs of one character (where nested quantifiers blow up), and no example matches another rule. A rule that fails is turned off and listed with why; while any rule has a problem, nothing learned for a missing rule is dropped. A form with `"rewriteFrom": false` is counted but never rewritten: the built-in "6m", "6 m", "5g" and "5h" may mean millions, minutes or 5G.
+- **Learning.** The hotkey's event tap passes the keys you type (only ones from a keyboard, not keys another app posts) to a run of at most 64 characters, in memory; Return, a click, a shortcut or another app starts a new run. At each word end, on a background queue, the rule forms and word pairs the run ends with are counted, once the field, read back over Accessibility, shows the same words. Fixing a dictation by typing ("6 PM" → "6pm") counts as three uses. Only counts are stored (`conventions.json`, this Mac only, mode 0600) and logged, never text. A form applies once it has 5 uses on 3 different days and 80% of the recent uses (older ones count for less, halving every 90 days). Word pairs come from comparing what you type with what PopTalk wrote lately, held in memory only.
+- **Never learned from:** terminals, code editors (unless the editor's profile in Settings → Apps turns on "Learn writing conventions from typing here"), password fields and password managers, private windows, secure input, keyboard layouts that can't type ASCII, PopTalk's own windows, and apps whose profile turns off "Learn and use writing conventions". A website profile that turns it off stops the rewriting there, not the learning (keystrokes don't look up the page).
+- **Applying.** Pinned forms always apply; learned ones while learning is on. A last pass over the dictation's text, after cleanup and formatting and before fitting it to the cursor, rewrites matches to your form. It leaves URLs, email addresses, paths, domains and filenames ("github.com", "notes.txt"), amounts ("$6m"), code and your vocabulary terms alone, keeps a capital that starts a sentence, and keeps a sentence's final period when "p.m." becomes "pm". A Shift (raw) dictation isn't rewritten.
+- `conventions.json` and `convention-rules.json` are separate from history, sync, stats and learned screen terms: wiping one doesn't touch the others.
 
 ## Terminals
 
@@ -225,7 +242,7 @@ A spoken mark reads as a command at the end of the dictation, beside a pause, or
 Two fixes go the other way, keeping the cleanup:
 
 - One kind of self-correction is applied in code before the cleanup: a unit corrected to another of its kind keeps its number, so "6 days, no, months" is written "6 months" (#182).
-- A word opening the dictation that the cleanup dropped is put back: "So", "And", "But", "Well", "Okay", a short interjection like "Oops," or "By the way,", or an opening "No", "Sorry", "Wait" or "Actually" (#105, #171).
+- A word opening the dictation that the cleanup dropped is put back: "So", "And", "But", "Well", "Okay", a short interjection like "Oops," or "By the way,", an opening "Like" said without a pause after it, or an opening "No", "Sorry", "Wait" or "Actually" (#105, #171, #208).
 
 Each check and its order are in [Dictation guards](guards.md), and what they cost and buy in [Guard evidence](guards-evidence.md).
 
@@ -252,7 +269,8 @@ flowchart TD
     G -- no --> Fb
     G -- yes --> F["Format for the app, if on"]
     Fb --> F
-    F --> Ins["Fit to the cursor, insert,<br/>show the overlay"]
+    F --> Cv["Writing conventions, if any"]
+    Cv --> Ins["Fit to the cursor, insert,<br/>show the overlay"]
 ```
 
 ### Silence check
@@ -270,7 +288,7 @@ A recording with no voice in it ends as an empty transcript does ("Nothing"), wi
 
 | Speech model | Notes |
 | --- | --- |
-| Best of v2, v3 and Ultra | The default (#164, #172). Runs all three and keeps the likeliest transcript. Needs the MLX provider. |
+| Best of v2, v3 and Ultra | The default (#164, #172). Runs all three and keeps the likeliest transcript. |
 | Parakeet TDT v2 | What Best of falls back to |
 | Parakeet TDT v3, Ultra | Also part of Best of |
 | Bark 3.0 Clean, Phonon-2 | |
@@ -281,7 +299,7 @@ A single model can be picked in Settings → Models.
 
 - On history replayed from saved audio it removed about a quarter of the final-text word errors (155 to about 114).
 - It costs about 0.1 s at the median, 100 MB of memory and 600 MB of disk.
-- With LM Studio or Apple it runs as v2 alone. v3 and Ultra download in the background after v2 loads, and until they're there it runs as v2 alone too.
+- v3 and Ultra download in the background after v2 loads; until they're there it runs as v2 alone.
 - History records each recognizer's transcript (`candidates`).
 
 **Speech model details.** The outcome shows what was inserted, as with one recognizer. "Show speech model details" (Settings → Advanced) adds a row below it for each place the recognizers heard different words: two words before, each variant with the recognizers that heard it (the picked one first, in blue), and the word after. Those words are dotted in the inserted text (#184).
@@ -307,16 +325,16 @@ PopTalk reads what's around the cursor so the model can spell names and terms as
 
 Opt-in, a screen term that changed a dictation is remembered on this Mac and helps later dictations without the screen: [Learned screen terms](matching-terms.md#learned-screen-terms).
 
+With usage history on, names and terms from your earlier dictations and typed fixes help too. When a dictation has something that sounds close to one, it goes into the prompt's vocabulary list: [Names you've used before](matching-terms.md#names-youve-used-before).
+
 ### Language model
 
-A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-process with [MLX](https://github.com/ml-explore/mlx-swift-lm). Other models and providers can be picked in Settings.
+A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-process with [MLX](https://github.com/ml-explore/mlx-swift-lm). MLX is the only provider (#204): PopTalk's prompts, guards and fine-tunes are tuned for Gemma. Other MLX models can be picked in Settings.
 
 | Option | Notes |
 | --- | --- |
 | E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v7`, applied unfused on the base, for both of PopTalk's jobs |
 | Base Gemma 4 E4B | With prompts tuned for it |
-| LM Studio | |
-| Apple's on-device model | The one for Macs with 8 GB of memory or less |
 | A custom model id | A local LoRA adapter folder (as `training/` makes), applied on its base at load |
 
 For E2B fine-tunes, words that match a term on screen or in your vocabulary up to case are first given its spelling ("meal prep" → "Meal Prep"): the [casing fix](matching-terms.md#casing-fix-before-cleanup).
@@ -385,7 +403,7 @@ The format model is picked in Settings → Advanced → Format model:
 - Shipped Email and Prompt call it for dictations over 25 words; shorter ones have nothing to lay out.
 - Shipped Chat never does. Its code rules lowercase the first word (not "I", a name, an acronym or a vocabulary or screen term) and drop one final period.
 - An edited or added style calls the model on every dictation, since its prompt may change a number or a capital in one line. An edited Chat then follows its prompt, and its code rules are the fallback.
-- A raw fallback, a Verbatim dictation, a skipped cleanup and any provider but MLX get no format call: Chat's code rules, or nothing.
+- A raw fallback, a Verbatim dictation and a skipped cleanup get no format call: Chat's code rules, or nothing.
 
 **Preview, history, logs.** The live preview includes the format step, so release reuses it. History (opt-in) records the style, the format call and whether the check passed. The timing log has the style id, the format time and the check result, no text.
 
@@ -517,13 +535,29 @@ sequenceDiagram
 Usage history is opt-in (Settings → Context). Besides each request, its reply and outcome, it records:
 
 - **Re-dictation:** a dictation into the same field within 30 s of the insert, or 120 s after it was deleted or undone, that is at least 0.6 similar to the last raw transcript is recorded as saying it again (`Redictation`).
+- **Names you've used before** (#206): the history also feeds a lexicon of names and jargon, held in memory only and rebuilt from the files at launch. [Matching names and terms](matching-terms.md#names-youve-used-before) has the details. Turning history off or wiping it empties the lexicon.
+- **Kept replays** (#210): `scripts/replay.zsh --keep` keeps a replay's inputs and outputs in the history folder (`replays/`, the last 3 runs), so a wipe deletes them too. `scripts/replay-diff.zsh` counts what changed between two of its configs.
 - **Trace** (#182): each request's history line lists the stages and rules it reached (`Pipeline.rules`), whether each changed or decided anything, and seconds for the timed ones. Names and numbers only, no text. [Dictation guards](guards.md#names-and-trace) has the names.
+
+**Protection** (#201): PopTalk doesn't encrypt the history itself; macOS does. FileVault protects the files on this Mac against a stolen disk. Sync (#76) writes plain JSON-lines files to iCloud Drive, end-to-end encrypted only with Advanced Data Protection on; without it, Apple holds the keys. Neither stops other apps running as you from reading the local history files.
+
+## Stats
+
+Settings → Stats (#202) shows counts kept per local calendar day in `stats.json` (Application Support, mode 0600, never synced): integers per day, and per saved term its uses, last use and whether it came from an offer. No dictated text, screen text or learned-term text. Totals are sums over the days.
+
+- **Dictation:** an applied insert with nothing selected. Words are `SpeechMetrics.words` of what was inserted.
+- **Fixed:** a dictation hit by at least one signal, counted once: PopTalk's undo, a voice correction of it (same field, within 180 s), saying it again (`Redictation`), or a typed fix (`TypedCorrection`). Each signal counts once per dictation, on the dictation's day. These run with history off too; only the history lines need it on.
+- **Words changed:** for a typed fix or voice correction, each run of changed words counts its longer side (`TypedCorrection.wordsChanged`).
+- **Saved-term uses:** a saved term the inserted text spells (whole word, case-sensitive) more often than the raw transcript. An undo, or a typed or voice fix that removes the term, takes the use back.
+- **Offers:** shown and accepted on all three paths (outcome, typed fix, redictation). Accepting a typed-fix offer now writes a `vocabularyAccepted` history line with the term.
+- **Learned from the screen:** terms `learn()` added, and writes of terms already on the list; an undo or typed fix takes them back. The terms themselves stay in memory.
+- **Seeding:** on first launch with Stats, `UsageStats.seed` replays this Mac's history (its local file and its own synced file) through the same updates, from its first request. History doesn't record learned terms or offers shown after a typed fix. A reset never re-seeds.
+- Per-term uses show in the Vocabulary tab. The Stats tab shows totals only.
 
 ## Memory
 
 With the default model, PopTalk uses about 1.6 GB of memory (about 3 GB with Gemma 4 E4B).
 
-- Apple's on-device model runs in macOS, outside PopTalk, so it suits Macs with 8 GB or less; Settings suggests it there.
 - PopTalk keeps a text-only copy of the Gemma model (without its vision and audio weights) and reads Gemma's per-layer embeddings from that file on disk rather than holding them in memory.
 
 ## Settings

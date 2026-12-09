@@ -23,7 +23,6 @@ enum Settings {
     /// "Sync vocabulary via iCloud" on the Sync tab, independent of history; off by default.
     static let vocabularySyncKey = "vocabularyICloudSync"
 
-    static var baseURL: URL { URL(string: UserDefaults.standard.string(forKey: "baseURL")!) ?? URL(string: ModelSettings.defaults["baseURL"]!)! }
     static var selection: ModelSettings.Selection { ModelSettings.selection(.standard) }
     static var speechModel: String { ModelSettings.speechModel(UserDefaults.standard.string(forKey: "speechModel")) }
     static var inputDeviceUID: String? { UserDefaults.standard.string(forKey: "inputDeviceUID").flatMap { $0.isEmpty ? nil : $0 } }
@@ -55,6 +54,7 @@ extension SettingsTab {
         case .models: "cpu"
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
+        case .stats: "chart.bar"
         case .sync: "icloud"
         case .advanced: "slider.horizontal.3"
         }
@@ -63,25 +63,23 @@ extension SettingsTab {
 
 /// One Settings tab; `AppDelegate` hosts one per toolbar tab.
 struct SettingsView: View {
-    /// All 8 toolbar tabs show from 510 (7 at 500, #168); the rest is margin.
-    static let width: CGFloat = 560
+    /// All 9 toolbar tabs show from 565 (8 at 560, #202; 8 tabs from 510, #168); the rest is margin.
+    static let width: CGFloat = 580
     /// Content height cap for the form tabs: plus title bar and toolbar, fits a 1280×800 screen.
     static let maxHeight: CGFloat = 600
     let tab: SettingsTab
     let status: StatusModel
     let store: VocabularyStore
     let learned: LearnedTerms
+    let conventions: TypingLearner
     let history: HistoryStore
+    let stats: UsageStatsStore
     /// Retries whatever failed to load (speech model and/or LLM models).
     let retry: () -> Void
 
     @AppStorage("speechModel") private var speechModel = ModelSettings.defaults["speechModel"]!
-    @AppStorage("provider") private var provider = ModelSettings.defaults["provider"]!
-    @AppStorage("baseURL") private var baseURL = ModelSettings.defaults["baseURL"]!
     @AppStorage("mlxCleanupModel") private var mlxCleanupModel = ModelSettings.defaults["mlxCleanupModel"]!
     @AppStorage("mlxEditModel") private var mlxEditModel = ModelSettings.defaults["mlxEditModel"]!
-    @AppStorage("lmstudioCleanupModel") private var lmstudioCleanupModel = ModelSettings.defaults["lmstudioCleanupModel"]!
-    @AppStorage("lmstudioEditModel") private var lmstudioEditModel = ModelSettings.defaults["lmstudioEditModel"]!
     @AppStorage("inputDeviceUID") private var inputDeviceUID = ""
     @AppStorage(OutcomeKeys.undoWindowKey) private var undoWindow = OutcomeKeys.undoWindowDefault
     @AppStorage(GestureTiming.tapKey) private var tapMs = GestureTiming.tapDefault
@@ -108,15 +106,10 @@ struct SettingsView: View {
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
     @State private var editing: TermDraft?
+    @State private var usage: UsageStats?
 
     private let devices = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
-
-    /// The device's on-device model, or why it can't be used.
-    private var appleModel: String {
-        do { return try Providers.make("apple", baseURL: Settings.baseURL).1["variant"] ?? "Apple Intelligence" }
-        catch { return (error as? LLMError)?.description ?? error.localizedDescription }
-    }
 
     var body: some View {
         Group {
@@ -127,6 +120,11 @@ struct SettingsView: View {
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
+            case .stats:
+                ScrollView {
+                    StatsView(stats: usage ?? stats.value, saved: terms.map(\.text)) { stats.update { $0.reset(at: Date()) }; usage = stats.value }
+                }
+                .frame(width: SettingsView.width, height: StatsView.height)
             case .sync: SyncSettings(history: history, vocabulary: store)
             case .advanced: advanced
             }
@@ -139,6 +137,7 @@ struct SettingsView: View {
                 if t != terms { terms = t }
                 let l = learned.terms()
                 if l != learnedTerms { learnedTerms = l }
+                if [.stats, .vocabulary].contains(tab) { let u = stats.value; if u != usage { usage = u } }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -200,6 +199,7 @@ struct SettingsView: View {
                 Text("What PopTalk reads on each press to understand what you're writing. Selected text is always used (edits need it), saved vocabulary always boosts recognition, and password fields are never read. Screen text needs Screen Recording. Apps turns sources off for one app or website.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            ConventionsSection(learner: conventions)
             HistorySection(history: history)
         }
         .formStyle(.grouped)
@@ -225,36 +225,21 @@ struct SettingsView: View {
             } footer: {
                 Text((ModelSettings.speechModels.first { $0.id == ModelSettings.speechModel(speechModel) }?.note ?? "")
                      + (ModelSettings.speechModel(speechModel) != ModelSettings.bestOf ? ""
-                        : provider == "mlx" ? " v3 and Ultra download after v2; until then it runs as v2 alone."
-                        : " Runs as Parakeet v2 alone: picking needs the MLX language model.")
+                        : " v3 and Ultra download after v2; until then it runs as v2 alone.")
                      + " Downloads on first use; a change applies after the current dictation.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Language model") {
-                Picker("Provider", selection: $provider) {
-                    Text("MLX (in-process)").tag("mlx")
-                    Text("LM Studio").tag("lmstudio")
-                    Text("Apple on-device").tag("apple")
+                // #101: E4B needs about 3 GB (the default fine-tune about 1.6).
+                if ProcessInfo.processInfo.physicalMemory <= 8 << 30, [mlxCleanupModel, mlxEditModel].contains(where: { ModelSettings.family($0) == ModelSettings.e4b }) {
+                    Text("Gemma 4 E4B uses about 3 GB of memory. On this Mac, the E2B fine-tune (about 1.6 GB) may be the better choice.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                switch provider {
-                case "lmstudio":
-                    TextField("Server URL", text: $baseURL)
-                    TextField("Dictation cleanup model", text: $lmstudioCleanupModel)
-                    TextField("Edit model", text: $lmstudioEditModel)
-                case "apple":
-                    LabeledContent("Model", value: appleModel)
-                default:
-                    // #101: E4B needs about 3 GB (the default fine-tune about 1.6); Apple's model runs in the system.
-                    if ProcessInfo.processInfo.physicalMemory <= 8 << 30, [mlxCleanupModel, mlxEditModel].contains(where: { ModelSettings.family($0) == ModelSettings.e4b }) {
-                        Text("Gemma 4 E4B uses about 3 GB of memory. On this Mac, Apple on-device may be the better choice.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    let sel = Settings.selection
-                    ForEach(sel.mlxModels, id: \.self) { id in
-                        let role = ![sel.cleanupModel, sel.editModel].contains(id) ? "Format model"
-                            : sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
-                        modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
-                    }
+                let sel = Settings.selection
+                ForEach(sel.mlxModels, id: \.self) { id in
+                    let role = ![sel.cleanupModel, sel.editModel].contains(id) ? "Format model"
+                        : sel.cleanupModel == sel.editModel ? "Model" : id == sel.cleanupModel ? "Cleanup model" : "Edit model"
+                    modelStatusRow("\(role) \(ModelSettings.displayName(id))", id)
                 }
             }
             Section {
@@ -269,7 +254,7 @@ struct SettingsView: View {
                 Toggle("Format for the app", isOn: $formatForApp)
                 LabeledContent("Styles") { Button("Edit Styles…") { editingStyles = true } }
             } footer: {
-                Text("Lays out each dictation in the style of the app it goes into, without changing a word: chat apps get a lowercase start and no final period; email gets its greeting, paragraphs, lists and sign-off on their own lines; terminals and Claude get paragraphs and lists. A style can also set casing, punctuation, and how numbers, dates and times are written. Edit the styles or add your own here, and pick one per app in Apps." + (provider == "mlx" ? "" : " Styles need an MLX model; other providers get Chat's lowercase start only."))
+                Text("Lays out each dictation for the app it goes into, without changing a word. Edit or add styles here, and pick one per app in Apps.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -289,30 +274,28 @@ struct SettingsView: View {
                 Text("A right-⌥ press shorter than the longest tap is a tap; a longer setting also delays the recording bubble. Double-tap speed is the most time between two taps.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if provider == "mlx" {
-                Section("MLX models") {
-                    MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
-                    modelStatusRow("Status", Settings.selection.cleanupModel)
-                    MLXModelPicker(label: "Edit model", id: $mlxEditModel)
-                    modelStatusRow("Status", Settings.selection.editModel)
-                    // #170: the format fine-tune swapped in on the cleanup model, the cleanup model with its LoRA layers
-                    // off (base E2B for the fine-tune), or base E4B.
-                    Picker("Format model", selection: $formatModel) {
-                        Text("Gemma 4 E2B · format fine-tune").tag(ModelSettings.formatFineTune)
-                        Text("Cleanup model's base").tag("")
-                        Text("Gemma 4 E4B").tag(ModelSettings.e4b)
-                    }
-                    if let id = Settings.selection.formatModel { modelStatusRow("Status", id) }
-                    Text("Lays out dictations when Format for the app is on. The format fine-tune follows styles best and runs on the E2B fine-tune's model, for about 50 MB more memory; with another cleanup model it runs as that model's base. Gemma 4 E4B is slower and uses about 3 GB more memory.")
-                        .font(.footnote).foregroundStyle(.secondary)
+            Section("MLX models") {
+                MLXModelPicker(label: "Dictation cleanup model", id: $mlxCleanupModel)
+                modelStatusRow("Status", Settings.selection.cleanupModel)
+                MLXModelPicker(label: "Edit model", id: $mlxEditModel)
+                modelStatusRow("Status", Settings.selection.editModel)
+                // #170: the format fine-tune swapped in on the cleanup model, the cleanup model with its LoRA layers
+                // off (base E2B for the fine-tune), or base E4B.
+                Picker("Format model", selection: $formatModel) {
+                    Text("Gemma 4 E2B · format fine-tune").tag(ModelSettings.formatFineTune)
+                    Text("Cleanup model's base").tag("")
+                    Text("Gemma 4 E4B").tag(ModelSettings.e4b)
                 }
+                if let id = Settings.selection.formatModel { modelStatusRow("Status", id) }
+                Text("Lays out dictations when Format for the app is on. The format fine-tune follows styles best and runs on the E2B fine-tune's model, for about 50 MB more memory; with another cleanup model it runs as that model's base. Gemma 4 E4B is slower and uses about 3 GB more memory.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Features") {
                 Toggle("Skip silent recordings", isOn: $skipSilent)
                 Text("Checks each recording for a voice before transcribing it, so silence doesn't come out as made-up words.")
                     .font(.footnote).foregroundStyle(.secondary)
                 // Only E2B fine-tunes (the default, #103, and local adapter folders) use it.
-                if provider == "mlx" && Pipeline.recasesTerms(mlxCleanupModel) {
+                if Pipeline.recasesTerms(mlxCleanupModel) {
                     Toggle("Fix screen-term casing before cleanup", isOn: $recaseTerms)
                     Text("For the PopTalk fine-tuned models: \"meal prep\" becomes \"Meal Prep\" when the screen shows it.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -323,7 +306,7 @@ struct SettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if provider == "mlx" && ModelSettings.speechModel(speechModel) == ModelSettings.bestOf {
+                if ModelSettings.speechModel(speechModel) == ModelSettings.bestOf {
                     Toggle("Show speech model details", isOn: $speechModelDetails)
                     Text("When v2, v3 and Ultra heard different words, the result shows what each heard and which one was picked, and stays up half as long again.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -375,8 +358,19 @@ struct SettingsView: View {
 
     private var vocabulary: some View {
         VStack(alignment: .leading) {
+            if !terms.isEmpty {
+                HStack {
+                    Text("Term")
+                    Spacer()
+                    Text("Uses").frame(width: Self.usesWidth, alignment: .trailing)
+                    Text("Last used").frame(width: Self.lastUsedWidth, alignment: .leading)
+                    Color.clear.frame(width: 44, height: 1)  // over the edit and delete buttons
+                }
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
+            }
             List {
                 ForEach(terms, id: \.text) { t in
+                    let use = usage?.terms[t.text.lowercased()]
                     HStack {
                         VStack(alignment: .leading) {
                             Text(t.text)
@@ -385,6 +379,10 @@ struct SettingsView: View {
                             }
                         }
                         Spacer()
+                        Text("\(use?.uses ?? 0)").monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: Self.usesWidth, alignment: .trailing)
+                        Text(use?.lastUsed.map { $0.formatted(.relative(presentation: .named)) } ?? "Never")
+                            .foregroundStyle(.secondary).lineLimit(1).frame(width: Self.lastUsedWidth, alignment: .leading)
                         Button { editing = TermDraft(t) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless)
                             .help("Edit")
                         Button { delete(t) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
@@ -406,6 +404,9 @@ struct SettingsView: View {
         .frame(width: SettingsView.width, height: learnedTerms.isEmpty ? 400 : 560)
         .sheet(item: $editing) { TermSheet(draft: $0, save: save) }
     }
+
+    /// The Vocabulary list's Uses and Last used columns (#202): times PopTalk wrote the term since Stats were reset.
+    private static let usesWidth: CGFloat = 40, lastUsedWidth: CGFloat = 100
 
     /// #87: screen terms remembered with "Remember screen terms that fix dictations", newest first.
     private var learnedSection: some View {
@@ -666,6 +667,15 @@ private struct ProfileSheet: View {
                         Text("In a terminal, PopTalk undoes and edits with backspaces, since ⌘Z isn't a text undo there.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if CapturePolicy.isCodeEditor(draft.bundleID) {
+                        Section {
+                            Toggle("Learn writing conventions from typing here", isOn: Binding(
+                                get: { draft.learnTyping == true }, set: { draft.learnTyping = $0 ? true : nil }))
+                        } footer: {
+                            Text("Off by default in code editors, since most of what's typed there is code. Terminals are never learned from.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -673,7 +683,7 @@ private struct ProfileSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(others.contains { $0.id == draft.id } ? "Save" : "Add") {
                     draft.domain = AppProfile.host(draft.domain)
-                    if !appOnly { draft.terminal = nil }
+                    if !appOnly { (draft.terminal, draft.learnTyping) = (nil, nil) }
                     save(draft)
                     dismiss()
                 }
@@ -748,7 +758,7 @@ private struct FormatStylesView: View {
                     .onTapGesture(count: 2) { editing = s }
                 }
             }
-            Text("A style's prompt tells the model how to lay out a dictation, and how to write casing, punctuation, numbers, dates and times. Words never change. Shipped Chat runs without the model; an edited or added style asks the model on every dictation, which takes a moment longer.")
+            Text("A style's prompt tells the model how to lay out a dictation; words never change. Shipped Chat runs without the model; an edited or added style asks it every time, which takes a moment longer.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Add Style…") { editing = .new(name: "", prompt: Self.template) }
@@ -817,6 +827,7 @@ private extension ContextSource {
         case .screenVocabulary: "Boost recognition with words on screen"
         case .rememberScreenTerms: "Use remembered screen terms"
         case .learnScreenTerms: "Remember screen terms from here"
+        case .conventions: "Learn and use writing conventions"
         }
     }
 }
@@ -913,6 +924,7 @@ private struct HistorySection: View {
     var body: some View {
         Section {
             Toggle("Keep usage history", isOn: $enabled)
+                .onChange(of: enabled) { history.loadLexicon() }  // #206: built when on, emptied when off
             Toggle("Also save audio", isOn: $audio).disabled(!enabled)
             LabeledContent("Stored") {
                 HStack {
@@ -923,7 +935,7 @@ private struct HistorySection: View {
         } header: {
             Text("Recording")
         } footer: {
-            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model. Nothing leaves the Mac unless you sync it (see Sync).")
+            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model and to spell the names you've used before right. Nothing leaves the Mac unless you sync it (see Sync).")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .task { stats = await historyStats(history) }
@@ -977,7 +989,7 @@ private struct SyncSettings: View {
                     LabeledContent("History synced", value: stats.map(syncStatus) ?? "…")
                 }
             } footer: {
-                Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. With standard iCloud data protection it's encrypted, but Apple holds the keys. With Advanced Data Protection it's end-to-end encrypted.")
+                Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. Synced files are end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud).")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -1027,7 +1039,7 @@ private func historyStats(_ h: HistoryStore) async -> HistoryStore.Stats {
 
 private extension View {
     /// Fixed width, height of the content up to `maxHeight`, past which the form scrolls (#168): the window (sized by
-    /// preferredContentSize) follows tab and provider changes but stays on a laptop screen.
+    /// preferredContentSize) follows tab changes but stays on a laptop screen.
     func fitted() -> some View {
         frame(width: SettingsView.width).frame(maxHeight: SettingsView.maxHeight).fixedSize(horizontal: false, vertical: true)
     }

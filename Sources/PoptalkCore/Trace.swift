@@ -50,6 +50,7 @@ extension Pipeline {
         Rule("correctedSmall", .understand, .normalise, 106),
         Rule("correctedUnit", .understand, .command, 182),
         Rule("commandTags", .understand, .parse, 182),
+        Rule("lexicon", .understand, .term, 206),
         Rule("verbatim", .gate, .gate, 96),
         Rule("skipGate", .gate, .gate, 75, 120, 122),
         Rule("shortScreen", .gate, .hygiene, 116, 143),
@@ -76,8 +77,9 @@ extension Pipeline {
         Rule("targetShadow", .edit, .parse, 182),
         Rule("asksToInsert", .edit, .parse),
         Rule("blankReplacement", .edit, .reject),
-        Rule("spliceChange", .edit, .repair, 155),
+        Rule("spliceChange", .edit, .repair, 155, 188),
         Rule("doublesSelection", .edit, .reject, 163),
+        Rule("echoesInstruction", .edit, .reject, 188),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
     ]

@@ -32,16 +32,14 @@ if args.count >= 3, args[1] == "--transcribe" {
 if args.count >= 3, args[1] == "--pipeline" {
     func opt(_ name: String) -> String? { args.firstIndex(of: name).map { args[$0 + 1] } }
     Settings.register()
-    // Uses the saved settings; override with -provider mlx (in-process; -mlxCleanupModel/-mlxEditModel are
-    //   Hugging Face ids, local MLX directories, or LoRA adapter directories) | lmstudio (-lmstudioCleanupModel/-lmstudioEditModel) | apple.
+    // Uses the saved settings; override with -mlxCleanupModel/-mlxEditModel (Hugging Face ids, local MLX directories,
+    //   or LoRA adapter directories).
     let sel = Settings.selection
-    let provider = sel.provider
     let complete: Pipeline.Complete
     do {
-        var meta: [String: String]
-        (complete, meta) = provider == "mlx" ? try await MLXProvider.make(preload: sel.mlxModels)
-            : try Providers.make(provider, baseURL: Settings.baseURL)
-        if provider == "mlx" { print("loaded in \(meta["loadSeconds"]!)s, footprint \(meta["footprintMB"]!) MB") }
+        let meta: [String: String]
+        (complete, meta) = try await MLXProvider.make(preload: sel.mlxModels)
+        print("loaded in \(meta["loadSeconds"]!)s, footprint \(meta["footprintMB"]!) MB")
     }
     catch { print(error); exit(1) }
     let pipeline = Pipeline(

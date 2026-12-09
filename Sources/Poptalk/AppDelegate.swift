@@ -16,6 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
+    /// Writing conventions learned from typing, and the postpass's rules and pins (#199).
+    let conventions = TypingLearner()
+    /// The Stats tab's counts (#202), kept with history on or off; counts and saved-term keys only.
+    let stats = UsageStatsStore()
+    /// Names and jargon from the opt-in history (#206), ranked; none with history off. Prompt vocabulary only, never boosted.
+    private func lexiconTerms() -> [String] { history.isEnabled ? history.lexicon.terms().map(\.text) : [] }
     private let recorder = AudioRecorder()
     let status = StatusModel()
     private var transcriber: Transcriber? { didSet { syncSpeech() } }
@@ -41,8 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         status.onChange = { [weak self] in self?.updateIcon() }
         overlay.statusStrip = { [unowned self] in
-            let sel = Settings.selection
-            return StatusStrip.badges(status.value, llm: sel.provider == "mlx" ? modelStatus[sel.cleanupModel] ?? .loading : .ready,
+            return StatusStrip.badges(status.value, llm: modelStatus[Settings.selection.cleanupModel] ?? .loading,
                                       sources: profile?.sources ?? ContextSources(.standard), ocrWarm: ScreenContext.isOCRWarm,
                                       history: history.isEnabled, appOff: profile?.appOff ?? [])
         }
@@ -50,10 +55,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        recorder.prepare(deviceUID: Settings.inputDeviceUID)  // #209: the first press's engine, built ahead
         // Set on the system-wide element, this is the process-wide AX timeout (default ~6 s): a hung app can't freeze us.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
         if ContextSources(.standard).ocr { ScreenContext.prewarmOCR() }
         history.checkSync()  // honors another Mac's "wipe all Macs"
+        if stats.needsSeed {  // #202: once, from this Mac's history, if any
+            let (stats, history, saved) = (stats, history, store.terms.map(\.text))
+            Task.detached(priority: .utility) { stats.seed { UsageStats.seed(history.ownRecords(), saved: saved, now: Date()) } }
+        }
+        history.loadLexicon()
         syncVocabulary()
         if !AXIsProcessTrusted() {
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -64,7 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.settingsWork?.cancel()
-                let work = DispatchWorkItem { self?.prepareModels(); self?.loadTranscriber() }
+                let work = DispatchWorkItem {
+                    self?.prepareModels(); self?.loadTranscriber(); self?.updateConventionsFront()
+                    self?.recorder.prepare(deviceUID: Settings.inputDeviceUID)  // a no-op unless the input changed
+                }
                 self?.settingsWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
             }
@@ -75,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let app = NSWorkspace.shared.frontmostApplication { self?.isTerminal(app) }
+                self?.conventions.reset()
+                self?.updateConventionsFront()
             }
         }
         hotkey = Hotkey(onPress: { [weak self] in self?.pressed(afterTap: $0) },
@@ -85,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onTapSettled: { [weak self] in self?.overlay.tapped() },
                         onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
+        hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
+        updateConventionsFront()
         installHotkeyWhenTrusted()  // also checks permissions
         if let tab = status.value.launchTab { openSettings(at: tab) }
     }
@@ -113,11 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func loadTranscriber() {
         // #172: Best-of's recognizers, v2 alone until the others have downloaded (`downloadSpeechExtras`); a change in
         // them reloads like a switch.
-        let setting = Settings.speechModel, provider = Settings.selection.provider
-        let recognizers = HypPick.recognizers(setting, provider: provider, downloaded: Transcriber.isDownloaded)
+        let setting = Settings.speechModel
+        let recognizers = HypPick.recognizers(setting, downloaded: Transcriber.isDownloaded)
         let (id, extra) = (recognizers[0], Array(recognizers.dropFirst()))
         if transcriber != nil, !loadingTranscriber {
-            downloadSpeechExtras(HypPick.recognizers(setting, provider: provider) { _ in true }.filter { !recognizers.contains($0) })
+            downloadSpeechExtras(HypPick.recognizers(setting) { _ in true }.filter { !recognizers.contains($0) })
         }
         let from = transcriber == nil ? nil : transcriberModel
         let switching = from != nil && (from != id || transcriberExtras != extra)
@@ -174,10 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// What a press can do right now; providers other than MLX don't load in-process, so count as ready.
+    /// What a press can do right now.
     private var runMode: RunMode {
-        let sel = Settings.selection
-        return RunMode(speech: status.value.speech, llm: sel.provider == "mlx" ? modelStatus[sel.cleanupModel] ?? .loading : .ready)
+        RunMode(speech: status.value.speech, llm: modelStatus[Settings.selection.cleanupModel] ?? .loading)
     }
     private var settingsWork: DispatchWorkItem?
 
@@ -207,12 +224,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The selected provider's completion function. MLX models still loading throw `ModelLoading`.
+    /// The MLX completion function. Models still loading throw `ModelLoading`.
     private func makeComplete() async throws -> Pipeline.Complete {
-        let sel = Settings.selection
-        let base = sel.provider == "mlx" ? try await MLXProvider.make(preload: []).0
-            : try Providers.make(sel.provider, baseURL: Settings.baseURL).0
-        guard sel.provider == "mlx" else { return base }
+        let base = try await MLXProvider.make(preload: []).0
         let ready = Set(modelStatus.filter { $0.value == .ready }.keys)
         return { model, messages, json, timeout in
             guard ready.contains(model) else { throw Pipeline.ModelLoading() }
@@ -258,15 +272,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `afterTap`: a double tap or a tap-then-hold (#110), which the delayed start tells apart.
     private func pressed(afterTap: Bool) {
         guard !busy else { return }  // one request at a time
+        let pressedAt = ContinuousClock.now
+        // The mic first (#209): what a word said at the press needs most. `runMode` is `.noSpeech` exactly when there
+        // is no transcriber, and the loads below only set one later, so with none the mic stays closed.
+        var (micOn, micError) = (false, false)
+        if transcriber != nil {
+            do { try recorder.start(deviceUID: Settings.inputDeviceUID); micOn = true } catch { micError = true }
+            if micOn { Timing.mark("press: mic running", since: pressedAt) }
+        }
         syncVocabulary()
         loadTranscriber()  // retries after a failed load
         prepareModels()  // likewise for the MLX models
         let mode = runMode
         // No speech model, nothing to record: say why. Release and cancel then no-op (not recording).
-        if case .noSpeech(let msg) = mode { overlay.showNotice(msg); return }
-        do { try recorder.start(deviceUID: Settings.inputDeviceUID) } catch {
-            overlay.showError("Microphone unavailable"); return
+        if case .noSpeech(let msg) = mode {
+            if micOn { _ = recorder.stop() }  // can't happen (see above); never leave the mic open
+            overlay.showNotice(msg); return
         }
+        if micError { overlay.showError("Microphone unavailable"); return }
         recording = true
         (editLast, editTarget) = (afterTap, nil)
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -385,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // #164, Best-of (#172): dictations only, with the MLX cleanup model ready.
             let models = Settings.selection
             let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
-                && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
+                && modelStatus[models.cleanupModel] == .ready
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
@@ -425,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var request = Request(transcript: heard.text, selection: selection, context: snapshot, cleanup: profile.cleanup)
             request.terms = terms
             request.format = formatStyle(profile)
+            request.conventions = conventions.conventions(sources)
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
             // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
             // showed, as heard then. Not when Best-of picked another recognizer's hearing (#164), on purpose.
@@ -456,23 +480,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
-        // Built per press, so settings changes apply to the next one. A provider that can't start (e.g.
-        // Apple Intelligence off) still dictates raw.
+        // Built per press, so settings changes apply to the next one. If MLX can't start, it still dictates raw.
         let complete: Pipeline.Complete
         do { complete = try await makeComplete() } catch { complete = { _, _, _, _ in throw error } }
         let models = Settings.selection
         let calls = reused?.calls ?? ModelCallRecorder()
         var pipeline = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: learnedTerms(sources),
-                                cleanupModel: models.cleanupModel, editModel: models.editModel,
+                                lexicon: lexiconTerms(), cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
-        if models.provider == "mlx" {
-            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
-            // #170: other providers get Chat's code rules only
-            (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
-        }
+        (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         let id = UUID()
-        // Before apply, which moves lastInsert to this request.
-        let focused = history.isEnabled && cleanup == nil ? TextIO.focusedElement() : nil
+        // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
+        let focused = cleanup == nil ? TextIO.focusedElement() : nil
         let corrects = focused.flatMap { lastInsert?.corrected(by: request.selection, in: $0) }
         // The previous take, or one undone since (#95): an undo clears lastInsert. Never both.
         let repeats = focused.flatMap { f in (lastInsert ?? undone)?.redictated(raw: raw, selection: request.selection, in: f) }
@@ -498,16 +518,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         Timing.mark("release: applied", since: t0)
         let system = Timing.summary(system, since: t0)
-        guard history.isEnabled else { return }
-        let audio = samples != nil && UserDefaults.standard.bool(forKey: "historyAudio") ? "\(id).m4a" : nil
-        if let audio, let samples { history.saveFile(audio) { try AudioRecorder.write(samples, to: $0) } }
         let call = calls.call
         var entry = HistoryRequest(
             id: id, at: started, app: app?.localizedName ?? request.context.appName, bundleID: app?.bundleIdentifier,
             rawTranscript: raw, transcript: request.transcript, boost: boost, selection: request.selection,
-            provider: models.provider, model: call?.model, messages: call?.messages, reply: call?.reply,
+            provider: "mlx", model: call?.model, messages: call?.messages, reply: call?.reply,
             outcome: result.outcome, vocabularyOffer: result.vocabularyOffer?.text, remembered: result.remembered?.text,
-            latency: Date().timeIntervalSince(started), audio: audio)
+            latency: Date().timeIntervalSince(started))
         entry.outcome = shown
         entry.system = system
         entry.speechModel = transcriberModel
@@ -518,6 +535,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         entry.trace = (pick.map { [$0] } ?? []) + result.trace
         (entry.kind, entry.promptTokens, entry.sharedPrefix) = (call?.kind, call?.promptTokens, call?.sharedPrefix)
+        // #202: as `UsageStats.seed` counts the history entry; a raw insert's cleanup isn't a new dictation.
+        if cleanup == nil {
+            let (applied, saved) = (lastInsert?.requestID == id, store.terms.map(\.text))
+            stats.update { [entry] in $0.request(entry, applied: applied, correcting: corrects, repeating: repeats, saved: saved) }
+        }
+        guard history.isEnabled else { return }
+        if samples != nil, UserDefaults.standard.bool(forKey: "historyAudio") { entry.audio = "\(id).m4a" }
+        if let audio = entry.audio, let samples { history.saveFile(audio) { try AudioRecorder.write(samples, to: $0) } }
         history.append(entry)
         if let corrects { history.append(HistoryEvent(.correction, id: corrects, by: id)) }
         if let repeats { history.append(HistoryEvent(.redictation, id: repeats, by: id)) }
@@ -555,7 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               await replaceLast(last, with: raw.prefix + s, raw: true)
         else { overlay.showError(failed); return failed }
         let field = TextIO.focusedElement() ?? last.target
-        var now = LastInsert(target: field, text: s, requestID: history.isEnabled ? id : nil,
+        var now = LastInsert(target: field, text: s, requestID: id,
                              prefix: raw.prefix, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }  // for a tap-then-hold edit (#110)
         now.written = written(raw, result, inserted: s)
@@ -587,7 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let gone = last.unlearned(by: text)
         if !gone.isEmpty { Timing.log.info("edit: forgot \(self.learned.forget(gone)) learned terms") }
         let field = TextIO.focusedElement() ?? last.target
-        var now = LastInsert(target: field, text: text, requestID: history.isEnabled ? id : nil, prefix: last.prefix,
+        var now = LastInsert(target: field, text: text, requestID: id, prefix: last.prefix,
                              terminal: terminal, axUndo: axUndo)
         now.written = last.written  // for a further edit
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
@@ -620,6 +645,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Bundle ID → `Terminal.detect` (#92).
     private var terminalApps: [String: Bool] = [:]
+    /// Apps `Terminal.detect` is still checking: not learned from until it's done (#199).
+    private var terminalPending: Set<String> = []
+
+    /// #199: whether typing in the frontmost app may teach conventions, worked out when it comes to the front (or the
+    /// profiles or terminal detection change), not per keystroke. Never PopTalk itself, a terminal (or an app still
+    /// being checked) or password manager, a code editor unless its profile opts in, nor an app whose profile turns
+    /// conventions off. Website
+    /// profiles aren't looked up per keystroke: they stop the rewriting, not the learning.
+    private func updateConventionsFront() {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { conventions.front = nil; return }
+        let terminal = isTerminal(app)
+        let allowed = app.processIdentifier != getpid() && !terminalPending.contains(id)
+            && AppProfiles.learnsTyping(bundleID: id, terminal: terminal, profiles: AppProfiles.load(.standard))
+        conventions.front = (app.processIdentifier, id, allowed)
+    }
 
     /// Whether `app` is a terminal: its app profile's Terminal setting (#152), else the bundle-ID list, else
     /// `Terminal.detect`, started off the main thread the first time an app is seen (on activation, see launch).
@@ -629,7 +669,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let listed = Terminal.contains(id)
             terminalApps[id] = listed
             if !listed, let url = app.bundleURL {
-                Task { @MainActor in terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value }
+                terminalPending.insert(id)
+                Task { @MainActor in
+                    terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value
+                    terminalPending.remove(id)
+                    updateConventionsFront()
+                }
             }
         }
         return Terminal.isTerminal(id, profiles: AppProfiles.load(.standard), detected: terminalApps[id] ?? false)
@@ -659,6 +704,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// terminal by backspaces and a paste (#79); elsewhere by selecting it (checked by reading it back) and pasting
     /// over it. A raw insert's cleanup, and every undo in a terminal, goes through here.
     private func replaceLast(_ last: LastInsert<AXUIElement>, with new: String, raw: Bool = false) async -> Bool {
+        // An `AXUndo` app (#93) may not take an AX selection (Beeper's composer): undo's steps, select else backspaces.
+        if last.axUndo != nil { return await takeBack(last, putting: new) }
         guard canEdit(last, raw: raw) else { return false }
         if let n = backspaces(last) {
             let typed = last.prefix + last.text  // #89: graphemes vs UTF-16 of what the backspaces delete
@@ -669,7 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await TextIO.retype(deleting: n, then: new)
             return true
         }
-        guard let field = TextIO.focusedElement(), TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
+        guard let field = TextIO.focusedElement(), await TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
         await TextIO.replaceSelection(new)
         return true
     }
@@ -699,6 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         undone = inserted
         undone?.deletedAt = Date()
         Timing.log.info("undo: forgot \(self.learned.forget(unlearn)) learned terms")
+        stats.update { $0.undone(id) }
         history.append(HistoryEvent(.undo, id: id))
         return true
     }
@@ -714,7 +762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for step in steps {
             switch step {
             case .select(let location, let length):
-                guard let field, TextIO.select(location: location, length: length, expecting: last.prefix + last.text,
+                guard let field, await TextIO.select(location: location, length: length, expecting: last.prefix + last.text,
                                                in: field) else { continue }
                 typing?.end(flush: false)  // the edit isn't the user's typing
                 // A paste of "" leaves the selection in some editors (ProseMirror): a Backspace deletes it.
@@ -759,6 +807,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     var request = Request(transcript: text, selection: fixed.selection, context: fixed.context, cleanup: fixed.cleanup)
                     request.terms = fixed.terms
                     request.format = fixed.format
+                    request.conventions = fixed.conventions
                     speculate(request, fixed, heard: samples.count, since: tick)
                 }
                 showLive()
@@ -773,7 +822,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// screen text, or a Shift hold. Release and the first speculative run await it.
     private func holdPrefill(_ ctx: Task<ScreenContext.Captured, Never>, _ sel: Task<String?, Never>?) -> Task<Void, Never>? {
         let models = Settings.selection
-        guard models.provider == "mlx" else { return nil }
         let store = store
         return Task {
             let (context, profile) = await ctx.value
@@ -789,7 +837,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// and boost terms the final pass also uses (`pressTerms`), and the model settings.
     private struct LiveInput {
         let context: ScreenSnapshot, selection: String?, cleanup: CleanupLevel, terms: [VocabTerm], boost: [VocabTerm], learned: [VocabTerm]
-        let format: AppFormatStyle?
+        let lexicon: [String]
+        let format: AppFormatStyle?, conventions: ConventionSet?
         let complete: Pipeline.Complete, models: ModelSettings.Selection, features: DictationFeatures
     }
 
@@ -811,7 +860,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let learned = learnedTerms(sources)
         let (terms, boost) = pressTerms(context, sources, learned: learned)
         return LiveInput(context: context, selection: selection, cleanup: profile.cleanup, terms: terms, boost: boost, learned: learned,
-                         format: formatStyle(profile), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
+                         lexicon: lexiconTerms(),
+                         format: formatStyle(profile), conventions: conventions.conventions(sources), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
     }
 
     /// The press's format style (#170): its profile's, with "Format for the app" on; nil (None) when off, or when the
@@ -833,15 +883,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func speculate(_ request: Request, _ fixed: LiveInput, heard: Int, since tick: ContinuousClock.Instant) {
         speculativeRuns += 1
         let calls = ModelCallRecorder()
-        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
+        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, lexicon: fixed.lexicon,
+                                cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
-        if fixed.models.provider == "mlx" {
-            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
-            // #170: the preview shows the formatted text
-            (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
-                                                                 fixed.models.formatModel)
-        }
+        (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        // #170: the preview shows the formatted text
+        (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
+                                                             fixed.models.formatModel)
         let task = Task { [weak self] () -> PipelineResult? in
             let r = await LivePreview.$speculative.withValue(true) { await pipeline.run(request) }
             guard !Task.isCancelled else { return nil }
@@ -897,13 +946,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             offer: { [weak self] term in
                 guard let self, !busy, !recording else { return }
+                stats.update { $0.offerShown(at: Date()) }
                 overlay.showTypedOffer(term) { [weak self] in
-                    do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary") }
+                    do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary"); return }
+                    self?.stats.update { $0.offerAccepted(term.text, at: Date()) }
+                    if let id { self?.history.append(HistoryEvent(.vocabularyAccepted, id: id, text: term.text)) }  // #202
                 }
             },
             done: { [weak self] fix in
                 guard let self else { return }
-                if let id { history.append(HistoryEvent(.typedCorrection, id: id, text: fix.text)) }
+                if let id {
+                    stats.update { $0.typedFix(id, fix) }
+                    history.append(HistoryEvent(.typedCorrection, id: id, text: fix.text))
+                }
+                conventions.fixed(fix)
                 let reverted = fix.reverted(written)
                 if !reverted.isEmpty { Timing.log.info("typed fix: forgot \(self.learned.forget(reverted)) learned terms") }
             },
@@ -920,10 +976,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// #87: remembers the screen terms a dictation wrote (`Pipeline.termsToLearn`). Undo forgets them again.
-    private func learn(_ raw: RawInsert, _ result: PipelineResult, inserted: String) {
+    /// Stats (#202) count the new terms and the ones already on the list, for request `id`.
+    private func learn(_ raw: RawInsert, _ result: PipelineResult, inserted: String, id: UUID) {
         guard let (fromBoost, fromCasing) = Pipeline.termsToLearn(raw, recased: result.recased, inserted: inserted,
                                                                   saved: store.terms.map(\.text)) else { return }
-        let size = learned.record(fromBoost + fromCasing)
+        let known = Set(learned.terms().map { $0.text.lowercased() })
+        let wrote = fromBoost + fromCasing
+        var seen = Set<String>()
+        let terms = wrote.filter { seen.insert($0.lowercased()).inserted }  // once each, as `record` counts them
+        stats.update { $0.learned(id, at: Date(), added: terms.filter { !known.contains($0.lowercased()) },
+                                  reused: terms.filter { known.contains($0.lowercased()) }) }
+        let size = learned.record(wrote)
         Timing.log.info("learned: \(fromBoost.count) from boost, \(fromCasing.count) from casing, list \(size)")
     }
 
@@ -970,7 +1033,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let wrote: [String] = if case .insert = result.outcome { written(raw, result, inserted: text) } else { [] }
         lastInsert = pasted ? field.map {
-            var last = LastInsert(target: $0, text: text, requestID: history.isEnabled ? id : nil, reprocess: reprocess,
+            var last = LastInsert(target: $0, text: text, requestID: id, reprocess: reprocess,
                                   prefix: space, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
             last.written = wrote
             // After the paste: the text a tap-then-hold edit (#110) must find unchanged.
@@ -980,7 +1043,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .insert = result.outcome, let field, let last = lastInsert {
             watchTyping(field, pasted: space + text, transcript: raw.request.transcript, id: last.requestID, written: wrote)
         }
-        if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text) }
+        if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text, id: id) }
+        if pasted { conventions.wrote(text) }  // #199: in memory, to compare the user's spellings with
         // No confirmed paste: ⌘Z could undo something unrelated (e.g. a Finder move).
         let inserted = lastInsert
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
@@ -1011,6 +1075,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A newer outcome replaced the old offer unanswered.
         if let old = pendingOffer { resolveOffer(old, .vocabularyDeclined) }
         if result.vocabularyOffer != nil {
+            stats.update { $0.offerShown(at: Date()) }
             pendingOffer = id
             DispatchQueue.main.asyncAfter(deadline: .now() + Overlay.outcomeSeconds(candidates) + 0.1) { [weak self] in
                 self?.resolveOffer(id, .vocabularyDeclined)
@@ -1022,7 +1087,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             undo: undo, vocabularyOffer: result.vocabularyOffer) { [weak self] in
             guard let term = result.vocabularyOffer else { return }
             self?.resolveOffer(id, .vocabularyAccepted)
-            do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary") }
+            do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary"); return }
+            self?.stats.update { $0.offerAccepted(term.text, at: Date()) }
         }
         return shown
     }
@@ -1069,14 +1135,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Toolbar-style tabs, as in System Settings-era apps; the window resizes to each tab's content.
             let tabs = NSTabViewController()
             tabs.tabStyle = .toolbar
+            // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
+            tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
-                let view = SettingsView(tab: t, status: status, store: store, learned: learned, history: history) { [weak self] in
+                let view = SettingsView(tab: t, status: status, store: store, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }
                 let host = NSHostingController(rootView: view)
                 host.sizingOptions = .preferredContentSize  // window tracks the content's fitting size
-                host.title = t.title  // the tab controller makes it the window title
                 let item = NSTabViewItem(viewController: host)
                 item.label = t.title
                 item.image = NSImage(systemSymbolName: t.symbol, accessibilityDescription: t.title)
@@ -1085,7 +1152,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let w = NSWindow(contentViewController: tabs)
             w.styleMask.remove(.resizable)
             w.toolbarStyle = .preference
-            w.title = "PopTalk Settings"
             w.isReleasedWhenClosed = false
             settingsWindow = w
         }

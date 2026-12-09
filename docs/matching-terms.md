@@ -5,6 +5,7 @@ Speech recognition often mishears names and jargon. Several steps match what was
 ```mermaid
 flowchart TD
     T["Terms: saved vocabulary, learned screen terms,<br/>up to 60 screen terms, each with aliases"]
+    L["Names you've used before<br/>(history on): up to 5 close to what was said"]
     A["Audio"] --> P["Parakeet TDT transcribes,<br/>without the terms"]
     P --> B["Boosting (FluidAudio):<br/>Parakeet CTC 110M proposes term replacements"]
     T --> B
@@ -14,16 +15,18 @@ flowchart TD
     C --> S["Sound-alike terms<br/>(experimental, off): the model says yes or no"]
     T --> S
     S --> M["Cleanup model, with the terms in its prompt"]
+    L --> M
 ```
 
 ## Which terms
 
-Terms come from three places, in this order:
+Terms come from four places, in this order:
 
 | Source | What | Code |
 | --- | --- | --- |
 | Saved vocabulary | Your terms in Settings → Vocabulary, with their "heard as" forms | |
 | Learned screen terms | Opt-in; [below](#learned-screen-terms) | `LearnedTerms` |
+| Names you've used before | With usage history on, in the prompt only; [below](#names-youve-used-before) | `HistoryLexicon` |
 | Screen terms | Up to 60, from the screen context the model sees | `Pipeline.boostTerms`, `TermExtractor` |
 
 - **Screen terms** are proper nouns and capitalized phrases, camelCase, ALLCAPS, and identifiers with digits, `_` or `-`. They're ranked by closeness to the cursor, presence in the window title, and frequency.
@@ -88,7 +91,7 @@ On invented held-out pairs: precision 0.96, recall 0.79 (#75). MLX and E2B fine-
 
 ## Cleanup
 
-The language model sees the screen context and the terms in its prompt and fixes what's left, such as casing in context and names the steps above couldn't place. On real voice this recovers most of the term recall (#99).
+The language model sees the screen context and the terms in its prompt and fixes what's left, such as casing in context and names the steps above couldn't place. On real voice this recovers most of the term recall (#99). The prompt's vocabulary list is your saved vocabulary, then up to 5 [names you've used before](#names-youve-used-before) that sound like something in this dictation.
 
 A dictation of 5 words or fewer gets the app, window title, domain and vocabulary but no screen text, because the model copied long screens instead of cleaning so little (#116). The steps above still use the screen.
 
@@ -106,3 +109,14 @@ Opt-in ("Remember screen terms that fix dictations", Settings → Context): a sc
 - Up to 200 terms; one unused for 30 days is dropped (`LearnedTerms`).
 - It needs screen boosting on.
 - Undoing a dictation, or fixing a term it wrote by typing or a tap-then-hold edit, forgets that term (#130). Saved vocabulary is never removed that way.
+
+## Names you've used before
+
+With usage history on (#206), PopTalk keeps a lexicon of the names and jargon in your history (`HistoryLexicon`). It's held in memory only: built from the history files at launch and when history is turned on, updated as you dictate, emptied when history is turned off or wiped.
+
+- **Sources.** Dictations and voice corrections that were inserted and never undone, said again, corrected or typed over, plus the text of each typed fix (the latest per dictation).
+- **Terms.** Found as screen terms are (`TermExtractor`), without numbers. A single dictionary word ("Thanks" opening a line) is left out. Mixed-case, all-caps and multi-word terms stay even when every word is a dictionary word ("Harbor View"). A phrase with a name loses its leading dictionary words ("Ask Velmora" → "Velmora"), and single letters at its ends ("Should I" → "Should", then left out).
+- **Prompt.** Up to 5 go into the prompt's vocabulary list, after saved vocabulary: only terms that a run of 1–3 words of the transcript spells or sounds at least 0.75 like (`Pipeline.spelled`, no consonant skeletons), and not already spelled right. A phrase of dictionary words heard right but for case isn't listed (a possessive "'s" heard counts as the name). A term of 5 letters or fewer needs the same letters ("Mac OS" for "macOS", not "makes"). The rest never reach the model: a term near nothing said could only be a false swap. The prompt's text and layout are unchanged.
+- **Not boosted.** Lexicon terms never join the boost list or the casing fix: in #200 boosting alone barely helped, and boosting the 20 top terms would have added 0.15 could-swap terms per dictation.
+
+On this Mac's history (1,136 dictations, counts only, `scripts/replay.zsh --lexicon-count`), the lexicon held 64 terms at the median. The prompt listed a lexicon term in 23 of 926 dictations that were never flagged: 0.02 terms per dictation. Of 5 dictations whose typed fix or repeat added a lexicon term, 1 got it listed. A first cut listed one in 150 of 873: sentence openers such as "Should I" were kept as terms and matched every "should". In a replay against no lexicon, they changed 10 outputs, 4 for the worse, and fixed no name.

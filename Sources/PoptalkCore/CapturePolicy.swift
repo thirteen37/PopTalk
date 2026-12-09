@@ -14,6 +14,24 @@ public enum CapturePolicy {
         "com.outercorner.Secrets", "com.outercorner.osx.Secrets", "com.outercorner.Secrets-setapp",
     ]
 
+    /// Code editors (#199): what's typed there is code, not prose, so typing there is never learned from.
+    static let codeEditors: Set<String> = [
+        "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf", "dev.zed.Zed", "dev.zed.Zed-Preview", "com.apple.dt.Xcode", "com.google.android.studio",
+        "com.sublimetext.4", "com.sublimetext.3", "com.barebones.bbedit", "com.panic.Nova", "com.macromates.TextMate",
+        "org.gnu.Emacs", "org.vim.MacVim", "com.neovide.neovide",
+    ]
+
+    public static func isCodeEditor(_ bundleID: String) -> Bool { codeEditors.contains(bundleID) || bundleID.hasPrefix("com.jetbrains.") }
+
+    /// Whether typing in this app may teach writing conventions (#199): never in a terminal (`Terminal.isTerminal`) or a
+    /// password manager; in a code editor only `optedIn` (its app profile's `learnTyping`). Secure input, password
+    /// fields and private windows are checked per word.
+    public static func learnsTyping(bundleID: String?, terminal: Bool, optedIn: Bool = false) -> Bool {
+        guard let bundleID, !terminal, !passwordManagers.contains(bundleID) else { return false }
+        return optedIn || !isCodeEditor(bundleID)
+    }
+
     static let browsers: Set<String> = [
         "com.apple.Safari", "com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium",
         "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
@@ -67,6 +85,9 @@ public struct ContextSources: Sendable, Equatable {
     public var rememberScreenTerms = false
     /// Learn new ones from this press's screen (`LearnedTerms.record`).
     public var learnScreenTerms = false
+    /// #199: writing conventions here (learning from typing, and the postpass). On unless a profile turns it off; the
+    /// global switch is `Settings.learnConventions`, and pins apply without it.
+    public var conventions = true
 
     public init() {}
 

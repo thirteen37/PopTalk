@@ -79,6 +79,7 @@ Two steps shape the transcript before the guards see it. Both are in [Matching n
 | `stripHesitations` | Drops um, uh, er, erm and hmm. An empty result inserts nothing. | Every path |
 | Casing fix (`recaseTerms`, #75, #71) | Gives words that match a saved, learned or screen term up to case its spelling | E2B fine-tunes, with "Fix screen-term casing before cleanup" on |
 | Sound-alike check (`soundAlikeTerms`) | Can write a term the model confirms | Experimental, off |
+| History lexicon (`lexicon`, #206) | Lists up to 5 names you've used before in the prompt's vocabulary, only ones close to something said. The trace notes how many. | Usage history on |
 
 ## Prepass
 
@@ -111,7 +112,7 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
 | `stripChatter` | `<think>…</think>` blocks, echoed `<transcript>` tags, and `&amp;`, `&lt;`, `&gt;`, `&quot;` copied from the escaped prompt ("R&amp;D") | Removes the blocks and tags, trims the reply, and unescapes the entities | chatter guard, 42dfd60 (no issue); #145 |
 | `restoreMarks` | Marks the prepass made that the model changed or added | Puts them back as the prepass wrote them | #75, #77 |
 | `openingCue` | An opening "no", "sorry", "wait" or "actually" the model dropped | Puts the cue back as "No, " | #105 |
-| `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", or an interjection before , . ! ? ("Oops,", "Great.", "By the way,") | Puts them back as said, capitalized | #171 |
+| `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", an interjection before , . ! ? ("Oops,", "Great.", "By the way,"), or a first-word "like" with no pause after it | Puts them back as said, capitalized | #171, #208 |
 
 - **`stripChatter`.** It unescapes `&amp;` last, so "&amp;lt;" stays "&lt;" (#145).
 - **`restoreMarks`.**
@@ -123,7 +124,8 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
   - Not after a spoken cancel (the `dropsContent` cues).
 - **`opener`.** E2B v7 drops "So" before a question, and an opener with the waffle after it ("And, um, I mean, the vet …").
   - It lowercases the next word as `openingCue` does (not after a . ! ?).
-  - Only when the reply starts with no opener of its own but with a word said after them, so a misheard name ("and I" for a name) stays.
+  - Only when the reply starts with no opener of its own but with a word said after them, or letters spelled after them joined ("like G P S" → "GPS"), so a misheard name ("and I" for a name) stays.
+  - "Like" only as the first word with no mark or um/uh after it ("like the blue one", #208): "Like, …" and "so like …" are filler.
   - Not after a spoken cancel.
 
 ### Alignment
@@ -212,10 +214,10 @@ A dictation of at most `Pipeline.shortDictationWords` (5) words after the prepas
 
 ### Reply limit
 
-The providers stop a cleanup reply as soon as `length` is certain to reject it (`maxCleanupLength` and `replyLimit`, #100). That reply would be rejected anyway, so stopping early only saves time ([how much](guards-evidence.md#reply-limit-early-stop)).
+MLX stops a cleanup reply as soon as `length` is certain to reject it (`maxCleanupLength` and `replyLimit`, #100). That reply would be rejected anyway, so stopping early only saves time ([how much](guards-evidence.md#reply-limit-early-stop)).
 
 - During a dictation cleanup, `Pipeline.replyLimit` (a task-local) holds `maxCleanupLength`.
-- The MLX and LM Studio providers check `pastReplyLimit` as the reply streams, with a 20-character margin for what the repairs can still remove.
+- `MLXProvider` checks `pastReplyLimit` as the reply streams, with a 20-character margin for what the repairs can still remove.
 - An open `<think>` never stops, since it may still be stripped.
 - Edits have no limit: they can legitimately grow.
 - Nor does a cleanup with `length` off (#118), so a `-length` or model-only run scores the whole reply.
@@ -252,7 +254,6 @@ After the deterministic rejects, the loaded cleanup model is asked whether the r
 | Score | log P(yes) − log P(no) at the first reply token, from one prefill, no generation (`MLXProvider.yesNoScore`, shared with the sound-alike term check) |
 | Threshold | `Pipeline.fidelityProbeThreshold`, +2.0. Below it: raw, `rejectedBy` "fidelityProbe". Other adapters have their own (`fidelityProbeThresholds`). |
 | Time | About 0.1 s ([measured](guards-evidence.md#on-real-history)) |
-| Providers | MLX only: other providers have no yes/no score, so it is skipped |
 | Turn off | `defaults write io.lyx.poptalk fidelityProbe -bool false`. No Settings UI. |
 
 - A deterministic reject keeps its name. The probe still scores that reply, so the replay can count the overlap.
@@ -268,7 +269,7 @@ A dictation's model calls have a deadline. Past it, the raw transcript goes in.
 
 | Limit | Value | Then |
 | --- | --- | --- |
-| Cleanup timeout (#3) | 4 s plus 20 ms per word | A timeout, or any other provider error, inserts the pre-passed transcript as a raw fallback with no `rejectedBy`. |
+| Cleanup timeout (#3) | 4 s plus 20 ms per word | A timeout, or any other model error, inserts the pre-passed transcript as a raw fallback with no `rejectedBy`. |
 | Time budget (#182 step 7) | 4 s plus 50 ms per word, from the cleanup call on: cleanup's allowance plus the format call's 30 ms per word | Shared by the dictation's model calls |
 | Format call (#170) | Its own timeout (3 s plus 30 ms per word), or what is left of the budget, whichever is less | |
 | `formatFloor` | 1 s | With less left, the format call is skipped and the cleaned text goes in unformatted. The trace's `format` record has the note `budget`. |
@@ -294,8 +295,9 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |
 | `asksToInsert` | An insert the instruction didn't ask for becomes a replace | |
 | `blankReplacement` | A blank replacement does nothing | |
-| `spliceChange` | Puts a "change X to Y" reply into the selection: every whole-word X replaced, the rest kept. A change that names no word there, or changes nothing, says so. | #155, #176 |
+| `spliceChange` | Puts a "change X to Y" reply into the selection: every whole-word X replaced, the rest kept. A change that names no word there, or changes nothing, says so. A Y spelled out ("to K A F K A") goes in place of X as the word, cased as `spelledWord` cases it ("Kafka"), whatever the reply did. | #155, #176, #188 |
 | `doublesSelection` | A reply that is the selection plus a near-copy of it does nothing | #163 |
+| `echoesInstruction` | A reply that is the instruction word for word ("Remove roughly" over a passage) does nothing. Only when `editIntent` reads an instruction, the selection lacks its first word and has another of 4+ letters, so new text that opens with an edit verb still goes in. | #188 |
 | `bareReplace` | A bare correction (one or two words, or "it should be …") that the model answered as a `replace` made mostly of the utterance's own words: goes in place of the run that sounds like it, as `bareCorrection` does (0.95, 0.2 lead). With no such run, the model's replace stands. | #185 |
 | `insertDedupe` | An insert that repeats the selection has it removed | |
 
@@ -309,8 +311,8 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | --- | --- |
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
-| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
-| The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `bareReplace`, `insertDedupe` |
+| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
+| The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe` |
 | Shadow records and tags | `commandCue`, `commandTags`, `cancelShadow`, `targetShadow` |
 
 - `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text.

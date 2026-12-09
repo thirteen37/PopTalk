@@ -211,3 +211,8 @@ private func resaid(_ earlier: String, _ again: String, known: [VocabTerm] = [])
     #expect(reverted("Ask Quillmate about the bild.", "Ask Quillmate about the build.", ["Quillmate"]).isEmpty)
     #expect(reverted("Ask Quillmate.", "Ask Quillmate!", ["Quillmate"]).isEmpty)
 }
+
+@Test func misheardNumberIsNotOffered() throws {
+    let c = try #require(fix("Meet at 4:15.", "Meet at 4:25.", said: "meet at four fifteen"))
+    #expect(c.offer(known: [], isWord: { _ in true }) == nil)
+}

@@ -36,18 +36,16 @@ import Testing
         #expect(HypPick.models("", primary: "v2").isEmpty)
     }
 
-    @Test func bestOfRunsTheThreeParakeetsWithMLXOnly() {
+    @Test func bestOfRunsTheThreeParakeets() {
         let all = { (_: String) in true }
-        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx", downloaded: all) == ["v2", "v3", "ultra"])
-        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "lmstudio", downloaded: all) == ["v2"])
-        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "apple", downloaded: all) == ["v2"])
-        #expect(HypPick.recognizers("ultra", provider: "mlx", downloaded: all) == ["ultra"])
+        #expect(HypPick.recognizers(ModelSettings.bestOf, downloaded: all) == ["v2", "v3", "ultra"])
+        #expect(HypPick.recognizers("ultra", downloaded: all) == ["ultra"])
     }
 
     @Test func bestOfRunsAsV2AloneUntilTheOthersAreDownloaded() {
-        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx") { _ in false } == ["v2"])
-        #expect(HypPick.recognizers(ModelSettings.bestOf, provider: "mlx") { $0 == "v3" } == ["v2", "v3"])
-        #expect(HypPick.recognizers("v3", provider: "mlx") { _ in false } == ["v3"])  // a single model downloads as it loads
+        #expect(HypPick.recognizers(ModelSettings.bestOf) { _ in false } == ["v2"])
+        #expect(HypPick.recognizers(ModelSettings.bestOf) { $0 == "v3" } == ["v2", "v3"])
+        #expect(HypPick.recognizers("v3") { _ in false } == ["v3"])  // a single model downloads as it loads
     }
 
     @Test func choosesArgmaxKeepingTheDefaultWithinTheMargin() {

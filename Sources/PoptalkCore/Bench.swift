@@ -210,7 +210,7 @@ public struct BenchSummary: Sendable {
 /// A results file: `bench/results/<date>-<provider>-<model>[-<filter>].json` (see `fileName`).
 public struct BenchReport: Codable, Sendable {
     public var date: String
-    /// provider, models, Apple variant/contextSize, macOS build, hw.model, …
+    /// provider, models, macOS build, hw.model, …
     public var provider: [String: String]
     public var cases: [BenchCaseResult]
 

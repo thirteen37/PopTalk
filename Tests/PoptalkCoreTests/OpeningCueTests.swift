@@ -78,9 +78,13 @@ private func dictate(_ transcript: String, selection: String? = nil, reply: Stri
     #expect(fix("The keys are under the pot.", "By the way, the keys are under the pot.") == "By the way, the keys are under the pot.")
     // Names keep their capital.
     #expect(fix("Priya can come back.", "and Priya can come back") == "And Priya can come back.")
+    // #208: an opening "like" with no pause after it is a word ("like the blue one"), not filler.
+    #expect(fix("The blue one.", "Like the blue one") == "Like the blue one.")
+    #expect(fix("GPS.", "Like G P S") == "Like GPS.")
     // In the pipeline, after the hesitation strip.
     #expect(await dictate("But, uh, the ferry only runs twice a day.", reply: "The ferry only runs twice a day.")
             == .insert("But, the ferry only runs twice a day.", label: "Dictated"))
+    #expect(await dictate("Like G P S", reply: "GPS.") == .insert("Like GPS.", label: "Dictated"))
 }
 
 @Test func openerLeftAlone() {
@@ -94,6 +98,11 @@ private func dictate(_ transcript: String, selection: String? = nil, reply: Stri
     #expect(fix("Marisol said the build broke.", "and I said the build broke") == "Marisol said the build broke.")
     // An interjection without a mark after it is part of the sentence ("great news").
     #expect(fix("The deck shipped.", "great news the deck shipped") == "The deck shipped.")
+    // #208: a "like" with a pause or hesitation after it, or after another opener, is filler.
+    #expect(fix("The bus was late.", "Like, the bus was late.") == "The bus was late.")
+    #expect(fix("The bus was late.", "like um the bus was late") == "The bus was late.")
+    #expect(fix("The bus was late.", "so like the bus was late") == "So the bus was late.")
+    #expect(fix("Likewise the bus was late.", "likewise the bus was late") == "Likewise the bus was late.")
     // Not opening the transcript; a word only starting with an opener; empty output; a spoken cancel.
     #expect(fix("The review is on.", "the review is on so we're fine") == "The review is on.")
     #expect(fix("Sometimes it rains.", "sometimes it rains") == "Sometimes it rains.")

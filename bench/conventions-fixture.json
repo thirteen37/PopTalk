@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "since": "2026-12-09T00:00:00Z",
+  "rules": {
+    "time.ampm": { "pinned": "compact_lower", "forms": {} },
+    "unit.length": { "pinned": "compact", "forms": {} },
+    "unit.data": { "pinned": "compact", "forms": {} },
+    "unit.time": { "pinned": "compact", "forms": {} },
+    "money.cents": { "pinned": "whole", "forms": {} },
+    "percent": { "pinned": "sign", "forms": {} },
+    "date.ordinal": { "pinned": "ordinal", "forms": {} },
+    "spell.okay": { "pinned": "ok", "forms": {} },
+    "spell.alright": { "pinned": "alright", "forms": {} },
+    "spell.region": { "pinned": "uk", "forms": {} }
+  },
+  "words": {
+    "email": { "wrote": "e-mail", "pinned": "email", "forms": {} },
+    "setup": { "wrote": "set up", "pinned": "setup", "forms": {} },
+    "wifi": { "wrote": "wifi", "pinned": "Wi-Fi", "forms": {} },
+    "github": { "wrote": "Github", "pinned": "GitHub", "forms": {} }
+  }
+}

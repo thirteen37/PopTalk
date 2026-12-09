@@ -1,7 +1,6 @@
 import Foundation
 
-/// Which language-model provider and models the app uses, stored per provider in UserDefaults
-/// so switching providers never hands one provider another's model ids.
+/// Which MLX models the app uses (in-process MLX is the only language-model provider, #204), in UserDefaults.
 public enum ModelSettings {
     public static let e2b = "mlx-community/gemma-4-e2b-it-4bit"
     /// The E2B v7 fine-tune (#123; v6 from #103), the default for dictation and edits: a LoRA adapter applied unfused
@@ -60,12 +59,8 @@ public enum ModelSettings {
 
     public static let defaults: [String: String] = [
         "speechModel": bestOf,
-        "provider": "mlx",  // mlx | lmstudio | apple
-        "baseURL": "http://localhost:1234/v1",
         "mlxCleanupModel": fineTune,
         "mlxEditModel": fineTune,
-        "lmstudioCleanupModel": "google/gemma-4-e4b",
-        "lmstudioEditModel": "google/gemma-4-e4b",
     ]
 
     /// Set once E4B saved as #101's default has moved to the fine-tune, so an E4B picked later stays.
@@ -73,8 +68,8 @@ public enum ModelSettings {
     /// Fine-tunes no longer bundled (v2-v4 until #101, v6 until #123): they fall back to the default.
     static let oldFineTunes = ["v2", "v3", "v4", "v6"].map { "adapters/gemma-4-e2b-poptalk-\($0)" }
 
-    /// Before per-provider fields, `cleanupModel`/`editModel` held LM Studio ids: move them to the LM Studio fields.
-    /// #103: the fine-tune is the default again; old bundled fine-tunes fall back to it, and E4B (#101's default)
+    /// #204: MLX is the only provider; the LM Studio and Apple settings (`removedKeys`) go, so a saved LM Studio or
+    /// Apple provider runs the saved or default MLX models. #103: the fine-tune is the default again; old bundled fine-tunes fall back to it, and E4B (#101's default)
     /// moves to it once. #172: the hypothesis pick's toggle (`HypPick.Key.models`) became the `bestOf` speech model.
     public static func migrate(_ d: UserDefaults) {
         if !(d.string(forKey: HypPick.Key.models) ?? "").isEmpty { d.set(bestOf, forKey: "speechModel") }
@@ -85,13 +80,11 @@ public enum ModelSettings {
             d.removeObject(forKey: key)
         }
         d.set(true, forKey: movedToFineTune)
-        for (old, new) in [("cleanupModel", "lmstudioCleanupModel"), ("editModel", "lmstudioEditModel")] {
-            guard let v = d.string(forKey: old) else { continue }
-            // Unset (or the registered default): never overwrite an id saved in the new field.
-            if [nil, defaults[new]].contains(d.string(forKey: new)) { d.set(v, forKey: new) }
-            d.removeObject(forKey: old)
-        }
+        for key in removedKeys { d.removeObject(forKey: key) }
     }
+
+    /// The provider choice, LM Studio's server URL and model ids, and the model ids saved before per-provider fields.
+    static let removedKeys = ["provider", "baseURL", "lmstudioCleanupModel", "lmstudioEditModel", "cleanupModel", "editModel"]
 
     /// An MLX model id names a LoRA adapter when it is a directory holding an `adapter_config.json`, as
     /// `mlx_lm.lora` writes it; that file's `model` is the base it runs on. A relative id is looked up
@@ -109,14 +102,13 @@ public enum ModelSettings {
     }
 
     public struct Selection: Equatable, Sendable {
-        public var provider: String, cleanupModel: String, editModel: String
-        /// The format step's model (#170, MLX only), loaded beside the others: nil, the cleanup model.
+        public var cleanupModel: String, editModel: String
+        /// The format step's model (#170), loaded beside the others: nil, the cleanup model.
         public var formatModel: String?
         /// The format step's LoRA adapter (#170), swapped in on the cleanup model: nil, its LoRA layers off.
         public var formatAdapter: String?
         /// MLX models to load and keep warm, each once.
         public var mlxModels: [String] {
-            guard provider == "mlx" else { return [] }
             var ids: [String] = []
             for id in [cleanupModel, editModel, formatModel].compactMap({ $0 }) where !ids.contains(id) { ids.append(id) }
             return ids
@@ -128,12 +120,8 @@ public enum ModelSettings {
     public static let formatModelKey = "mlxFormatModel"
 
     public static func selection(_ d: UserDefaults) -> Selection {
-        let p = d.string(forKey: "provider") ?? "mlx"
-        guard p != "apple" else { return Selection(provider: p, cleanupModel: "apple", editModel: "apple") }
-        let prefix = p == "lmstudio" ? "lmstudio" : "mlx"
-        let format = p == "mlx" && AppFormat.enabled(d) ? d.string(forKey: formatModelKey) ?? formatFineTune : ""
-        return Selection(provider: prefix, cleanupModel: d.string(forKey: prefix + "CleanupModel") ?? "",
-                         editModel: d.string(forKey: prefix + "EditModel") ?? "",
+        let format = AppFormat.enabled(d) ? d.string(forKey: formatModelKey) ?? formatFineTune : ""
+        return Selection(cleanupModel: d.string(forKey: "mlxCleanupModel") ?? "", editModel: d.string(forKey: "mlxEditModel") ?? "",
                          formatModel: ["", formatFineTune].contains(format) ? nil : format,
                          formatAdapter: format == formatFineTune ? format : nil)
     }

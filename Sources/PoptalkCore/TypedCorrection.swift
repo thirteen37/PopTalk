@@ -79,20 +79,7 @@ public struct TypedCorrection: Equatable, Sendable {
         let old = Self.words(inserted).map { String(inserted[$0]) }
         let spanWords = Self.words(span)
         var new = spanWords.map { String(span[$0]) }
-        let diff = new.difference(from: old)
-        func offsets(_ cs: [CollectionDifference<String>.Change]) -> Set<Int> {
-            Set(cs.map { switch $0 { case .remove(let o, _, _), .insert(let o, _, _): o } })
-        }
-        let removed = offsets(diff.removals), added = offsets(diff.insertions)
-        var hunks: [(old: Range<Int>, new: Range<Int>)] = []
-        var (i, j) = (0, 0)
-        while i < old.count || j < new.count {
-            let (i0, j0) = (i, j)
-            while (i < old.count && removed.contains(i)) || (j < new.count && added.contains(j)) {
-                if i < old.count && removed.contains(i) { i += 1 } else { j += 1 }
-            }
-            if (i0, j0) != (i, j) { hunks.append((i0..<i, j0..<j)) } else { (i, j) = (i + 1, j + 1) }
-        }
+        var hunks = Self.hunks(old, new)
         // Typed before or after the dictation, not a change to it. Typing straight on after fixing its last words
         // shares their hunk: cut that after the first typed word ending the way the dictation ended (".", "!", "?").
         // ponytail: without such an ending, the typed-on text stays in; a missing last word put back is lost.
@@ -132,7 +119,7 @@ public struct TypedCorrection: Equatable, Sendable {
             let text = words.joined(separator: " ")
             let heard = c.old.map(Self.normalized).joined(separator: " ")
             let saved = known.first { $0.text.lowercased() == text.lowercased() }
-            guard !text.isEmpty, saved?.aliases.contains(where: { $0.lowercased() == heard }) != true,
+            guard !text.isEmpty, !Pipeline.isNumberPhrase(text), saved?.aliases.contains(where: { $0.lowercased() == heard }) != true,
                   words.contains(where: { w in !isWord(w) || w.contains(where: \.isNumber) || w.dropFirst().contains(where: \.isUppercase) })
             else { continue }
             return VocabTerm(text: text, aliases: [heard])
@@ -148,6 +135,34 @@ public struct TypedCorrection: Equatable, Sendable {
             changes.contains { Pipeline.count(t, in: $0.old.joined(separator: " ")) > Pipeline.count(t, in: $0.new.joined(separator: " ")) }
         }
     }
+
+    /// The runs of words that differ between `old` and `new`, in order: each a range of removed and of added words.
+    static func hunks(_ old: [String], _ new: [String]) -> [(old: Range<Int>, new: Range<Int>)] {
+        let diff = new.difference(from: old)
+        func offsets(_ cs: [CollectionDifference<String>.Change]) -> Set<Int> {
+            Set(cs.map { switch $0 { case .remove(let o, _, _), .insert(let o, _, _): o } })
+        }
+        let removed = offsets(diff.removals), added = offsets(diff.insertions)
+        var hunks: [(old: Range<Int>, new: Range<Int>)] = []
+        var (i, j) = (0, 0)
+        while i < old.count || j < new.count {
+            let (i0, j0) = (i, j)
+            while (i < old.count && removed.contains(i)) || (j < new.count && added.contains(j)) {
+                if i < old.count && removed.contains(i) { i += 1 } else { j += 1 }
+            }
+            if (i0, j0) != (i, j) { hunks.append((i0..<i, j0..<j)) } else { (i, j) = (i + 1, j + 1) }
+        }
+        return hunks
+    }
+
+    /// Words changed from `old` to `new` (#202): each differing run counts its longer side, as `changes` do.
+    public static func wordsChanged(from old: String, to new: String) -> Int {
+        let (o, n) = (words(old).map { String(old[$0]) }, words(new).map { String(new[$0]) })
+        return hunks(o, n).reduce(0) { $0 + max($1.old.count, $1.new.count) }
+    }
+
+    /// Words changed by this fix (#202): each change counts its longer side.
+    public var wordsChanged: Int { changes.reduce(0) { $0 + max($1.old.count, $1.new.count) } }
 
     static func words(_ s: String) -> [Range<String.Index>] {
         var out: [Range<String.Index>] = [], start: String.Index?

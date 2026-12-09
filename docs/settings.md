@@ -18,14 +18,14 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | --- | --- | --- |
 | Context sources | | Which [screen context](how-it-works.md#screen-context) sources are read: focused field text, nearby text, screen text (OCR), app and window title with the web domain, and boosting recognition with words on screen. A source off here stays off in every app. |
 | Remember screen terms that fix dictations | Off | [Learned screen terms](matching-terms.md#learned-screen-terms). Stored on this Mac only, never synced. Turning it off offers to forget them. |
+| Learn how I write from my typing | Off | [Writing conventions](how-it-works.md#writing-conventions): learns from what you type how you write times, units, spellings and some words, and writes dictations that way. Counts only, in `conventions.json` on this Mac, never synced. Asks before turning on; turning it off forgets what was learned and keeps your pins. **Conventions…** lists the rules and words with what was learned, a pin for each (Automatic, Never change, or a form), a forget button per row, Forget All (deletes the file), Show File in Finder, and your rules file (Open Rules File, Reload Rules; rules that fail their checks are listed with why). |
 | Usage history | Off | Opt-in local history, for training better models. Audio is optional. One button wipes it, on this Mac or, with history sync on, on all of them. |
 
 ## Models
 
 | Setting | Default | Options | What it does |
 | --- | --- | --- | --- |
-| Speech model | Best of v2, v3 and Ultra (MLX only) | Parakeet TDT v2, v3, Ultra, Bark 3.0 Clean, Phonon-2 | See [speech recognition](how-it-works.md#speech-recognition). |
-| Provider | MLX | MLX, LM Studio (with its server and models), Apple | See [language model](how-it-works.md#language-model). |
+| Speech model | Best of v2, v3 and Ultra | Parakeet TDT v2, v3, Ultra, Bark 3.0 Clean, Phonon-2 | See [speech recognition](how-it-works.md#speech-recognition). |
 | Cleanup level | Clean | Verbatim, Clean, Polished | See [cleanup level](how-it-works.md#cleanup-level). Greyed out unless the cleanup model was trained for levels. Each app profile can set its own. |
 | Format for the app | Off | | See [format for the app](how-it-works.md#format-for-the-app). |
 | Edit Styles… | | | Edits a style's prompt (Reset to Default puts the shipped one back) or adds a style. |
@@ -56,6 +56,8 @@ A profile for an app, a website, or an app and a website changes these for that 
 | Cleanup level | The app's or website's own [cleanup level](how-it-works.md#cleanup-level). |
 | Format | The app's [format style](how-it-works.md#format-for-the-app), in place of the automatic one. |
 | Terminal | Automatic (what PopTalk detects), On or Off. See [terminals](how-it-works.md#terminals). |
+| Learn and use writing conventions | On. Off: nothing typed in that app is learned from, and its dictations aren't rewritten, pins included. |
+| Learn writing conventions from typing here | Code editors only (app profiles): off by default, since what's typed there is mostly code. Terminals are never learned from. |
 
 ## Permissions
 
@@ -67,7 +69,32 @@ Your saved terms. Add, edit (double-click or the pencil) or delete them, each wi
 
 - PopTalk offers to remember a correction; it never saves one silently.
 - Imports from FluidVoice.
+- Each term shows its Uses (how many times PopTalk wrote it, since Stats were last reset) and when it was Last used. A use counts when the inserted text spells the term more often than the speech recognizer heard it, and is taken back if you undo the dictation or type or say over the term.
 - Below, "Learned from screen" lists [remembered screen terms](matching-terms.md#learned-screen-terms), up to 200, newest first: move one to your vocabulary, delete it, or forget all.
+
+## Stats
+
+How PopTalk has been doing on this Mac, as counts only (#202). Counted whether or not usage history is on; on first launch of the version that added it, it starts from this Mac's history, if any.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/settings-stats-dark.png">
+  <img src="images/settings-stats-light.png" width="580" alt="The Stats tab, with sample numbers: five figures across the top, a bar chart of words a day, and Corrections and Vocabulary side by side.">
+</picture>
+
+| Figure | What it counts |
+| --- | --- |
+| Words dictated | Words in what dictations inserted, with the average per day you dictated. |
+| Dictations | Inserts with nothing selected, with the average words in each. |
+| Active days | Days with a dictation, of the days since the start date. |
+| Kept as dictated | Dictations that nobody undid, fixed by voice, said again or fixed by typing while PopTalk was watching. |
+| Words changed | Words changed afterwards by typing or by a voice correction, per 100 words dictated. Undone and redictated takes aren't counted here. Not a word error rate. |
+| Usage history | Words or dictations a day, over 7 days, 30 days or all; hover a bar for the day's count. |
+| Corrections | Dictations fixed, and how: undone, fixed by voice, said again, fixed by typing. One dictation can be in two rows. Below, voice edits of text PopTalk didn't just insert. |
+| Vocabulary | Saved terms used at least once; vocabulary offers accepted of those shown, and how many accepted terms were used since; screen terms learned and later reused. |
+
+PopTalk sees a fix made soon after a dictation in the same field. Later fixes, ⌘Z pressed by hand, and fixes in terminals aren't counted, so the kept rate reads high; an undo to reword counts as a fix, so it can also read low.
+
+**Reset Stats…** asks first, then starts every count again from zero today. History, vocabulary and learned terms stay, and each term keeps its last-used date. Counts are per day in `stats.json` next to `vocabulary.json`: integers, dates and saved-term keys, never dictated or screen text. They stay on this Mac.
 
 ## Sync
 
@@ -77,6 +104,8 @@ iCloud Drive sync. Each toggle is off by default, and turning one off offers to 
 | --- | --- | --- |
 | Saved vocabulary | `PopTalk/vocabulary`, one file per Mac | Each file holds the latest change per term, and the newest change wins, so a delete on one Mac sticks. |
 | Usage history, when it's on | `PopTalk/history`, audio excluded | Merges your Macs' history. |
+
+PopTalk doesn't encrypt these files itself. They're end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud); without it, Apple holds the keys. On this Mac, FileVault protects them against a stolen disk, but other apps running as you can read them (#201).
 
 ## For A/B runs
 

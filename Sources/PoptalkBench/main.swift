@@ -6,10 +6,10 @@ import PoptalkMLX
 import PoptalkSpeech
 
 // PoptalkBench: scores Pipeline (cleanup + edits) against bench/cases.jsonl, from the repo root.
-//   swift run PoptalkBench [--provider lmstudio|apple|apple-pcc|mlx] [--apple-variant core3|coreAdvanced3]
-//     [--base-url URL] [--cleanup-model ID] [--edit-model ID] [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
+//   swift run PoptalkBench [--provider mlx|raw] [--cleanup-model ID (default: the E2B fine-tune)] [--edit-model ID]
+//     [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
 //     [--speech-model best|v2|v3|ultra|bark3|bark3Clean|phonon2|apple (default: the app's, best: v2 picked among v2,
-//       v3 and Ultra as the app does, #172, v2 alone without mlx or with --hold; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
+//       v3 and Ultra as the app does, #172, v2 alone with raw or --hold; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
 //     [--dictation-prompt-file F] [--edit-prompt-file F]   (#74: replace the system prompts for this run)
 //     [--oracle-terms]   (#75: recase on-screen mustContain terms in the transcript before the LLM; a ceiling)
 //     [--recase-terms on|off]   (#75: force the label-free screen-term recaser on or off; default: per model)
@@ -30,7 +30,7 @@ import PoptalkSpeech
 //       timings. Runs the hold's prefill first, as the app does. Result files get a -pick suffix and each run's speech.pick.)
 //   PoptalkBench --pick-selfcheck [--cleanup-model ID]   (#164: on invented text, pick scores from the stored prefix equal
 //     those with the prompt cache off, and the well-formed sentence scores highest; prints the scores and milliseconds)
-// --provider raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
+// --provider: mlx (default; in-process MLX, the only language-model provider since #204) or raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
 // Cases with `speak` or `audio` (`--filter 's-*'`) run end to end: Parakeet → CTC boosting from the
 // case's context → Pipeline. `speak` audio is cached in bench/audio-cache/.
 //     [--confidences]   (#164: each run's speech also gets audioSeconds, the recognizer's confidence, the raw text's tokens
@@ -335,6 +335,87 @@ if let path = opt("--term-shortlist") {
     exit(0)
 }
 
+let isoDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+
+/// #206: `--lexicon FILE`, history JSONL (scripts/replay.zsh joins the history files into one): its lines in time order,
+/// fed to a `HistoryLexicon` up to each replayed dictation's time, so each sees the lexicon it would have had.
+final class LexiconFeed {
+    let lexicon = HistoryLexicon()
+    private let lines: [(at: Date, line: Data)]
+    private var next = 0
+
+    init(_ path: String) {
+        struct At: Decodable { var at: Date }
+        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        lines = text.split(separator: "\n").compactMap { l in
+            let d = Data(l.utf8)
+            return (try? isoDecoder.decode(At.self, from: d)).map { ($0.at, d) }
+        }.sorted { $0.at < $1.at }
+    }
+
+    /// The lexicon as of `at` (lines strictly before it), ranked at that time.
+    func terms(before at: Date) -> [LexiconTerm] {
+        while next < lines.count, lines[next].at < at { lexicon.add(lines[next].line); next += 1 }
+        return lexicon.terms(at: at)
+    }
+}
+
+// #206: what the history lexicon adds per replayed dictation, with no model, each dictation seeing the lexicon of the
+// history before it. Prints counts only (scripts/replay.zsh --lexicon-count).
+// - Prompt terms (`Pipeline.lexiconPicks`) per `minScore`, on the unflagged dictations: dictations given any, terms per
+//   dictation, and terms the inserted text doesn't have ("absent": there a listed term could only swap). Then recall,
+//   over every dictation: "wanted", a lexicon term its typed fix or redictation has and its inserted text doesn't, and
+//   "hit", dictations where a wanted term was listed. ms: the pick's own time.
+//   PoptalkBench --lexicon-count in.jsonl --lexicon history.jsonl
+if let path = opt("--lexicon-count") {
+    struct Row: Decodable { var id, transcript: String; var vocabulary: [String]; var at: Date?; var text: String? }
+    struct Line: Decodable { var type: String; var id: String; var at: Date; var by, text: String? }
+    guard let lexPath = opt("--lexicon"), let text = try? String(contentsOfFile: path, encoding: .utf8),
+          let history = try? String(contentsOfFile: lexPath, encoding: .utf8) else {
+        fail("usage: PoptalkBench --lexicon-count in.jsonl --lexicon history.jsonl")
+    }
+    // What each dictation was fixed to: its latest typed fix, or the text of the take that said it again.
+    var inserted: [String: String] = [:], fixed: [String: (at: Date, text: String)] = [:], again: [String: String] = [:]
+    for l in history.split(separator: "\n") {
+        guard let e = try? isoDecoder.decode(Line.self, from: Data(l.utf8)) else { continue }
+        switch e.type {
+        case "request": inserted[e.id] = e.text
+        case "typedCorrection": if let t = e.text, fixed[e.id].map({ $0.at <= e.at }) ?? true { fixed[e.id] = (e.at, t) }
+        case "redictation": if let by = e.by { again[e.id] = by }
+        default: break
+        }
+    }
+    func has(_ text: String, _ terms: [String]) -> Set<String> { Set(Pipeline.termsWritten(from: "", to: text, terms: terms, saved: [])) }
+    let feed = LexiconFeed(lexPath)
+    let mins = [0.75, 0.8, 0.85, 0.9, 1.0]
+    struct Seen { var id: String; var size: Int; var picks, absent: [Int]; var wanted: Bool; var hit: [Bool]; var ms: Double }
+    var seen: [Seen] = []
+    for l in text.split(separator: "\n") {
+        guard let r = try? isoDecoder.decode(Row.self, from: Data(l.utf8)), let at = r.at else { continue }
+        let lex = feed.terms(before: at).map(\.text), said = Pipeline.stripHesitations(r.transcript)
+        let out = r.text ?? ""
+        let fix = [fixed[r.id]?.text, again[r.id].flatMap { inserted[$0] }].compactMap { $0 }.joined(separator: "\n")
+        let wanted = has(fix, lex).subtracting(has(out, lex))
+        let start = Date()
+        let picks = mins.map { Pipeline.lexiconPicks(said, lexicon: lex, saved: r.vocabulary, minScore: $0) }
+        let ms = Date().timeIntervalSince(start) * 1000 / Double(mins.count)
+        seen.append(Seen(id: r.id, size: lex.count, picks: picks.map(\.count), absent: picks.map { p in p.count - has(out, p).count },
+                         wanted: !wanted.isEmpty, hit: picks.map { !wanted.isDisjoint(with: $0) }, ms: ms))
+    }
+    _ = feed.terms(before: .distantFuture)  // every later undo and fix, to split off the flagged dictations
+    let clean = seen.filter { !(UUID(uuidString: $0.id).map(feed.lexicon.flagged) ?? false) }
+    func pct<T: Comparable>(_ xs: [T], _ p: Double) -> T? { let s = xs.sorted(); return s.isEmpty ? nil : s[max(0, Int((Double(s.count) * p).rounded(.up)) - 1)] }
+    func mean(_ xs: [Int]) -> String { String(format: "%.2f", xs.isEmpty ? 0 : Double(xs.reduce(0, +)) / Double(xs.count)) }
+    print("dictations \(seen.count), unflagged \(clean.count); lexicon terms p50 \(pct(seen.map(\.size), 0.5) ?? 0), p90 \(pct(seen.map(\.size), 0.9) ?? 0)")
+    print(["min-score", "given", "terms/dict", "p90", "absent/dict", "wanted", "hit"].joined(separator: "\t"))
+    for (k, m) in mins.enumerated() {
+        print([String(m), "\(clean.count { $0.picks[k] > 0 })", mean(clean.map { $0.picks[k] }), "\(pct(clean.map { $0.picks[k] }, 0.9) ?? 0)",
+               mean(clean.map { $0.absent[k] }), "\(seen.count(where: \.wanted))", "\(seen.count { $0.hit[k] })"].joined(separator: "\t"))
+    }
+    print(String(format: "pick ms p50 %.1f, p90 %.1f", pct(seen.map(\.ms), 0.5) ?? 0, pct(seen.map(\.ms), 0.9) ?? 0))
+    exit(0)
+}
+
 // #179: screen terms per history press, as the app extracts them, and what extra terms could change. Each line of FILE:
 // {id, app, window, ax, ocr, vocabulary?, raw?, transcript?, terms?}. Prints {id, screen: `boostTerms(saved: [])` texts
 // over that context, cursor at the end}. With `terms` it adds `swaps`: those `applyBoosts` would let replace words of
@@ -558,9 +639,10 @@ for (flag, key) in [("--dictation-prompt-file", "dictationPrompt"), ("--edit-pro
 
 /// `--pick` (#164): the extra speech models, the margin in nats and the scorer, for the bench and `--replay --from-audio`.
 let speechSetting = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
-// #172: Best-of (the default) is v2 alone without MLX (the replay always has it) or with --hold, as in the app.
-let speechRecognizers = HypPick.recognizers(speechSetting, provider: args.contains("--replay") ? "mlx" : args.contains("--hold") ? "hold"
-                                            : opt("--provider") ?? "lmstudio") { _ in true }
+// #172: Best-of (the default) is v2 alone with --provider raw (no model to pick with; the replay always has one) or with --hold.
+let picksSpeech = args.contains("--replay") || (opt("--provider") != "raw" && !args.contains("--hold"))
+let bestOfRecognizers = HypPick.recognizers(speechSetting) { _ in true }
+let speechRecognizers = picksSpeech ? bestOfRecognizers : [bestOfRecognizers[0]]
 let pickSpeechModel = speechRecognizers[0]
 /// Best-of without --pick picks as the app does: its recognizers, the base scorer and margin 1.
 let appPick = speechRecognizers.count > 1 && opt("--pick") == nil
@@ -826,6 +908,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
 // History replay: runs dictation requests through Pipeline with an MLX cleanup model, as the app would.
 //   PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID [--cleanup-timeout S]   (S: the base deadline, app default 4)
 //     [--dictation-prompt-file F] [--guards -name,…]   (scripts/replay.zsh: the ship check)
+//     [--lexicon history.jsonl]   (#206: the history lexicon, as of each row's `at`, as the app has it; out also gets
+//       lexicon, the terms the prompt listed)
 //     [--skip-gate on]   (#122: the skip gate on; out also gets skippedLLM, gateStop? and gateSeconds?)
 //     [--format on [--format-model base-e2b|base-e4b | --format-adapter DIR]]   (#170: "Format for the app" on, as the app
 //       by default (the format fine-tune) or with that format model: each row gets the automatic style of its
@@ -839,12 +923,14 @@ if let i = args.firstIndex(of: "--replay-edits") {
 //       pickSeconds; `seconds` is then all of it. scripts/replay-audio.zsh runs it; out belongs in the history folder.)
 //       [--skip-silent off]   (#167: the app's silence check, on by default: a recording the VAD finds silent is an empty
 //       transcript, without the recognizers; out also gets vadSkipped. POPTALK_SKIP_SILENT=0 does the same, for the script.)
+//     [--conventions FILE]   (#199: the writing-conventions postpass on every dictation, with FILE's pins (and learned
+//       counts, as if learning were on) over the bundled rules; `fired` then lists "conventions" where it rewrote.)
 // `fired` (#182): the names of the `Pipeline.rules` that changed or decided something (`PipelineResult.trace`).
 // in: {id, transcript, app, window, ax, ocr, vocabulary: [String]} per line; out: {id, label, output, reply?, user?, rejectedBy?, repaired, seconds}
 // (`repaired`: the names of the repairs that changed the reply, #117).
 // Prints counts only: the inputs and outputs are history content and stay in the files.
 if let i = args.firstIndex(of: "--replay") {
-    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]?; var bundleID: String? }
+    struct In: Decodable { var id, transcript, app, window, ax, ocr: String; var vocabulary: [String]; var audio: String?; var boost: [String]?; var bundleID: String?; var at: Date? }
     struct Out: Encodable {
         var id, label, output: String; var reply, user, rejectedBy: String?; var repaired: [String]; var seconds: Double
         var skippedLLM: Bool?, gateStop: String?, gateSeconds: Double?
@@ -855,11 +941,18 @@ if let i = args.firstIndex(of: "--replay") {
         var format: String?, formatCalled: Bool?, formatPassed: Bool?, formatSeconds: Double?
         var fired: [String]?
         var cues: String?
+        var lexicon: [String]?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
     guard ["on", "shadow", "off"].contains(fidelity) else { fail("--fidelity takes on, shadow or off") }
     guard i + 2 < args.count, let model = opt("--cleanup-model") else { fail("usage: PoptalkBench --replay in.jsonl out.jsonl --cleanup-model ID") }
+    // #199: a conventions.json fixture (pins, or learned counts) and the bundled rules: the postpass on every dictation.
+    let conventions: ConventionSet? = opt("--conventions").map { path in
+        guard FileManager.default.fileExists(atPath: path) else { fail("no conventions file at \(path)") }
+        return ConventionStore(url: URL(fileURLWithPath: path)).conventions(ConventionRuleSet.load(), learning: true)
+    }
+    if let conventions { print("conventions: \(conventions.rules.count) rules, \(conventions.words.count) word pairs") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
         let complete = try await MLXProvider.make(preload: [model] + (formatOn ? [formatModel].compactMap { $0 } : [])).0
@@ -875,8 +968,11 @@ if let i = args.firstIndex(of: "--replay") {
         FileManager.default.createFile(atPath: args[i + 2], contents: nil, attributes: [.posixPermissions: 0o600])
         let out = try FileHandle(forWritingTo: URL(fileURLWithPath: args[i + 2]))
         let start = Date(), saved = VocabularyStore()
+        let feed = opt("--lexicon").map(LexiconFeed.init)
         for (n, line) in lines.enumerated() {
-            let r = try JSONDecoder().decode(In.self, from: Data(line.utf8))
+            let r = try isoDecoder.decode(In.self, from: Data(line.utf8))
+            // #206: the history lexicon as of this dictation, picked from as in the app.
+            let lex = feed.flatMap { f in r.at.map { f.terms(before: $0) } } ?? []
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-replay-\(UUID())")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let store = VocabularyStore(url: dir.appendingPathComponent("v.json"))
@@ -887,7 +983,8 @@ if let i = args.firstIndex(of: "--replay") {
             features.guardsOff = guardsOff
             features.skipGate = opt("--skip-gate") == "on"
             (features.fidelityShadow, features.fidelityProbe) = (fidelity == "shadow", fidelity == "on")
-            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, cleanupModel: model, editModel: model,
+            var p = Pipeline(complete: calls.wrap(complete), vocabulary: store, lexicon: lex.map(\.text),
+                             cleanupModel: model, editModel: model,
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
             if formatOn { (p.formatComplete, p.formatModel) = (formatCall, formatModel) }
@@ -923,6 +1020,7 @@ if let i = args.firstIndex(of: "--replay") {
             }
             let pipelineStart = Date()
             var request = Request(transcript: transcript, selection: nil, context: context)
+            request.conventions = conventions
             if formatOn {
                 request.format = AppFormatStyle.find(AppFormat.automatic(bundleID: r.bundleID, host: nil, terminal: Terminal.contains(r.bundleID)),
                                                   in: AppFormatStyle.builtIn)
@@ -946,7 +1044,7 @@ if let i = args.firstIndex(of: "--replay") {
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
                         fired: res.trace.filter { $0.fired || $0.name == "cancelShadow" }.map { $0.name == "cancelShadow" ? "cancelShadow:" + ($0.note ?? "") : $0.name },
-                        cues: res.trace.first { $0.name == "commandCue" }?.note)
+                        cues: res.trace.first { $0.name == "commandCue" }?.note, lexicon: feed == nil ? nil : res.lexicon)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }
@@ -957,13 +1055,11 @@ if let i = args.firstIndex(of: "--replay") {
     exit(0)
 }
 
-let provider = opt("--provider") ?? "lmstudio"
-let baseURL = URL(string: opt("--base-url") ?? "http://localhost:1234/v1")!
-let cleanupModel = opt("--cleanup-model") ?? "google/gemma-4-e4b"
+let provider = opt("--provider") ?? "mlx"
+guard ["mlx", "raw"].contains(provider) else { fail("--provider takes mlx or raw: MLX is the only language-model provider (#204)") }
+let cleanupModel = opt("--cleanup-model") ?? ModelSettings.fineTune
 let editModel = opt("--edit-model") ?? cleanupModel
 let runs = Int(opt("--runs") ?? "3") ?? 3
-let appleVariant = opt("--apple-variant")
-if provider == "apple", appleVariant == nil { fail("--provider apple needs --apple-variant core3|coreAdvanced3") }
 
 let cases: [BenchCase]
 do {
@@ -975,10 +1071,9 @@ guard !cases.isEmpty else { fail("no cases match") }
 var meta: [String: String]
 let complete: Pipeline.Complete
 do {
-    // mlx: cleanup/edit models are Hugging Face ids or local MLX directories, loaded in-process.
+    // mlx: cleanup/edit models are Hugging Face ids, local MLX directories or LoRA adapter directories, loaded in-process.
     (complete, meta) = provider == "raw" ? ({ _, _, _, _ in throw LLMError(description: "raw: no LLM") }, [:])
-        : provider == "mlx" ? try await MLXProvider.make(preload: [cleanupModel, editModel] + (opt("--format") == "on" ? [formatModel].compactMap { $0 } : []))
-        : try Providers.make(provider, baseURL: baseURL, appleVariant: appleVariant)
+        : try await MLXProvider.make(preload: [cleanupModel, editModel] + (opt("--format") == "on" ? [formatModel].compactMap { $0 } : []))
 } catch { fail(error) }
 meta["provider"] = provider
 meta["runs"] = "\(runs)"
@@ -1009,16 +1104,6 @@ sysctlbyname("hw.model", nil, &size, nil, 0)
 var hw = [UInt8](repeating: 0, count: size)
 sysctlbyname("hw.model", &hw, &size, nil, 0)
 meta["hwModel"] = String(decoding: hw.prefix { $0 != 0 }, as: UTF8.self)
-if provider == "lmstudio" {
-    meta["cleanupModel"] = cleanupModel
-    meta["editModel"] = editModel
-    // LM Studio's native REST API reports the quantization of the loaded model.
-    let info = baseURL.deletingLastPathComponent().appendingPathComponent("api/v0/models/\(cleanupModel)")
-    if let (data, _) = try? await URLSession.shared.data(from: info),
-       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        meta["quantization"] = json["quantization"] as? String
-    }
-}
 
 let audioCases = cases.filter(\.hasAudio)
 let boostOn = (opt("--boost") ?? "on") != "off"
@@ -1059,7 +1144,7 @@ if !audioCases.isEmpty {
         meta["speechFootprintMB"] = "\(MLXProvider.footprintMB() - before)"
     } catch { fail(error) }
     if !pickModels.isEmpty {
-        guard provider == "mlx", !args.contains("--hold") else { fail("--pick needs --provider mlx and no --hold") }
+        guard provider == "mlx", !args.contains("--hold") else { fail("--pick needs the mlx provider and no --hold") }
         meta.merge(["pick": pickModels.joined(separator: ","), "pickMargin": "\(pickMargin)", "pickScorer": pickBase ? "base" : "adapter",
                     "pickAsr": pickConcurrent ? "concurrent" : "sequential"]) { $1 }
     }
@@ -1077,14 +1162,14 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
     return p
 }
 
-// Warm up (model load, caches), then time a trivial request: a slow one means the server is busy,
-// e.g. with orphaned generations from an earlier timed-out client (#4), and timings would be skewed.
+// Warm up (model load, caches), then time a trivial request: a slow one means the GPU is busy with other work,
+// and timings would be skewed.
 _ = await pipeline(nil, cases[0].vocabulary).run(cases[0].request)
 let probeStart = Date()
 _ = try? await complete(cleanupModel, [ChatMessage(role: "user", content: "Reply with: ok")], false, 30)
 let probe = Date().timeIntervalSince(probeStart)
-// ponytail: a fixed 2 s threshold; LM Studio exposes no "busy" endpoint to ask directly.
-if probe > 2 { print(String(format: "warning: idle probe took %.1fs; the server may be busy, timings will be noisy", probe)) }
+// ponytail: a fixed 2 s threshold.
+if probe > 2 { print(String(format: "warning: idle probe took %.1fs; the GPU may be busy, timings will be noisy", probe)) }
 
 let hold = args.contains("--hold")
 /// --hold: speculative runs per dictation, preview seconds (tick → cleaned result), and per release whether the
@@ -1211,7 +1296,7 @@ if skipGate {
         + skipped.map { "\($0.id)\($0.runs.allSatisfy(\.passed) ? "" : " ✗")" }.joined(separator: ", "))
 }
 
-let model = (provider == "lmstudio" || provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : appleVariant ?? "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
+let model = (provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
     + (guardsOff.isEmpty ? "" : guardsOff.isSuperset(of: guardGroups["repairs"]! + guardGroups["rejects"]!) ? "-model" : "-guards")
     + (levels ? "-levels" : "") + (formatOn ? "-format" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
 // Real-voice results hold what the user said, ad-libs included: gitignored, commit counts only (#99).
