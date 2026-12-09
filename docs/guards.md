@@ -294,8 +294,9 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |
 | `asksToInsert` | An insert the instruction didn't ask for becomes a replace | |
 | `blankReplacement` | A blank replacement does nothing | |
-| `spliceChange` | Puts a "change X to Y" reply into the selection: every whole-word X replaced, the rest kept. A change that names no word there, or changes nothing, says so. | #155, #176 |
+| `spliceChange` | Puts a "change X to Y" reply into the selection: every whole-word X replaced, the rest kept. A change that names no word there, or changes nothing, says so. A Y spelled out ("to K A F K A") goes in place of X as the word, cased as `spelledWord` cases it ("Kafka"), whatever the reply did. | #155, #176, #188 |
 | `doublesSelection` | A reply that is the selection plus a near-copy of it does nothing | #163 |
+| `echoesInstruction` | A reply that is the instruction word for word ("Remove roughly" over a passage) does nothing. Only when `editIntent` reads an instruction, the selection lacks its first word and has another of 4+ letters, so new text that opens with an edit verb still goes in. | #188 |
 | `bareReplace` | A bare correction (one or two words, or "it should be …") that the model answered as a `replace` made mostly of the utterance's own words: goes in place of the run that sounds like it, as `bareCorrection` does (0.95, 0.2 lead). With no such run, the model's replace stands. | #185 |
 | `insertDedupe` | An insert that repeats the selection has it removed | |
 
@@ -310,7 +311,7 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
 | The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
-| The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `bareReplace`, `insertDedupe` |
+| The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe` |
 | Shadow records and tags | `commandCue`, `commandTags`, `cancelShadow`, `targetShadow` |
 
 - `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text.

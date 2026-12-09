@@ -357,6 +357,10 @@ public struct Pipeline: Sendable {
             guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
+            mark("echoesInstruction", Self.echoesInstruction(text, utterance: transcript, selection: selection))
+            guard !Self.echoesInstruction(text, utterance: transcript, selection: selection) else {
+                return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
+            }
             edit.text = action == .correct ? Self.bareCorrection(text, utterance: transcript, selection: selection) ?? text : text
             // #185: a bare correction the model called `replace`.
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: transcript, selection: selection) : nil
@@ -577,6 +581,12 @@ extension Pipeline {
     /// selection if that shows up.
     static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
         guard let said = changeParts(utterance) else { return reply }
+        // #188: a Y spelled out ("to K A F K A", "all caps S Q L") is the word, cased as `spelledWord` cases it, in
+        // place of X whatever the reply did with it.
+        let letters = SpeechMetrics.words(said.y)
+        if letters.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
+           let word = spelledWord(said.y, selection: letters.filter { $0.count == 1 }.joined()),
+           let spliced = replacingWord(said.x, with: word, in: selection) { return spliced }
         // A change-shaped reply is an echo if its X is the utterance's, or it's mostly the utterance's words (reworded).
         let echo = changeParts(reply).map { r in
             let words = SpeechMetrics.words(reply)
@@ -603,6 +613,18 @@ extension Pipeline {
         let rest = out[..<i] + out[(i + sel.count)...]
         let (shown, left) = (Set(sel), Set(rest))
         return 10 * rest.count(where: shown.contains) > 7 * rest.count && 10 * shown.count(where: left.contains) > 7 * shown.count
+    }
+
+    /// #188: the reply is the instruction itself, word for word ("Remove roughly" over a passage), so the edit
+    /// wasn't done. Only for an utterance `editIntent` reads as an instruction whose first word (the edit verb, or
+    /// "please") the selection lacks and that names a word of 4+ letters the selection has: new text that opens
+    /// with an edit verb names nothing there, and a re-dictation of the selection has its first word.
+    /// ponytail: a word match; an echo reworded or with a word added passes. Score similarity if history shows those.
+    static func echoesInstruction(_ reply: String, utterance: String, selection: String) -> Bool {
+        let said = SpeechMetrics.words(utterance), shown = Set(SpeechMetrics.words(selection))
+        guard SpeechMetrics.words(reply) == said, let first = said.first, !shown.contains(first),
+              editIntent(utterance) == .instruction else { return false }
+        return said.dropFirst().contains { $0.count > 3 && shown.contains($0) }
     }
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers
