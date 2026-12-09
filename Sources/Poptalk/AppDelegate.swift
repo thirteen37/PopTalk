@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
+    /// The Stats tab's counts (#202), kept with history on or off; counts and saved-term keys only.
+    let stats = UsageStatsStore()
     private let recorder = AudioRecorder()
     let status = StatusModel()
     private var transcriber: Transcriber? { didSet { syncSpeech() } }
@@ -53,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
         if ContextSources(.standard).ocr { ScreenContext.prewarmOCR() }
         history.checkSync()  // honors another Mac's "wipe all Macs"
+        if stats.needsSeed {  // #202: once, from this Mac's history, if any
+            let (stats, history, saved) = (stats, history, store.terms.map(\.text))
+            Task.detached(priority: .utility) { stats.seed { UsageStats.seed(history.ownRecords(), saved: saved, now: Date()) } }
+        }
         syncVocabulary()
         if !AXIsProcessTrusted() {
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -462,8 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         let id = UUID()
-        // Before apply, which moves lastInsert to this request.
-        let focused = history.isEnabled && cleanup == nil ? TextIO.focusedElement() : nil
+        // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
+        let focused = cleanup == nil ? TextIO.focusedElement() : nil
         let corrects = focused.flatMap { lastInsert?.corrected(by: request.selection, in: $0) }
         // The previous take, or one undone since (#95): an undo clears lastInsert. Never both.
         let repeats = focused.flatMap { f in (lastInsert ?? undone)?.redictated(raw: raw, selection: request.selection, in: f) }
@@ -489,16 +495,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         Timing.mark("release: applied", since: t0)
         let system = Timing.summary(system, since: t0)
-        guard history.isEnabled else { return }
-        let audio = samples != nil && UserDefaults.standard.bool(forKey: "historyAudio") ? "\(id).m4a" : nil
-        if let audio, let samples { history.saveFile(audio) { try AudioRecorder.write(samples, to: $0) } }
         let call = calls.call
         var entry = HistoryRequest(
             id: id, at: started, app: app?.localizedName ?? request.context.appName, bundleID: app?.bundleIdentifier,
             rawTranscript: raw, transcript: request.transcript, boost: boost, selection: request.selection,
             provider: "mlx", model: call?.model, messages: call?.messages, reply: call?.reply,
             outcome: result.outcome, vocabularyOffer: result.vocabularyOffer?.text, remembered: result.remembered?.text,
-            latency: Date().timeIntervalSince(started), audio: audio)
+            latency: Date().timeIntervalSince(started))
         entry.outcome = shown
         entry.system = system
         entry.speechModel = transcriberModel
@@ -509,6 +512,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         entry.trace = (pick.map { [$0] } ?? []) + result.trace
         (entry.kind, entry.promptTokens, entry.sharedPrefix) = (call?.kind, call?.promptTokens, call?.sharedPrefix)
+        // #202: as `UsageStats.seed` counts the history entry; a raw insert's cleanup isn't a new dictation.
+        if cleanup == nil {
+            let (applied, saved) = (lastInsert?.requestID == id, store.terms.map(\.text))
+            stats.update { [entry] in $0.request(entry, applied: applied, correcting: corrects, repeating: repeats, saved: saved) }
+        }
+        guard history.isEnabled else { return }
+        if samples != nil, UserDefaults.standard.bool(forKey: "historyAudio") { entry.audio = "\(id).m4a" }
+        if let audio = entry.audio, let samples { history.saveFile(audio) { try AudioRecorder.write(samples, to: $0) } }
         history.append(entry)
         if let corrects { history.append(HistoryEvent(.correction, id: corrects, by: id)) }
         if let repeats { history.append(HistoryEvent(.redictation, id: repeats, by: id)) }
@@ -546,7 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               await replaceLast(last, with: raw.prefix + s, raw: true)
         else { overlay.showError(failed); return failed }
         let field = TextIO.focusedElement() ?? last.target
-        var now = LastInsert(target: field, text: s, requestID: history.isEnabled ? id : nil,
+        var now = LastInsert(target: field, text: s, requestID: id,
                              prefix: raw.prefix, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }  // for a tap-then-hold edit (#110)
         now.written = written(raw, result, inserted: s)
@@ -578,7 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let gone = last.unlearned(by: text)
         if !gone.isEmpty { Timing.log.info("edit: forgot \(self.learned.forget(gone)) learned terms") }
         let field = TextIO.focusedElement() ?? last.target
-        var now = LastInsert(target: field, text: text, requestID: history.isEnabled ? id : nil, prefix: last.prefix,
+        var now = LastInsert(target: field, text: text, requestID: id, prefix: last.prefix,
                              terminal: terminal, axUndo: axUndo)
         now.written = last.written  // for a further edit
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
@@ -692,6 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         undone = inserted
         undone?.deletedAt = Date()
         Timing.log.info("undo: forgot \(self.learned.forget(unlearn)) learned terms")
+        stats.update { $0.undone(id) }
         history.append(HistoryEvent(.undo, id: id))
         return true
     }
@@ -887,13 +899,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             offer: { [weak self] term in
                 guard let self, !busy, !recording else { return }
+                stats.update { $0.offerShown(at: Date()) }
                 overlay.showTypedOffer(term) { [weak self] in
-                    do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary") }
+                    do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary"); return }
+                    self?.stats.update { $0.offerAccepted(term.text, at: Date()) }
+                    if let id { self?.history.append(HistoryEvent(.vocabularyAccepted, id: id, text: term.text)) }  // #202
                 }
             },
             done: { [weak self] fix in
                 guard let self else { return }
-                if let id { history.append(HistoryEvent(.typedCorrection, id: id, text: fix.text)) }
+                if let id {
+                    stats.update { $0.typedFix(id, fix) }
+                    history.append(HistoryEvent(.typedCorrection, id: id, text: fix.text))
+                }
                 let reverted = fix.reverted(written)
                 if !reverted.isEmpty { Timing.log.info("typed fix: forgot \(self.learned.forget(reverted)) learned terms") }
             },
@@ -910,10 +928,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// #87: remembers the screen terms a dictation wrote (`Pipeline.termsToLearn`). Undo forgets them again.
-    private func learn(_ raw: RawInsert, _ result: PipelineResult, inserted: String) {
+    /// Stats (#202) count the new terms and the ones already on the list, for request `id`.
+    private func learn(_ raw: RawInsert, _ result: PipelineResult, inserted: String, id: UUID) {
         guard let (fromBoost, fromCasing) = Pipeline.termsToLearn(raw, recased: result.recased, inserted: inserted,
                                                                   saved: store.terms.map(\.text)) else { return }
-        let size = learned.record(fromBoost + fromCasing)
+        let known = Set(learned.terms().map { $0.text.lowercased() })
+        let wrote = fromBoost + fromCasing
+        var seen = Set<String>()
+        let terms = wrote.filter { seen.insert($0.lowercased()).inserted }  // once each, as `record` counts them
+        stats.update { $0.learned(id, at: Date(), added: terms.filter { !known.contains($0.lowercased()) },
+                                  reused: terms.filter { known.contains($0.lowercased()) }) }
+        let size = learned.record(wrote)
         Timing.log.info("learned: \(fromBoost.count) from boost, \(fromCasing.count) from casing, list \(size)")
     }
 
@@ -960,7 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let wrote: [String] = if case .insert = result.outcome { written(raw, result, inserted: text) } else { [] }
         lastInsert = pasted ? field.map {
-            var last = LastInsert(target: $0, text: text, requestID: history.isEnabled ? id : nil, reprocess: reprocess,
+            var last = LastInsert(target: $0, text: text, requestID: id, reprocess: reprocess,
                                   prefix: space, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
             last.written = wrote
             // After the paste: the text a tap-then-hold edit (#110) must find unchanged.
@@ -970,7 +995,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .insert = result.outcome, let field, let last = lastInsert {
             watchTyping(field, pasted: space + text, transcript: raw.request.transcript, id: last.requestID, written: wrote)
         }
-        if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text) }
+        if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text, id: id) }
         // No confirmed paste: ⌘Z could undo something unrelated (e.g. a Finder move).
         let inserted = lastInsert
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
@@ -1001,6 +1026,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A newer outcome replaced the old offer unanswered.
         if let old = pendingOffer { resolveOffer(old, .vocabularyDeclined) }
         if result.vocabularyOffer != nil {
+            stats.update { $0.offerShown(at: Date()) }
             pendingOffer = id
             DispatchQueue.main.asyncAfter(deadline: .now() + Overlay.outcomeSeconds(candidates) + 0.1) { [weak self] in
                 self?.resolveOffer(id, .vocabularyDeclined)
@@ -1012,7 +1038,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             undo: undo, vocabularyOffer: result.vocabularyOffer) { [weak self] in
             guard let term = result.vocabularyOffer else { return }
             self?.resolveOffer(id, .vocabularyAccepted)
-            do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary") }
+            do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary"); return }
+            self?.stats.update { $0.offerAccepted(term.text, at: Date()) }
         }
         return shown
     }
@@ -1062,7 +1089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
             tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
-                let view = SettingsView(tab: t, status: status, store: store, learned: learned, history: history) { [weak self] in
+                let view = SettingsView(tab: t, status: status, store: store, learned: learned, history: history, stats: stats) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }
