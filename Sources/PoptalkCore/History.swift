@@ -200,6 +200,9 @@ public final class HistoryStore: Sendable {
     public let directory: URL
     public var file: URL { directory.appendingPathComponent("history.jsonl") }
     public let sync: Sync?
+    /// Names and jargon from this history (#206), in memory only: fed each line written, rebuilt by `loadLexicon`,
+    /// cleared by a wipe.
+    public let lexicon = HistoryLexicon()
     private let enabled: @Sendable () -> Bool
     private let queue = DispatchQueue(label: "io.lyx.poptalk.history", qos: .utility)
 
@@ -245,6 +248,7 @@ public final class HistoryStore: Sendable {
             line.append(0x0A)
             Self.append(line, to: file)
             if let syncing { Self.append(line, to: syncing.file) }
+            lexicon.add(line)
         }
     }
 
@@ -264,6 +268,7 @@ public final class HistoryStore: Sendable {
         queue.async { [self] in
             let fm = FileManager.default
             try? fm.removeItem(at: directory)
+            lexicon.clear()
             guard let syncing else { return }
             guard allMacs else { try? fm.removeItem(at: syncing.file); return }
             let t = Int(now.timeIntervalSince1970 * 1000)
@@ -301,6 +306,16 @@ public final class HistoryStore: Sendable {
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.removeItem(at: syncing.file)
         syncing.wipeSeen = t
+        lexicon.clear()
+    }
+
+    /// Rebuilds `lexicon` from every file `records` reads, in the background; empties it with history off (#206).
+    /// At launch and when history is turned on. ponytail: other Macs' newer lines arrive at the next rebuild.
+    public func loadLexicon() {
+        queue.async { [self] in
+            honorWipe()
+            if enabled() { lexicon.load(merged(sources().files).map(\.line)) } else { lexicon.clear() }
+        }
     }
 
     /// The files to merge: this Mac's, then when syncing every downloaded Mac's synced file (including this

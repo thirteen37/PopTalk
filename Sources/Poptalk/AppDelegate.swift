@@ -15,7 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func syncVocabulary() { let s = store; Task.detached(priority: .utility) { s.sync() } }
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
-    private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
+    /// With the setting on, then the history lexicon's top terms (#206), boosted and recased the same way.
+    private func learnedTerms(_ s: ContextSources) -> [VocabTerm] {
+        (s.rememberScreenTerms ? learned.vocabTerms() : []) + HistoryLexicon.boost(lexiconTerms())
+    }
+    /// Names and jargon from the opt-in history (#206), ranked; none with history off.
+    private func lexiconTerms() -> [LexiconTerm] { history.isEnabled ? history.lexicon.terms() : [] }
     private let recorder = AudioRecorder()
     let status = StatusModel()
     private var transcriber: Transcriber? { didSet { syncSpeech() } }
@@ -53,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
         if ContextSources(.standard).ocr { ScreenContext.prewarmOCR() }
         history.checkSync()  // honors another Mac's "wipe all Macs"
+        history.loadLexicon()
         syncVocabulary()
         if !AXIsProcessTrusted() {
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -457,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let models = Settings.selection
         let calls = reused?.calls ?? ModelCallRecorder()
         var pipeline = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: learnedTerms(sources),
-                                cleanupModel: models.cleanupModel, editModel: models.editModel,
+                                lexicon: lexiconTerms().map(\.text), cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
@@ -781,6 +787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// and boost terms the final pass also uses (`pressTerms`), and the model settings.
     private struct LiveInput {
         let context: ScreenSnapshot, selection: String?, cleanup: CleanupLevel, terms: [VocabTerm], boost: [VocabTerm], learned: [VocabTerm]
+        let lexicon: [String]
         let format: AppFormatStyle?
         let complete: Pipeline.Complete, models: ModelSettings.Selection, features: DictationFeatures
     }
@@ -803,6 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let learned = learnedTerms(sources)
         let (terms, boost) = pressTerms(context, sources, learned: learned)
         return LiveInput(context: context, selection: selection, cleanup: profile.cleanup, terms: terms, boost: boost, learned: learned,
+                         lexicon: lexiconTerms().map(\.text),
                          format: formatStyle(profile), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
     }
 
@@ -825,7 +833,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func speculate(_ request: Request, _ fixed: LiveInput, heard: Int, since tick: ContinuousClock.Instant) {
         speculativeRuns += 1
         let calls = ModelCallRecorder()
-        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
+        var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, lexicon: fixed.lexicon,
+                                cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
@@ -909,10 +918,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return w.boost + w.casing
     }
 
-    /// #87: remembers the screen terms a dictation wrote (`Pipeline.termsToLearn`). Undo forgets them again.
+    /// #87: remembers the screen terms a dictation wrote (`Pipeline.termsToLearn`). Undo forgets them again. Not
+    /// lexicon terms (#206): those stay derived from history, never stored apart from it.
     private func learn(_ raw: RawInsert, _ result: PipelineResult, inserted: String) {
         guard let (fromBoost, fromCasing) = Pipeline.termsToLearn(raw, recased: result.recased, inserted: inserted,
-                                                                  saved: store.terms.map(\.text)) else { return }
+                                                                  saved: store.terms.map(\.text) + lexiconTerms().map(\.text)) else { return }
         let size = learned.record(fromBoost + fromCasing)
         Timing.log.info("learned: \(fromBoost.count) from boost, \(fromCasing.count) from casing, list \(size)")
     }

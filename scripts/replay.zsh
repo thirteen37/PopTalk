@@ -21,7 +21,15 @@
 # Input: opt-in history dictations (no selection) that called a model, deduped by id; app, window, screen text and
 #   vocabulary are read back from the recorded prompt, the transcript is the one Pipeline got. Older prompt formats
 #   that don't parse are skipped and counted.
-#   `audio` (the saved recording's file name) and `boost` ride along for scripts/replay-audio.zsh (#164).
+#   `audio` (the saved recording's file name) and `boost` ride along for scripts/replay-audio.zsh (#164); `at`, `text`
+#   (inserted) and `raw` for the history lexicon (#206). Vocabulary is the saved terms only: the lexicon terms a prompt
+#   listed after them (the trace's `lexicon` count) are dropped, since each config picks its own.
+# The history lexicon (#206): `current` gets it as the app does, built from the same history files up to each dictation's
+#   time (PoptalkBench --lexicon); `off:lexicon` is `current` without it. `replay.zsh off:lexicon current` is the ship
+#   check: its lexicon table, after the fired table, counts per config the dictations whose prompt listed lexicon terms
+#   (given) and the terms, outputs that differ from the first config's (diff), and dictations where a listed term is in
+#   this output (whole word, as spelled) but not in the first config's (lex+: a possible false swap).
+#   --lexicon-count runs no model: what the lexicon would list and boost per dictation (PoptalkBench --lexicon-count).
 # Columns:
 #   raw      raw transcript inserted ("(raw)" label) though the model replied: a guard rejected the reply
 #   len content correct protect echo notext   raw split by the guard that rejected the reply: maxCleanupLength,
@@ -67,13 +75,14 @@ build() {
                                  and (.messages | type) == "array")]
     | unique_by(.id) | sort_by(.at)[]
     | .id as $id | .transcript as $t
+    | ([.trace[]? | select(.name == "lexicon") | .note // "0" | tonumber] | first // 0) as $lex
     | ([.messages[] | select(.role == "user")] | last | .content // ""
        | capture("^<screen app=\"(?<app>[^\"]*)\" window=\"(?<window>[^\"]*)\">\n(?<screen>.*)\n</screen>(\n<vocabulary>(?<vocab>.*)</vocabulary>)?\n<transcript>"; "p")
          // null) as $m
     | if $m == null then {skipped: true} else
         {id: $id, transcript: $t, app: ($m.app | unesc), window: ($m.window | unesc),
-         bundleID: .bundleID, vocabulary: [($m.vocab // "") | split(", ")[] | select(. != "") | unesc],
-         audio: .audio, boost: (.boost // [])}
+         bundleID: .bundleID, vocabulary: ([($m.vocab // "") | split(", ")[] | select(. != "") | unesc] | .[:length - $lex]),
+         audio: .audio, boost: (.boost // []), at: .at, text: .text, raw: .rawTranscript}
         + ($m.screen | unesc | split_screen)
       end'
 }
@@ -185,6 +194,24 @@ counts() {
   formats $names $@
   fired $names $@
   cues $names $@
+  lexicon $names $@
+}
+
+# The lexicon table (#206), when an output carries `lexicon` (a config with the history lexicon).
+lexicon() {
+  local -a names=(${@[1,$# / 2]}) outs=(${@[$# / 2 + 1,-1]})
+  jq -se 'any(.[]; .lexicon != null)' $outs > /dev/null 2>&1 || return 0
+  integer k
+  print
+  { print "config\tn\tgiven\tterms\tdiff\tlex+"
+    for k in {1..$#outs}; do jq -nr --arg name $names[$k] --slurpfile first $outs[1] --slurpfile this $outs[$k] '
+      def esc: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}/-])"; "\\\(.c)");
+      def has($t): test("(?<![\\p{L}\\p{N}])" + ($t | esc) + "(?![\\p{L}\\p{N}])");
+      ($first | map({key: .id, value: .output}) | from_entries) as $f
+      | $this | map(. as $r | $r + {plus: any($r.lexicon // [] | .[]; . as $t | ($r.output | has($t)) and (($f[$r.id] // "") | has($t) | not))})
+      | [$name, length, (map(select(.lexicon // [] | length > 0)) | length), (map(.lexicon // [] | length) | add // 0),
+         (map(select(.output != $f[.id])) | length), (map(select(.plus)) | length)] | @tsv'; done
+  } | column -t -s $'\t'
 }
 
 # The format step's table (#170), for configs whose outputs carry `format` (--format on).
@@ -240,7 +267,7 @@ if [[ ${1:-} == counts ]]; then
   names=(${@[2,-1]:t}); counts "$@"; exit
 fi
 
-zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount || exit 1
+zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount -lexicon-count=lexcount || exit 1
 model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
@@ -281,6 +308,8 @@ build $files > $dir/all.jsonl
 jq -c 'select(.skipped | not)' $dir/all.jsonl > $dir/in.jsonl
 print "history files: $#files; dictations: $(jq -s length $dir/all.jsonl), replayed: $(jq -s length $dir/in.jsonl)"
 if (( $#cmdcount )); then .build/release/PoptalkBench --command-count $dir/in.jsonl | column -t -s $'\t'; exit 0; fi
+cat -- $files > $dir/history.jsonl  # the history lexicon's source (#206)
+if (( $#lexcount )); then .build/release/PoptalkBench --lexicon-count $dir/in.jsonl --lexicon $dir/history.jsonl | column -t -s $'\t'; exit 0; fi
 
 outs=()
 for c in "${configs[@]}"; do
@@ -288,8 +317,10 @@ for c in "${configs[@]}"; do
   outs+=$dir/out-$#outs.jsonl
   print "== ${names[$#outs]}"
   off=""; [[ ${names[$#outs]} == off:* ]] && off=${names[$#outs]#off:}
+  lex=(--lexicon $dir/history.jsonl)
+  if [[ ,$off, == *,lexicon,* ]]; then lex=(); off=${(j:,:)${${(s:,:)off}:#lexicon}}; fi
   .build/release/PoptalkBench --replay $dir/in.jsonl $outs[-1] --cleanup-model $model --cleanup-timeout $timeout $guards $gate $fid $fmt ${off:+--guards} ${off:+-${off//,/,-}} \
-    ${c:+--dictation-prompt-file} $c
+    $lex ${c:+--dictation-prompt-file} $c
 done
 counts $dir/in.jsonl $outs
 (( $#words )) || exit 0

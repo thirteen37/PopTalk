@@ -314,6 +314,8 @@ PopTalk reads what's around the cursor so the model can spell names and terms as
 
 Opt-in, a screen term that changed a dictation is remembered on this Mac and helps later dictations without the screen: [Learned screen terms](matching-terms.md#learned-screen-terms).
 
+With usage history on, names and terms from your earlier dictations and typed fixes help too. When a dictation has something that sounds close to one, it goes into the prompt's vocabulary list: [Names you've used before](matching-terms.md#names-youve-used-before).
+
 ### Language model
 
 A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-process with [MLX](https://github.com/ml-explore/mlx-swift-lm). MLX is the only provider (#204): PopTalk's prompts, guards and fine-tunes are tuned for Gemma. Other MLX models can be picked in Settings.
@@ -522,6 +524,7 @@ sequenceDiagram
 Usage history is opt-in (Settings → Context). Besides each request, its reply and outcome, it records:
 
 - **Re-dictation:** a dictation into the same field within 30 s of the insert, or 120 s after it was deleted or undone, that is at least 0.6 similar to the last raw transcript is recorded as saying it again (`Redictation`).
+- **Names you've used before** (#206): the history also feeds a lexicon of names and jargon, held in memory only and rebuilt from the files at launch. [Matching names and terms](matching-terms.md#names-youve-used-before) has the details. Turning history off or wiping it empties the lexicon.
 - **Trace** (#182): each request's history line lists the stages and rules it reached (`Pipeline.rules`), whether each changed or decided anything, and seconds for the timed ones. Names and numbers only, no text. [Dictation guards](guards.md#names-and-trace) has the names.
 
 **Protection** (#201): PopTalk doesn't encrypt the history itself; macOS does. FileVault protects the files on this Mac against a stolen disk. Sync (#76) writes plain JSON-lines files to iCloud Drive, end-to-end encrypted only with Advanced Data Protection on; without it, Apple holds the keys. Neither stops other apps running as you from reading the local history files.

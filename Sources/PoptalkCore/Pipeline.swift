@@ -59,6 +59,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
+    public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
     public var trace: [StageRecord] = []
 
@@ -84,6 +86,8 @@ public struct Pipeline: Sendable {
     let vocabulary: VocabularyStore
     /// Learned screen terms (#87), boosted and recased like saved vocabulary; empty with the setting off.
     let learned: [VocabTerm]
+    /// The history lexicon (#206, `HistoryLexicon`), ranked; empty with history off. `lexiconPicks` lists a few in the prompt.
+    let lexicon: [String]
     let cleanupModel: String, editModel: String
     let cleanupTimeout: TimeInterval, editTimeout: TimeInterval
     /// Term recasing and the skip gate (#75); the app reads them from Settings on each press.
@@ -104,12 +108,14 @@ public struct Pipeline: Sendable {
     /// The model `formatComplete` runs (#170); nil: the cleanup model.
     public var formatModel: String?
 
-    public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], cleanupModel: String, editModel: String,
+    public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], lexicon: [String] = [],
+                cleanupModel: String, editModel: String,
                 cleanupTimeout: TimeInterval = 4, editTimeout: TimeInterval = 20, features: DictationFeatures = DictationFeatures()) {
         self.features = features
         self.complete = complete
         self.vocabulary = vocabulary
         self.learned = learned
+        self.lexicon = lexicon
         self.cleanupModel = cleanupModel
         self.editModel = editModel
         self.cleanupTimeout = cleanupTimeout
@@ -177,6 +183,9 @@ public struct Pipeline: Sendable {
             }.joined(separator: ","))
             // Everything said was cancelled ("… Scratch that.", #98).
             guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
+            // #206: the lexicon terms near something said; none when there's no lexicon, so no trace either.
+            let picks = Self.lexiconPicks(transcript, lexicon: lexicon, saved: saved)
+            if !lexicon.isEmpty { mark("lexicon", !picks.isEmpty, note: "\(picks.count)") }
             func fit(_ s: String) -> String {
                 let out = Self.fitToCursor(s, r.context, transcript: r.transcript)
                 mark("fitToCursor", out != s)
@@ -202,6 +211,7 @@ public struct Pipeline: Sendable {
             func result(_ outcome: Outcome, degraded: Bool = false, skippedLLM: Bool = false, format: FormatRun? = nil) -> PipelineResult {
                 var res = PipelineResult(outcome: outcome, degraded: degraded, skippedLLM: skippedLLM)
                 res.recased = fixed
+                res.lexicon = picks
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
                 res.format = format
                 return res
@@ -215,7 +225,7 @@ public struct Pipeline: Sendable {
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
             let messages = Self.dictationMessages(model: cleanupModel, transcript: transcript, context: r.context,
-                                                  vocabulary: vocabulary.terms, cleanup: level)
+                                                  vocabulary: vocabulary.terms + picks.map { VocabTerm(text: $0) }, cleanup: level)
             // Model chatter guard: a cleanup far longer than what was said is the model answering, not cleaning.
             // MLX stops generating once a reply is certainly past it (#100), unless `length` is off (#118).
             let limit = Self.maxCleanupLength(transcript)
