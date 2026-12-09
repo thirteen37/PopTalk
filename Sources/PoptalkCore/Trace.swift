@@ -70,7 +70,7 @@ extension Pipeline {
         Rule("format", .fit, .fit, 170),
         Rule("fitToCursor", .fit, .fit, 140),
         Rule("literally", .edit, .parse),
-        Rule("spelledWord", .edit, .parse, 50, 159),
+        Rule("spelledWord", .edit, .parse, 50, 159, 211),
         Rule("replaceWith", .edit, .parse, 53, 157),
         Rule("changeBySound", .edit, .parse, 176),
         Rule("editModel", .edit, .model, 54, 145),

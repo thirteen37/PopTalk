@@ -289,7 +289,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | Step | Does | From |
 | --- | --- | --- |
 | `literally` | An instruction starting "literally" replaces the selection with the rest, in code | |
-| `spelledWord` | A trailing spelling replaces the selection with that word, in code | #50, #159 |
+| `spelledWord` | A trailing spelling replaces the selection with that word, in code. The word is all the letters, unless the first few sound like the rest (a name heard as letters: "R J A J A Y" is "Ajay"). "change X to <spelling>" over a passage with X in it swaps only X, as `spliceChange` does. | #50, #159, #211 |
 | `replaceWith` | "replace this with" replaces the selection with what follows, in code | #53, #157 |
 | `changeBySound` | "change X to Y" with X not in the text: the run that sounds like X, in code | #176 |
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |
