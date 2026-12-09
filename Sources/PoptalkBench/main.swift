@@ -6,10 +6,10 @@ import PoptalkMLX
 import PoptalkSpeech
 
 // PoptalkBench: scores Pipeline (cleanup + edits) against bench/cases.jsonl, from the repo root.
-//   swift run PoptalkBench [--provider lmstudio|apple|apple-pcc|mlx] [--apple-variant core3|coreAdvanced3]
-//     [--base-url URL] [--cleanup-model ID] [--edit-model ID] [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
+//   swift run PoptalkBench [--provider mlx|raw] [--cleanup-model ID (default: the E2B fine-tune)] [--edit-model ID]
+//     [--runs 3] [--filter 'e-*'] [--cases FILE] [--out DIR]
 //     [--speech-model best|v2|v3|ultra|bark3|bark3Clean|phonon2|apple (default: the app's, best: v2 picked among v2,
-//       v3 and Ultra as the app does, #172, v2 alone without mlx or with --hold; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
+//       v3 and Ultra as the app does, #172, v2 alone with raw or --hold; apple: macOS 26's SpeechTranscriber, #164)] [--boost on|off] [--cbw 1] [--min-similarity 0.7]
 //     [--dictation-prompt-file F] [--edit-prompt-file F]   (#74: replace the system prompts for this run)
 //     [--oracle-terms]   (#75: recase on-screen mustContain terms in the transcript before the LLM; a ceiling)
 //     [--recase-terms on|off]   (#75: force the label-free screen-term recaser on or off; default: per model)
@@ -30,7 +30,7 @@ import PoptalkSpeech
 //       timings. Runs the hold's prefill first, as the app does. Result files get a -pick suffix and each run's speech.pick.)
 //   PoptalkBench --pick-selfcheck [--cleanup-model ID]   (#164: on invented text, pick scores from the stored prefix equal
 //     those with the prompt cache off, and the well-formed sentence scores highest; prints the scores and milliseconds)
-// --provider raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
+// --provider: mlx (default; in-process MLX, the only language-model provider since #204) or raw (#75): no LLM; dictation inserts the pre-passed transcript, scored without the raw-fallback failure.
 // Cases with `speak` or `audio` (`--filter 's-*'`) run end to end: Parakeet → CTC boosting from the
 // case's context → Pipeline. `speak` audio is cached in bench/audio-cache/.
 //     [--confidences]   (#164: each run's speech also gets audioSeconds, the recognizer's confidence, the raw text's tokens
@@ -558,9 +558,10 @@ for (flag, key) in [("--dictation-prompt-file", "dictationPrompt"), ("--edit-pro
 
 /// `--pick` (#164): the extra speech models, the margin in nats and the scorer, for the bench and `--replay --from-audio`.
 let speechSetting = opt("--speech-model") ?? ModelSettings.defaults["speechModel"]!
-// #172: Best-of (the default) is v2 alone without MLX (the replay always has it) or with --hold, as in the app.
-let speechRecognizers = HypPick.recognizers(speechSetting, provider: args.contains("--replay") ? "mlx" : args.contains("--hold") ? "hold"
-                                            : opt("--provider") ?? "lmstudio") { _ in true }
+// #172: Best-of (the default) is v2 alone with --provider raw (no model to pick with; the replay always has one) or with --hold.
+let picksSpeech = args.contains("--replay") || (opt("--provider") != "raw" && !args.contains("--hold"))
+let bestOfRecognizers = HypPick.recognizers(speechSetting) { _ in true }
+let speechRecognizers = picksSpeech ? bestOfRecognizers : [bestOfRecognizers[0]]
 let pickSpeechModel = speechRecognizers[0]
 /// Best-of without --pick picks as the app does: its recognizers, the base scorer and margin 1.
 let appPick = speechRecognizers.count > 1 && opt("--pick") == nil
@@ -957,13 +958,11 @@ if let i = args.firstIndex(of: "--replay") {
     exit(0)
 }
 
-let provider = opt("--provider") ?? "lmstudio"
-let baseURL = URL(string: opt("--base-url") ?? "http://localhost:1234/v1")!
-let cleanupModel = opt("--cleanup-model") ?? "google/gemma-4-e4b"
+let provider = opt("--provider") ?? "mlx"
+guard ["mlx", "raw"].contains(provider) else { fail("--provider takes mlx or raw: MLX is the only language-model provider (#204)") }
+let cleanupModel = opt("--cleanup-model") ?? ModelSettings.fineTune
 let editModel = opt("--edit-model") ?? cleanupModel
 let runs = Int(opt("--runs") ?? "3") ?? 3
-let appleVariant = opt("--apple-variant")
-if provider == "apple", appleVariant == nil { fail("--provider apple needs --apple-variant core3|coreAdvanced3") }
 
 let cases: [BenchCase]
 do {
@@ -975,10 +974,9 @@ guard !cases.isEmpty else { fail("no cases match") }
 var meta: [String: String]
 let complete: Pipeline.Complete
 do {
-    // mlx: cleanup/edit models are Hugging Face ids or local MLX directories, loaded in-process.
+    // mlx: cleanup/edit models are Hugging Face ids, local MLX directories or LoRA adapter directories, loaded in-process.
     (complete, meta) = provider == "raw" ? ({ _, _, _, _ in throw LLMError(description: "raw: no LLM") }, [:])
-        : provider == "mlx" ? try await MLXProvider.make(preload: [cleanupModel, editModel] + (opt("--format") == "on" ? [formatModel].compactMap { $0 } : []))
-        : try Providers.make(provider, baseURL: baseURL, appleVariant: appleVariant)
+        : try await MLXProvider.make(preload: [cleanupModel, editModel] + (opt("--format") == "on" ? [formatModel].compactMap { $0 } : []))
 } catch { fail(error) }
 meta["provider"] = provider
 meta["runs"] = "\(runs)"
@@ -1009,16 +1007,6 @@ sysctlbyname("hw.model", nil, &size, nil, 0)
 var hw = [UInt8](repeating: 0, count: size)
 sysctlbyname("hw.model", &hw, &size, nil, 0)
 meta["hwModel"] = String(decoding: hw.prefix { $0 != 0 }, as: UTF8.self)
-if provider == "lmstudio" {
-    meta["cleanupModel"] = cleanupModel
-    meta["editModel"] = editModel
-    // LM Studio's native REST API reports the quantization of the loaded model.
-    let info = baseURL.deletingLastPathComponent().appendingPathComponent("api/v0/models/\(cleanupModel)")
-    if let (data, _) = try? await URLSession.shared.data(from: info),
-       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        meta["quantization"] = json["quantization"] as? String
-    }
-}
 
 let audioCases = cases.filter(\.hasAudio)
 let boostOn = (opt("--boost") ?? "on") != "off"
@@ -1059,7 +1047,7 @@ if !audioCases.isEmpty {
         meta["speechFootprintMB"] = "\(MLXProvider.footprintMB() - before)"
     } catch { fail(error) }
     if !pickModels.isEmpty {
-        guard provider == "mlx", !args.contains("--hold") else { fail("--pick needs --provider mlx and no --hold") }
+        guard provider == "mlx", !args.contains("--hold") else { fail("--pick needs the mlx provider and no --hold") }
         meta.merge(["pick": pickModels.joined(separator: ","), "pickMargin": "\(pickMargin)", "pickScorer": pickBase ? "base" : "adapter",
                     "pickAsr": pickConcurrent ? "concurrent" : "sequential"]) { $1 }
     }
@@ -1077,14 +1065,14 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
     return p
 }
 
-// Warm up (model load, caches), then time a trivial request: a slow one means the server is busy,
-// e.g. with orphaned generations from an earlier timed-out client (#4), and timings would be skewed.
+// Warm up (model load, caches), then time a trivial request: a slow one means the GPU is busy with other work,
+// and timings would be skewed.
 _ = await pipeline(nil, cases[0].vocabulary).run(cases[0].request)
 let probeStart = Date()
 _ = try? await complete(cleanupModel, [ChatMessage(role: "user", content: "Reply with: ok")], false, 30)
 let probe = Date().timeIntervalSince(probeStart)
-// ponytail: a fixed 2 s threshold; LM Studio exposes no "busy" endpoint to ask directly.
-if probe > 2 { print(String(format: "warning: idle probe took %.1fs; the server may be busy, timings will be noisy", probe)) }
+// ponytail: a fixed 2 s threshold.
+if probe > 2 { print(String(format: "warning: idle probe took %.1fs; the GPU may be busy, timings will be noisy", probe)) }
 
 let hold = args.contains("--hold")
 /// --hold: speculative runs per dictation, preview seconds (tick → cleaned result), and per release whether the
@@ -1211,7 +1199,7 @@ if skipGate {
         + skipped.map { "\($0.id)\($0.runs.allSatisfy(\.passed) ? "" : " ✗")" }.joined(separator: ", "))
 }
 
-let model = (provider == "lmstudio" || provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : appleVariant ?? "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
+let model = (provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
     + (guardsOff.isEmpty ? "" : guardsOff.isSuperset(of: guardGroups["repairs"]! + guardGroups["rejects"]!) ? "-model" : "-guards")
     + (levels ? "-levels" : "") + (formatOn ? "-format" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
 // Real-voice results hold what the user said, ad-libs included: gitignored, commit counts only (#99).

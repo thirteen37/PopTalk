@@ -80,7 +80,7 @@ private func dictate(_ said: String, reply: String, score: Double?, probe: Bool 
     #expect(!DictationFeatures(d, sources: ContextSources()).fidelityProbe)
 }
 
-// Providers with no yes/no score (Apple's on-device model, raw) leave `fidelityScore` nil: the default-on probe is skipped.
+// Without a yes/no score (PoptalkBench --provider raw, tests), a pipeline leaves `fidelityScore` nil: the default-on probe is skipped.
 @Test func fidelityProbeSkippedWithoutAScore() async {
     let p = Pipeline(complete: { _, _, _, _ in "Sure, I'll send the agenda by noon." },
                      vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),

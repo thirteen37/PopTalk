@@ -41,8 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         status.onChange = { [weak self] in self?.updateIcon() }
         overlay.statusStrip = { [unowned self] in
-            let sel = Settings.selection
-            return StatusStrip.badges(status.value, llm: sel.provider == "mlx" ? modelStatus[sel.cleanupModel] ?? .loading : .ready,
+            return StatusStrip.badges(status.value, llm: modelStatus[Settings.selection.cleanupModel] ?? .loading,
                                       sources: profile?.sources ?? ContextSources(.standard), ocrWarm: ScreenContext.isOCRWarm,
                                       history: history.isEnabled, appOff: profile?.appOff ?? [])
         }
@@ -113,11 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func loadTranscriber() {
         // #172: Best-of's recognizers, v2 alone until the others have downloaded (`downloadSpeechExtras`); a change in
         // them reloads like a switch.
-        let setting = Settings.speechModel, provider = Settings.selection.provider
-        let recognizers = HypPick.recognizers(setting, provider: provider, downloaded: Transcriber.isDownloaded)
+        let setting = Settings.speechModel
+        let recognizers = HypPick.recognizers(setting, downloaded: Transcriber.isDownloaded)
         let (id, extra) = (recognizers[0], Array(recognizers.dropFirst()))
         if transcriber != nil, !loadingTranscriber {
-            downloadSpeechExtras(HypPick.recognizers(setting, provider: provider) { _ in true }.filter { !recognizers.contains($0) })
+            downloadSpeechExtras(HypPick.recognizers(setting) { _ in true }.filter { !recognizers.contains($0) })
         }
         let from = transcriber == nil ? nil : transcriberModel
         let switching = from != nil && (from != id || transcriberExtras != extra)
@@ -174,10 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// What a press can do right now; providers other than MLX don't load in-process, so count as ready.
+    /// What a press can do right now.
     private var runMode: RunMode {
-        let sel = Settings.selection
-        return RunMode(speech: status.value.speech, llm: sel.provider == "mlx" ? modelStatus[sel.cleanupModel] ?? .loading : .ready)
+        RunMode(speech: status.value.speech, llm: modelStatus[Settings.selection.cleanupModel] ?? .loading)
     }
     private var settingsWork: DispatchWorkItem?
 
@@ -207,12 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The selected provider's completion function. MLX models still loading throw `ModelLoading`.
+    /// The MLX completion function. Models still loading throw `ModelLoading`.
     private func makeComplete() async throws -> Pipeline.Complete {
-        let sel = Settings.selection
-        let base = sel.provider == "mlx" ? try await MLXProvider.make(preload: []).0
-            : try Providers.make(sel.provider, baseURL: Settings.baseURL).0
-        guard sel.provider == "mlx" else { return base }
+        let base = try await MLXProvider.make(preload: []).0
         let ready = Set(modelStatus.filter { $0.value == .ready }.keys)
         return { model, messages, json, timeout in
             guard ready.contains(model) else { throw Pipeline.ModelLoading() }
@@ -385,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // #164, Best-of (#172): dictations only, with the MLX cleanup model ready.
             let models = Settings.selection
             let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
-                && models.provider == "mlx" && modelStatus[models.cleanupModel] == .ready
+                && modelStatus[models.cleanupModel] == .ready
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
@@ -456,8 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
-        // Built per press, so settings changes apply to the next one. A provider that can't start (e.g.
-        // Apple Intelligence off) still dictates raw.
+        // Built per press, so settings changes apply to the next one. If MLX can't start, it still dictates raw.
         let complete: Pipeline.Complete
         do { complete = try await makeComplete() } catch { complete = { _, _, _, _ in throw error } }
         let models = Settings.selection
@@ -465,11 +459,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pipeline = Pipeline(complete: calls.wrap(complete), vocabulary: store, learned: learnedTerms(sources),
                                 cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
-        if models.provider == "mlx" {
-            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
-            // #170: other providers get Chat's code rules only
-            (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
-        }
+        (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         let id = UUID()
         // Before apply, which moves lastInsert to this request.
         let focused = history.isEnabled && cleanup == nil ? TextIO.focusedElement() : nil
@@ -505,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var entry = HistoryRequest(
             id: id, at: started, app: app?.localizedName ?? request.context.appName, bundleID: app?.bundleIdentifier,
             rawTranscript: raw, transcript: request.transcript, boost: boost, selection: request.selection,
-            provider: models.provider, model: call?.model, messages: call?.messages, reply: call?.reply,
+            provider: "mlx", model: call?.model, messages: call?.messages, reply: call?.reply,
             outcome: result.outcome, vocabularyOffer: result.vocabularyOffer?.text, remembered: result.remembered?.text,
             latency: Date().timeIntervalSince(started), audio: audio)
         entry.outcome = shown
@@ -775,7 +766,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// screen text, or a Shift hold. Release and the first speculative run await it.
     private func holdPrefill(_ ctx: Task<ScreenContext.Captured, Never>, _ sel: Task<String?, Never>?) -> Task<Void, Never>? {
         let models = Settings.selection
-        guard models.provider == "mlx" else { return nil }
         let store = store
         return Task {
             let (context, profile) = await ctx.value
@@ -838,12 +828,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pipeline = Pipeline(complete: calls.wrap(fixed.complete), vocabulary: store, learned: fixed.learned, cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
-        if fixed.models.provider == "mlx" {
-            (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
-            // #170: the preview shows the formatted text
-            (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
-                                                                 fixed.models.formatModel)
-        }
+        (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        // #170: the preview shows the formatted text
+        (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
+                                                             fixed.models.formatModel)
         let task = Task { [weak self] () -> PipelineResult? in
             let r = await LivePreview.$speculative.withValue(true) { await pipeline.run(request) }
             guard !Task.isCancelled else { return nil }

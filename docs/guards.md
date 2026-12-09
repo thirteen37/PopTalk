@@ -212,10 +212,10 @@ A dictation of at most `Pipeline.shortDictationWords` (5) words after the prepas
 
 ### Reply limit
 
-The providers stop a cleanup reply as soon as `length` is certain to reject it (`maxCleanupLength` and `replyLimit`, #100). That reply would be rejected anyway, so stopping early only saves time ([how much](guards-evidence.md#reply-limit-early-stop)).
+MLX stops a cleanup reply as soon as `length` is certain to reject it (`maxCleanupLength` and `replyLimit`, #100). That reply would be rejected anyway, so stopping early only saves time ([how much](guards-evidence.md#reply-limit-early-stop)).
 
 - During a dictation cleanup, `Pipeline.replyLimit` (a task-local) holds `maxCleanupLength`.
-- The MLX and LM Studio providers check `pastReplyLimit` as the reply streams, with a 20-character margin for what the repairs can still remove.
+- `MLXProvider` checks `pastReplyLimit` as the reply streams, with a 20-character margin for what the repairs can still remove.
 - An open `<think>` never stops, since it may still be stripped.
 - Edits have no limit: they can legitimately grow.
 - Nor does a cleanup with `length` off (#118), so a `-length` or model-only run scores the whole reply.
@@ -252,7 +252,6 @@ After the deterministic rejects, the loaded cleanup model is asked whether the r
 | Score | log P(yes) − log P(no) at the first reply token, from one prefill, no generation (`MLXProvider.yesNoScore`, shared with the sound-alike term check) |
 | Threshold | `Pipeline.fidelityProbeThreshold`, +2.0. Below it: raw, `rejectedBy` "fidelityProbe". Other adapters have their own (`fidelityProbeThresholds`). |
 | Time | About 0.1 s ([measured](guards-evidence.md#on-real-history)) |
-| Providers | MLX only: other providers have no yes/no score, so it is skipped |
 | Turn off | `defaults write io.lyx.poptalk fidelityProbe -bool false`. No Settings UI. |
 
 - A deterministic reject keeps its name. The probe still scores that reply, so the replay can count the overlap.
@@ -268,7 +267,7 @@ A dictation's model calls have a deadline. Past it, the raw transcript goes in.
 
 | Limit | Value | Then |
 | --- | --- | --- |
-| Cleanup timeout (#3) | 4 s plus 20 ms per word | A timeout, or any other provider error, inserts the pre-passed transcript as a raw fallback with no `rejectedBy`. |
+| Cleanup timeout (#3) | 4 s plus 20 ms per word | A timeout, or any other model error, inserts the pre-passed transcript as a raw fallback with no `rejectedBy`. |
 | Time budget (#182 step 7) | 4 s plus 50 ms per word, from the cleanup call on: cleanup's allowance plus the format call's 30 ms per word | Shared by the dictation's model calls |
 | Format call (#170) | Its own timeout (3 s plus 30 ms per word), or what is left of the budget, whichever is less | |
 | `formatFloor` | 1 s | With less left, the format call is skipped and the cleaned text goes in unformatted. The trace's `format` record has the note `budget`. |

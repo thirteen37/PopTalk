@@ -28,7 +28,7 @@ PopTalk's speech benchmark, with the default speech model, Best of v2, v3 and Ul
 | *For comparison, v2 alone after cleanup* | *13.3%* | *9.8%* | *88%* | *99%* |
 | *v2 alone, dictations fully right* | *38 of 50* | *43 of 50* | | |
 
-The pick costs time: on 730 dictations from history replayed from their saved audio, the median time to hear, pick and clean up a dictation went from 0.31 s to 0.52 s (about +0.2 s), and the 90th percentile from 0.53 s to 0.99 s. It also takes about 100 MB more memory and 600 MB more disk. On that replay, final-text word errors against a reference fell from 155 to 114. Best-of needs the MLX language model; with LM Studio or Apple's model it runs as Parakeet v2 alone. A single speech model can be chosen in Settings → Models.
+The pick costs time: on 730 dictations from history replayed from their saved audio, the median time to hear, pick and clean up a dictation went from 0.31 s to 0.52 s (about +0.2 s), and the 90th percentile from 0.53 s to 0.99 s. It also takes about 100 MB more memory and 600 MB more disk. On that replay, final-text word errors against a reference fell from 155 to 114. A single speech model can be chosen in Settings → Models.
 
 These are 50 invented dictations, most of them using screen context or vocabulary terms. They cover names, spoken formatting, numbers, self-corrections and a few long dictations. "Real voice" is one person reading them naturally, not word for word. "Synthetic" is macOS text-to-speech voices, averaged over 3 runs. Terms right counts screen and vocabulary terms with any casing. The Best of row is the transcript the language model picked, before cleanup. Cleanup can raise word error rate over the transcript it gets: it removes fillers, resolves self-corrections and rewords, and the reference text doesn't always match those choices. Treat the numbers as an indication: one speaker, 50 cases. Synthetic results: [`bench/results/best-172/best-mlx/`](bench/results/best-172/best-mlx/), and v2 alone in [`bench/results/best-172/v2-mlx/`](bench/results/best-172/v2-mlx/). The real-voice recordings and results stay local (see [real-voice bench](docs/real-voice-bench.md)).
 
@@ -114,7 +114,8 @@ The full details, including the overlay and the safety net when cleanup drops co
 
 - Needs an Apple Silicon Mac with macOS 14 or later. It's macOS only.
 - English first. The default speech model, Best of v2, v3 and Ultra, is English only: it starts from Parakeet TDT v2. Parakeet TDT v3 and Parakeet Ultra on their own (in Settings → Models) recognise 25 European languages, but the cleanup prompts and the benchmarks are English.
-- Uses about 1.6 GB of memory with the default models (about 3 GB with Gemma 4 E4B). On a Mac with 8 GB or less, choose Apple's on-device model in Settings → Models (macOS 26 with Apple Intelligence): macOS runs it outside PopTalk.
+- Uses about 1.6 GB of memory with the default models (about 3 GB with Gemma 4 E4B).
+- PopTalk runs Gemma in-process through MLX; its prompts, guards and fine-tunes are tuned for it, so it offers no other language-model provider.
 - Context comes from what apps expose through Accessibility, plus OCR. Fixing by typing only works in apps whose text fields PopTalk can read, and not in terminals.
 
 ## Privacy
