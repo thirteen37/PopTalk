@@ -88,8 +88,11 @@ extension Pipeline {
         guard let m = transcript.firstMatch(of: opener), !isBlank(output), !saysCancel(transcript) else { return output }
         let out = output.drop(while: \.isWhitespace)
         let a = Alignment(said: transcript, wrote: output)
-        guard out.firstMatch(of: opener) == nil, let first = a.from.first ?? nil,
-              a.said[first].range.lowerBound >= m.range.upperBound else { return output }
+        let after = a.said.drop { $0.range.lowerBound < m.range.upperBound }.map(\.word)
+        // Aligned, or spelled letters said after them, joined ("like G P S" → "GPS.", #208).
+        let aligned = (a.from.first ?? nil).map { a.said[$0].range.lowerBound >= m.range.upperBound }
+            ?? a.wrote.first.map { w in after.indices.contains { after[...$0].joined() == w.word } } ?? false
+        guard out.firstMatch(of: opener) == nil, aligned else { return output }
         let lead = m.0.trimmingCharacters(in: .whitespaces).drop(while: { !$0.isLetter })
         let ends = lead.last.map { ".!?".contains($0) } == true
         return lead.prefix(1).uppercased() + lead.dropFirst() + " " + (ends ? String(out) : lowercasingFirstWord(out, unlessNamedIn: transcript))

@@ -232,7 +232,7 @@ A spoken mark reads as a command at the end of the dictation, beside a pause, or
 Two fixes go the other way, keeping the cleanup:
 
 - One kind of self-correction is applied in code before the cleanup: a unit corrected to another of its kind keeps its number, so "6 days, no, months" is written "6 months" (#182).
-- A word opening the dictation that the cleanup dropped is put back: "So", "And", "But", "Well", "Okay", a short interjection like "Oops," or "By the way,", or an opening "No", "Sorry", "Wait" or "Actually" (#105, #171).
+- A word opening the dictation that the cleanup dropped is put back: "So", "And", "But", "Well", "Okay", a short interjection like "Oops," or "By the way,", an opening "Like" said without a pause after it, or an opening "No", "Sorry", "Wait" or "Actually" (#105, #171, #208).
 
 Each check and its order are in [Dictation guards](guards.md), and what they cost and buy in [Guard evidence](guards-evidence.md).
 
