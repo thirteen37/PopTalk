@@ -8,9 +8,12 @@ import PoptalkCore
 enum OverlayShots {
     static func render(to dir: URL) throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (name, hud) in samples {
+        let edit = samples.first { $0.0 == "edit" }!.1
+        let shots = samples.map { s in (s.0, { Capsule.view(s.1) }) }
+            + [("compact", { Capsule.pill(Overlay.compactHUD(edit, label: "Corrected", undo: true, vocabulary: false)) })]
+        for (name, view) in shots {
             for dark in [false, true] {
-                try png(Capsule.view(hud), dark: dark).write(to: dir.appendingPathComponent("overlay-\(name)-\(dark ? "dark" : "light").png"))
+                try png(view(), dark: dark).write(to: dir.appendingPathComponent("overlay-\(name)-\(dark ? "dark" : "light").png"))
             }
         }
     }
@@ -47,6 +50,7 @@ enum OverlayShots {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
         let size = view.frame.size
         let root = Panel(frame: NSRect(x: 0, y: 0, width: size.width + 2 * margin, height: size.height + 2 * margin))
+        root.radius = size.height <= Capsule.pillHeight ? size.height / 2 : Capsule.radius
         root.appearance = appearance
         view.setFrameOrigin(NSPoint(x: margin, y: margin))
         root.addSubview(view)
@@ -61,9 +65,10 @@ enum OverlayShots {
 
     /// The overlay's panel, as `Overlay`'s glass or HUD material looks over a plain window.
     private final class Panel: NSView {
+        var radius = Capsule.radius
         override func draw(_ dirtyRect: NSRect) {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: margin, dy: margin), xRadius: Capsule.radius, yRadius: Capsule.radius)
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: margin, dy: margin), xRadius: radius, yRadius: radius)
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             (shadow.shadowBlurRadius, shadow.shadowOffset) = (12, NSSize(width: 0, height: -3))

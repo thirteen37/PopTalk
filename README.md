@@ -106,6 +106,13 @@ With "Show speech model details" on: a row for each place the recognizers heard 
 
 A dictation that offers a word for your vocabulary: tap right ⌥ to add it, double-tap to undo.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overlay-compact-dark.png">
+  <img src="docs/images/overlay-compact-light.png" width="232" alt="After 1.5 s the card shrinks to a pill: the icon, the label, one hint and the same countdown bar.">
+</picture>
+
+After 1.5 s (3 s for an edit's diff or the speech models' differing hearings), the card shrinks to a pill for the rest of the undo window: the icon, the label, one hint and the same countdown bar. Taps and double taps work the same.
+
 The images are drawn from the overlay's own layout with invented text; `scripts/overlay-shots.zsh` renders them again.
 
 The full details, including the overlay and the safety net when cleanup drops content or undoes a spoken self-correction, are in [How PopTalk works](docs/how-it-works.md); every setting is in [Settings](docs/settings.md).

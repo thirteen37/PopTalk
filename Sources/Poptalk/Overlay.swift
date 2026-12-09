@@ -8,7 +8,9 @@ import PoptalkCore
 final class Overlay {
     private let panel: DragPanel
     /// Holds the current `Capsule` view, inside the glass (macOS 26+) or the HUD material.
-    private let container = NSView()
+    private let container = MorphView()
+    /// Sets the glass's (or material's) corner radius: `Capsule.radius`, or half the pill's height (#205).
+    private var radius: (CGFloat) -> Void = { _ in }
     private var hideWork: DispatchWorkItem?
     /// Bumped on every show/hide, so a fade-out that finishes after a newer show doesn't hide it.
     private var generation = 0
@@ -37,12 +39,14 @@ final class Overlay {
             glass.cornerRadius = Capsule.radius
             glass.contentView = container
             panel.contentView = glass
+            radius = { glass.cornerRadius = $0 }
         } else {
             let blur = Material(frame: container.frame)
             blur.material = .hudWindow
             blur.state = .active
             blur.addSubview(container)
             panel.contentView = blur
+            radius = { blur.layer?.cornerRadius = $0 }
         }
         panel.onDrop = { [unowned self] in
             guard let screen = panel.screen, let key = Self.key(screen) else { return }
@@ -178,10 +182,21 @@ final class Overlay {
     func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, before: String? = nil, edit: Bool = false,
                      candidates: [HypCandidate] = [], note: String? = nil,
                      undo: (() async -> Bool)?, vocabularyOffer: VocabTerm?, onAccept: @escaping () -> Void) {
-        let seconds = Self.outcomeSeconds(candidates)
-        show(Self.outcomeHUD(text, heard: heard, result: result, before: before, edit: edit, candidates: HypPick.groups(candidates),
-                             note: note, undo: undo != nil, vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds),
-             for: seconds)
+        let seconds = Self.outcomeSeconds(candidates), groups = HypPick.groups(candidates)
+        var card = Self.outcomeHUD(text, heard: heard, result: result, before: before, edit: edit, candidates: groups,
+                                   note: note, undo: undo != nil, vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds)
+        card.timerStart = CACurrentMediaTime()
+        show(card, for: seconds)
+        // After the read time, the pill for the rest of the window (#205); longer with a diff or transcripts to read.
+        let diff = edit && !(before ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let read = OutcomeKeys.readTime(window: seconds, detailed: diff || !groups.isEmpty) {
+            let g = generation
+            let pill = Self.compactHUD(card, label: text, undo: undo != nil, vocabulary: vocabularyOffer != nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + read) { [weak self] in
+                guard let self, self.generation == g else { return }
+                self.compact(pill)
+            }
+        }
         // False: it couldn't be undone safely and has said so (#79).
         tapUndo = undo.map { undo in
             { [weak self] () -> Void in Task { if await undo() { self?.show(Self.confirmHUD("Undone"), for: 1) } } }
@@ -328,7 +343,81 @@ final class Overlay {
         return h
     }
 
+    /// The pill an outcome shrinks to (#205): `card`'s glyph and bar, `label` and one hint (`Capsule.pill`).
+    static func compactHUD(_ card: HUD, label: String, undo: Bool, vocabulary: Bool) -> HUD {
+        var h = HUD(glyph: card.glyph, tint: card.tint, note: vocabulary ? "tap to add" : undo ? "⌥⌥ undo" : nil, label: label)
+        (h.timer, h.timerStart) = (card.timer, card.timerStart)
+        return h
+    }
+
     // MARK: - Panel
+
+    /// Shrinks the showing card into `pill` (#205), keys and hide timer unchanged. The panel's frame springs to the
+    /// pill's size at its placement (bottom-centre on the anchor), so nothing outside it catches clicks; the card's
+    /// content fades out early and the pill's in late. One bar, synced to the window's start like both forms' own,
+    /// moves and narrows with the frame (`MorphView`), so the countdown never restarts. Reduce Motion: a crossfade.
+    private func compact(_ pill: HUD) {
+        guard panel.isVisible, !panel.dragging, let card = container.subviews.first, let screen = panel.screen else { return }
+        let view = Capsule.pill(pill)
+        let from = container.bounds.size, size = view.frame.size
+        let target = place(size, on: screen)
+        view.setFrameOrigin(NSPoint(x: round((from.width - size.width) / 2), y: 0))
+        view.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        container.addSubview(view)
+        let g = generation
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let fade = CATransition()
+            fade.duration = 0.25
+            container.layer?.add(fade, forKey: "fade")
+            card.removeFromSuperview()
+            panel.setFrame(target, display: true)
+            radius(size.height / 2)
+            panel.invalidateShadow()
+            return
+        }
+        let ownBar = view.subviews.first { $0.identifier == Capsule.timerID }
+        var moving: NSView?
+        if let t = pill.timer, let bar = card.subviews.first(where: { $0.identifier == Capsule.timerID }) {
+            bar.isHidden = true
+            ownBar?.isHidden = true
+            let m = Capsule.timerBar(NSRect(x: 14, y: 0, width: from.width - 28, height: 2), pill.tint, seconds: t, start: pill.timerStart)
+            container.addSubview(m)
+            moving = m
+        }
+        view.alphaValue = 0
+        container.morph = (from, size, { [weak self] p in
+            guard let self else { return }
+            let x = 14 + (Capsule.pillBarInset - 14) * p
+            moving?.frame = NSRect(x: x, y: Capsule.pillBarBottom * p, width: max(0, self.container.bounds.width - 2 * x), height: 2)
+            self.radius(Capsule.radius + (size.height / 2 - Capsule.radius) * p)
+        })
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = 0.12
+            card.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.18
+                view.animator().alphaValue = 1
+            }
+        }
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = 0.3
+            c.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 1.2, 0.55, 1)  // a light spring's overshoot
+            panel.animator().setFrame(target, display: true)
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == g else { return }
+                self.container.morph = nil
+                card.removeFromSuperview()
+                moving?.removeFromSuperview()
+                ownBar?.isHidden = false
+                view.alphaValue = 1
+                self.radius(size.height / 2)
+                self.panel.invalidateShadow()
+            }
+        })
+    }
 
     private func show(_ hud: HUD, for seconds: TimeInterval?) {
         hideWork?.cancel()
@@ -351,8 +440,10 @@ final class Overlay {
         let old = appearing ? size : container.bounds.size
         view.setFrameOrigin(NSPoint(x: round((old.width - size.width) / 2), y: 0))
         view.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        container.morph = nil
         container.subviews.forEach { $0.removeFromSuperview() }
         container.addSubview(view)
+        radius(Capsule.radius)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if appearing {
             panel.setFrame(target.offsetBy(dx: 0, dy: reduceMotion ? 0 : -6), display: true)
@@ -418,6 +509,9 @@ struct HUD {
     var strip: [StatusBadge] = []
     /// The undo/accept window: a bar along the bottom edge drains over it.
     var timer: TimeInterval?
+    /// When the window started (`CACurrentMediaTime`), so the card's bar and the pill's show the same progress
+    /// (#205); nil: when shown.
+    var timerStart: Double?
 }
 
 /// Lays out a `HUD` as a fixed-size view (frames, not constraints, so the panel size is known up front).
@@ -599,18 +693,75 @@ enum Capsule {
         let height = max(48, y + 10)
         root.frame = NSRect(x: 0, y: 0, width: width, height: height)
 
-        // Glyph tile.
+        root.addSubview(tile(hud, NSRect(x: 10, y: 10, width: 28, height: 28)))
+
+        // Undo-window bar: drains left to right over the window; static with Reduce Motion.
+        if let t = hud.timer {
+            root.addSubview(timerBar(NSRect(x: 14, y: height - 2, width: width - 28, height: 2), hud.tint, seconds: t, start: hud.timerStart))
+        }
+        return root
+    }
+
+    /// Marks the undo-window bar in a capsule or pill, for the shrink between them (`Overlay.compact`).
+    static let timerID = NSUserInterfaceItemIdentifier("timer")
+
+    /// The undo-window bar, drained as far as `start` (now, without it) puts it; static with Reduce Motion.
+    static func timerBar(_ frame: NSRect, _ tint: NSColor, seconds: TimeInterval, start: Double?) -> NSView {
+        let bar = Box(frame, tint.withAlphaComponent(0.55), radius: 1)
+        bar.identifier = timerID
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let a = CABasicAnimation(keyPath: "transform.scale.x")
+            (a.fromValue, a.toValue, a.duration) = (1, 0, seconds)
+            a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.fillMode = .forwards
+            a.isRemovedOnCompletion = false
+            bar.animation = a
+            bar.start = start
+        }
+        return bar
+    }
+
+    static let pillHeight: CGFloat = 46, pillBarInset: CGFloat = 18, pillBarBottom: CGFloat = 5
+
+    /// The compact pill an outcome shrinks to (#205), `pillHeight` tall and fully rounded: `hud`'s glyph in a small
+    /// tile, its `label`, its `note` as the one hint, and its bar `pillBarBottom` above the bottom edge.
+    static func pill(_ hud: HUD) -> NSView {
+        let root = Flipped()
+        root.addSubview(tile(hud, NSRect(x: 10, y: 7, width: 26, height: 26)))
+        var x: CGFloat = 46
+        func text(_ s: NSAttributedString, gap: CGFloat, max: CGFloat) {
+            let f = NSTextField(labelWithAttributedString: s)
+            f.lineBreakMode = .byTruncatingTail
+            let fit = f.fittingSize
+            x += gap
+            f.frame = NSRect(x: x, y: round(20 - fit.height / 2), width: min(ceil(fit.width), max), height: fit.height)
+            root.addSubview(f)
+            x += f.frame.width
+        }
+        text(attr(hud.label ?? "", 13.5, .semibold, .labelColor), gap: 0, max: 220)
+        if let hint = hud.note { text(attr(hint, 12, .regular, .secondaryLabelColor), gap: 8, max: 120) }
+        let width = x + 16
+        root.frame = NSRect(x: 0, y: 0, width: width, height: pillHeight)
+        if let t = hud.timer {
+            root.addSubview(timerBar(NSRect(x: pillBarInset, y: pillHeight - pillBarBottom - 2, width: width - 2 * pillBarInset, height: 2),
+                                     hud.tint, seconds: t, start: hud.timerStart))
+        }
+        return root
+    }
+
+    /// The tinted glyph tile; `.levels` and `.spinner` are laid out for 28 pt.
+    private static func tile(_ hud: HUD, _ frame: NSRect) -> NSView {
+        let side = frame.width
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let neutral = hud.tint == .secondaryLabelColor
-        let tile = Box(NSRect(x: 10, y: 10, width: 28, height: 28),
-                       neutral ? .quaternaryLabelColor : hud.tint.withAlphaComponent(0.14), radius: 8)
-        root.addSubview(tile)
+        let tile = Box(frame, neutral ? .quaternaryLabelColor : hud.tint.withAlphaComponent(0.14), radius: 8)
         switch hud.glyph {
         case .symbol(let name):
-            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            let config = NSImage.SymbolConfiguration(pointSize: side / 2, weight: .semibold)
             if let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                 let v = NSImageView(image: img)
                 v.contentTintColor = hud.tint
-                v.frame = NSRect(x: (28 - img.size.width) / 2, y: (28 - img.size.height) / 2,
+                v.frame = NSRect(x: (side - img.size.width) / 2, y: (side - img.size.height) / 2,
                                  width: img.size.width, height: img.size.height)
                 tile.addSubview(v)
             }
@@ -639,21 +790,7 @@ enum Capsule {
             if !reduceMotion { s.startAnimation(nil) }
             tile.addSubview(s)
         }
-
-        // Undo-window bar: drains left to right over the window; static with Reduce Motion.
-        if let t = hud.timer {
-            let bar = Box(NSRect(x: 14, y: height - 2, width: width - 28, height: 2), hud.tint.withAlphaComponent(0.55), radius: 1)
-            if !reduceMotion {
-                let a = CABasicAnimation(keyPath: "transform.scale.x")
-                (a.fromValue, a.toValue, a.duration) = (1, 0, t)
-                a.timingFunction = CAMediaTimingFunction(name: .linear)
-                a.fillMode = .forwards
-                a.isRemovedOnCompletion = false
-                bar.animation = a
-            }
-            root.addSubview(bar)
-        }
-        return root
+        return tile
     }
 
     /// `text` after a small `tag` ("Before", "After") in `color`.
@@ -746,6 +883,19 @@ enum Capsule {
     }
 }
 
+/// The panel's content view. While the card shrinks into the pill (#205), `morph` gets the progress (0 at the card's
+/// size, 1 at the pill's) at each step of the panel's frame animation, so what follows it moves in step.
+private final class MorphView: NSView {
+    var morph: (from: CGSize, to: CGSize, step: (CGFloat) -> Void)?
+    override func resizeSubviews(withOldSize old: NSSize) {
+        super.resizeSubviews(withOldSize: old)
+        guard let m = morph else { return }
+        let dw = m.to.width - m.from.width, dh = m.to.height - m.from.height
+        let p = abs(dw) >= abs(dh) ? (bounds.width - m.from.width) / dw : (bounds.height - m.from.height) / dh
+        m.step(p.isFinite ? min(max(p, 0), 1) : 1)
+    }
+}
+
 /// Dragged by hand with left-drag, reset with right-click. Borderless and non-activating, so it never becomes key or
 /// activates PopTalk: the target app keeps focus.
 private final class DragPanel: NSPanel {
@@ -781,6 +931,8 @@ private final class Flipped: NSView {
 private final class Box: NSView {
     let color: NSColor, radius: CGFloat
     var animation: CAAnimation?
+    /// When `animation` began (`CACurrentMediaTime`); nil: when on screen.
+    var start: Double?
 
     init(_ frame: NSRect, _ color: NSColor, radius: CGFloat) {
         self.color = color
@@ -797,6 +949,7 @@ private final class Box: NSView {
     override func viewDidMoveToWindow() {
         guard window != nil, let animation else { return }
         wantsLayer = true
+        if let start, let layer { animation.beginTime = layer.convertTime(start, from: nil) }
         layer?.add(animation, forKey: "motion")
     }
 }

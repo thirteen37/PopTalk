@@ -170,6 +170,13 @@ The overlay quotes the instruction as heard and shows the change in place: remov
 - A fix in a text over 8 lines shows only the sentences it changed.
 - An edit that changes nothing ("No change — say it another way", "Couldn't find which word to change", or an error such as a timeout) quotes what was heard, says nothing changed, and shows how to try again: hold over the selection, or tap then hold for the last insert.
 
+### The compact pill
+
+An outcome's full card stays up for a read time, then shrinks into a pill for the rest of the undo window (#205): the icon, the label ("Corrected", "Dictated"), one hint ("⌥⌥ undo", or "tap to add" with a vocabulary offer) and the same countdown bar, about 200 × 46 pt. Undo, accept and typing work the same in both forms.
+
+- The read time is 1.5 s, or 3 s when there's more to read: an edit's diff (old text shown) or the speech models' differing hearings. If that would leave under 1.5 s of pill (a short undo window), the card stays up for the whole window. Errors and notices never shrink.
+- The panel's frame shrinks toward its anchor in about 0.3 s with a light spring; the card's text fades out first and the pill's in after. The countdown bar moves with the frame and keeps draining. With Reduce Motion on, the two crossfade instead.
+
 ### Position and status icons
 
 The overlay moves above the field you're typing in if it would cover it. Drag it to move it: the position is remembered per display, and right-clicking it resets that display.
