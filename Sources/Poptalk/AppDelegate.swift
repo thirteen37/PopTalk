@@ -1069,6 +1069,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Toolbar-style tabs, as in System Settings-era apps; the window resizes to each tab's content.
             let tabs = NSTabViewController()
             tabs.tabStyle = .toolbar
+            // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
+            tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
                 let view = SettingsView(tab: t, status: status, store: store, learned: learned, history: history) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
@@ -1076,7 +1078,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 let host = NSHostingController(rootView: view)
                 host.sizingOptions = .preferredContentSize  // window tracks the content's fitting size
-                host.title = t.title  // the tab controller makes it the window title
                 let item = NSTabViewItem(viewController: host)
                 item.label = t.title
                 item.image = NSImage(systemSymbolName: t.symbol, accessibilityDescription: t.title)
@@ -1085,7 +1086,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let w = NSWindow(contentViewController: tabs)
             w.styleMask.remove(.resizable)
             w.toolbarStyle = .preference
-            w.title = "PopTalk Settings"
             w.isReleasedWhenClosed = false
             settingsWindow = w
         }
