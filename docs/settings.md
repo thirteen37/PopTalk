@@ -18,6 +18,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | --- | --- | --- |
 | Context sources | | Which [screen context](how-it-works.md#screen-context) sources are read: focused field text, nearby text, screen text (OCR), app and window title with the web domain, and boosting recognition with words on screen. A source off here stays off in every app. |
 | Remember screen terms that fix dictations | Off | [Learned screen terms](matching-terms.md#learned-screen-terms). Stored on this Mac only, never synced. Turning it off offers to forget them. |
+| Learn how I write from my typing | Off | [Writing conventions](how-it-works.md#writing-conventions): learns from what you type how you write times, units, spellings and some words, and writes dictations that way. Counts only, in `conventions.json` on this Mac, never synced. Asks before turning on; turning it off forgets what was learned and keeps your pins. **Conventions…** lists the rules and words with what was learned, a pin for each (Automatic, Never change, or a form), a forget button per row, Forget All (deletes the file), Show File in Finder, and your rules file (Open Rules File, Reload Rules; rules that fail their checks are listed with why). |
 | Usage history | Off | Opt-in local history, for training better models. Audio is optional. One button wipes it, on this Mac or, with history sync on, on all of them. |
 
 ## Models
@@ -55,6 +56,7 @@ A profile for an app, a website, or an app and a website changes these for that 
 | Cleanup level | The app's or website's own [cleanup level](how-it-works.md#cleanup-level). |
 | Format | The app's [format style](how-it-works.md#format-for-the-app), in place of the automatic one. |
 | Terminal | Automatic (what PopTalk detects), On or Off. See [terminals](how-it-works.md#terminals). |
+| Learn and use writing conventions | On. Off: nothing typed in that app is learned from, and its dictations aren't rewritten, pins included. |
 
 ## Permissions
 

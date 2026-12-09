@@ -193,6 +193,16 @@ Instead of dictating a correction, fix the dictated text in the field. If you re
 - With history on, your version is recorded with the dictation. Stats count the fix either way.
 - Not in terminals or password fields, and only in apps whose text fields PopTalk can read.
 
+## Writing conventions
+
+With Settings → Context → "Learn how I write from my typing" on (off by default), PopTalk learns how you write a few things and writes your dictations the same way: "6pm" or "6 PM", "6m" or "6 meters", "$40" or "$40.00", "5%" or "5 percent", "Dec 9th" or "Dec 9", "ok" or "okay", "alright" or "all right", US or UK spelling, and words you spell differently from PopTalk ("email" where it wrote "e-mail").
+
+- **Rules are data.** Each rule lists its forms, each a regex `match`, a `write` template (`{h}{m?:}{ap|lower}m`) and an example. The built-in rules ship with PopTalk; yours go in `convention-rules.json` next to it (Conventions… → Open Rules File). A rule with a built-in's id replaces it, and `"enabled": false` turns one off. On load each rule is checked: every example matches only its own form, each form's rendering reads back as that form and doesn't change on a second pass, the regex is fast on a long string, and no example matches another rule. A rule that fails is turned off and listed with why.
+- **Learning.** The hotkey's event tap passes the keys you type (only ones from a keyboard) to a run of at most 64 characters, in memory. At each word end, the rule forms and word pairs the run ends with are counted, once the field, read back over Accessibility, shows the same words. Fixing a dictation by typing ("6 PM" → "6pm") counts as three uses. Only counts are stored (`conventions.json`, this Mac only, mode 0600) and logged, never text. A form applies once it has 5 uses on 3 different days and 80% of the recent uses (older ones count for less, halving every 90 days). Word pairs come from comparing what you type with what PopTalk wrote lately, held in memory only.
+- **Never learned from:** terminals, code editors, password fields and password managers, private windows, secure input, keyboard layouts that can't type ASCII, and apps whose profile turns off "Learn and use writing conventions".
+- **Applying.** Pinned forms always apply; learned ones while learning is on. A last pass over the dictation's text, after cleanup and formatting and before fitting it to the cursor, rewrites matches to your form. It leaves URLs, email addresses, paths, code and your vocabulary terms alone, keeps a capital that starts a sentence, and keeps a sentence's final period when "p.m." becomes "pm". A Shift (raw) dictation isn't rewritten.
+- `conventions.json` and `convention-rules.json` are separate from history, sync, stats and learned screen terms: wiping one doesn't touch the others.
+
 ## Terminals
 
 In a terminal, ⌘Z isn't a text undo, so undo removes the dictated text with backspaces. It only works if you haven't typed since, and not for dictations containing a line break.
@@ -259,7 +269,8 @@ flowchart TD
     G -- no --> Fb
     G -- yes --> F["Format for the app, if on"]
     Fb --> F
-    F --> Ins["Fit to the cursor, insert,<br/>show the overlay"]
+    F --> Cv["Writing conventions, if any"]
+    Cv --> Ins["Fit to the cursor, insert,<br/>show the overlay"]
 ```
 
 ### Silence check
