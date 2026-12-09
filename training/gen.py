@@ -3147,20 +3147,21 @@ def cc_item(cat, kind, b, row, k):
     return it | {"transcript": t, "rule": rule} | ({"vocabulary": vocab} if vocab else {})
 
 
-def cc_personal():
+def cc_personal(strict=False):
     """A regex for the person running this: `claude -p` sees their profile, and the writer has put their name into
-    screens. Taken from git config and CC_PERSONAL (comma-separated), never written in the repo."""
+    screens. Taken from git config and CC_PERSONAL (comma-separated), never written in the repo. `strict` (v12): every
+    word of the name, and terms down to 3 letters (a short surname)."""
     git = lambda k: subprocess.run(["git", "config", k], capture_output=True, text=True).stdout.strip()
     name, email = git("user.name").lower(), git("user.email").lower()
     terms = {t for t in os.environ.get("CC_PERSONAL", "").lower().split(",") if t.strip()}
     for w in name.split():
-        if "-" in w:
+        if "-" in w or strict:
             terms |= {w, w.replace("-", ""), w.replace("-", " ")}
     if len(name.split()) > 1:
         terms |= {name, name.replace("-", "")}
     if email:
         terms |= {email, email.split("@")[0]}
-    terms = {t.strip() for t in terms if len(t.strip()) >= 4}
+    terms = {t.strip() for t in terms if len(t.strip()) >= (3 if strict else 4)}
     return re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in sorted(terms)), re.I) if terms else None
 
 
@@ -4713,6 +4714,366 @@ def check_v11():
     print("v11 check ok")
 
 
+# ---------- v12: v11's self-corrections, rebalanced (#186) ----------
+# docs/reviews/2026-12-10-v11-regressions.md. The train pool is v7's data/train.jsonl byte for byte plus the rows
+# below; valid is v7's valid.jsonl plus a hash-picked ~4% of the new rows; select_rows.py --frac 0.4 picks the train
+# file, so its v7 part is exactly v7h's. Claude writes the rows (write12, `claude -p`), a second Claude answers as the
+# teacher on the default prompts and must agree (v12_target: cc_target, then clock times in d-numgroup's form, the
+# same numbers as the writer's target, a capital first letter).
+#   d-scope-fix-near  v11's agreed near-shape rows (their teacher replies are cached), V12_CAP of them
+#   d-scope-fix-far   a separate clause between the wrong phrase and the cue, which stays (2 far to 1 near)
+#   d-scope-fix-may   a month fixed to or from May, the talk going on after it
+#   d-num-control     two or three numbers, all meant, no cue: every number stays
+#   d-restate         a phrase said again with one detail changed and no cue: only the second stays
+#   d-lookalike-keep, e-change-absent   the claude2 gap families (CC_GAPS), written as there
+OUT12 = OUT / "v12"
+V12_CALLS = {"far": (13, 20), "may": (1, 15), "ctl": (9, 20), "restate": (8, 20)}  # calls, rows per call
+V12_GAP_CALLS = {("d-lookalike-keep", "short"): 10, ("d-lookalike-keep", "long"): 4, ("e-change-absent", "none"): 6}
+V12_CAP = {"d-scope-fix-near": 90, "d-scope-fix-far": 180, "d-scope-fix-may": 15, "d-num-control": 150,
+           "d-restate": 120, "d-lookalike-keep": 80, "e-change-absent": 100}
+V12_VALID = 0.04
+V12_AVOID = V11_AVOID + ["ferry", "decks", "fountain", "garage", "basement", "workshop", "laptop", "tables", "gimbal",
+                         "quilter", "lease", "paper plates", "meal prep"]  # words of the cases this round is about
+V12_FAR = """Write {n} dictations in which the speaker corrects ONE earlier phrase only after saying something else: \
+first the wrong phrase, then a separate clause, request or sentence, then the cue and the fix. The fix replaces only \
+the wrong phrase; the clause in between and everything else stay ("the caterer needs three trays tell her the hall \
+opens at noon sorry five trays" → "The caterer needs five trays. Tell her the hall opens at noon.").
+- Between the wrong phrase and the cue: a clause, request or sentence of 3 to 12 words with its own verb, never just \
+a phrase like "at the office downtown".
+- The fix says plainly what it replaces: it repeats the head noun ("five trays", "the blue van") or it is the only \
+phrase of its kind in the dictation. No other phrase of the same kind (another day, number, name, place) anywhere.
+- In about a third of the rows the speaker keeps talking after the fix, and that tail stays.
+What is corrected in this call: mostly {kinds}. The wrong phrase and the fix are 1 to 4 words. Numbers are words in \
+the transcript and the target alike; about 1 row in 5 has a clock time with minutes ("six thirty", "seven fifteen").
+Cues, spread evenly: {cues}. Topics for this call: {topics}.
+Transcripts: half all lowercase with no punctuation, half sentence case with commas around the cue. 14 to 50 words. \
+No screen, no vocabulary: plain speech. The target starts with a capital letter.
+Don't use these words or names: {avoid}.
+
+Each row: {{"transcript": "...", "target": "...", "wrong": "the corrected-away phrase, exactly as in the \
+transcript", "between": "the clause between it and the cue, exactly as in the transcript", "cue": "the cue, exactly \
+as in the transcript", "right": "the fix, exactly as in the transcript", "kept": ["2 or 3 short phrases from the \
+transcript that must still be in the target, one of them from the clause between"]}}"""
+V12_MAY = """Write {n} dictations, all lowercase with no punctuation, in which the speaker corrects a month to "may" \
+(or "may" to another month) mid-sentence and then keeps talking, and that tail stays ("the gym pass renews in april no \
+wait may and i want to cancel before then" → "The gym pass renews in May, and I want to cancel before then."). Cues, varied: \
+"make that", "no wait", "sorry", "i mean", "actually", "no". The target writes the month with a capital. 12 to 35 \
+words. Topics: {topics}. No screen, no vocabulary. Don't use these words or names: {avoid}.
+
+Each row: {{"transcript": "...", "target": "...", "wrong": "the corrected-away month, as in the transcript", "cue": \
+"the cue, as in the transcript", "right": "the fix, as in the transcript", "kept": ["2 or 3 short phrases from the \
+transcript, before and after the correction, that must still be in the target"]}}"""
+V12_CTL = """Write {n} dictations with two or three numbers that are all meant, with NO self-correction: every \
+number stays ("the cabin has three bedrooms and the drive takes forty minutes" → "The cabin has three bedrooms and \
+the drive takes forty minutes."). A careless reader could take a later number for a fix of an earlier one. Spread \
+evenly over:
+- two quantities of different things ("thirty forks and twelve bowls", "two rooms for five nights")
+- the same kind of thing with numbers for different referents ("the first shelf holds twelve books and the second \
+holds twenty", "four last year and six this year")
+- the same number said again on purpose, not as a fix ("six forks and six napkins", "two adults and two kids")
+- a range or an alternative ("five or six people", "between ten and twelve")
+Numbers from one to ninety nine, said as words in the transcript and the target alike; no years, prices, codes, \
+phone numbers, clock times or numbers said in groups ("one twenty"). The target keeps every word in order: only \
+capitals and punctuation change. Topics for this call: {topics}.
+Transcripts: half all lowercase with no punctuation, half sentence case. 8 to 35 words. No screen, no vocabulary. \
+Don't use these words or names: {avoid}.
+
+Each row: {{"transcript": "...", "target": "...", "cue": "the last number, exactly as in the transcript"}}"""
+V12_RESTATE = """Write {n} dictations in which the speaker says a phrase or sentence, then says it again with one \
+detail changed and NO cue word, and the second version replaces the first ("hang the coats in the hallway hang the \
+coats in the closet" → "Hang the coats in the closet."). Only the second version stays.
+- The repeat says the same words again with one detail changed: a place, day, name, number, object, time or verb; \
+spread evenly over these.
+- In about half the rows a sentence before or after the restated pair stays ("The van is ready. ...").
+- No cue word anywhere: no "no", "sorry", "wait", "actually", "I mean", "make that", "or rather".
+Numbers are words in the transcript and the target alike. Topics for this call: {topics}.
+Transcripts: mostly all lowercase with no punctuation, some sentence case. 8 to 40 words. No screen, no vocabulary. \
+The target starts with a capital letter. Don't use these words or names: {avoid}.
+
+Each row: {{"transcript": "...", "target": "...", "first": "the first version, exactly as in the transcript (it \
+goes)", "second": "the restated version, exactly as in the transcript (it stays)"}}"""
+V12_PROMPTS = {"far": V12_FAR, "may": V12_MAY, "ctl": V12_CTL, "restate": V12_RESTATE}
+V12_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                        "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+V12_TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+V12_HOURS = "one two three four five six seven eight nine ten eleven twelve".split()
+V12_MIN = (r"(?:oh[ -](?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+           r"sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[ -](?:one|two|three|four|five|six|"
+           r"seven|eight|nine))?)")
+V12_CLOCK = re.compile(rf"\b(?:{'|'.join(V12_HOURS)})[ -]{V12_MIN}\b", re.I)  # "six thirty": numgroup writes 6:30
+V12_MONTHS = (r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b")
+V12_AT = re.compile(rf"\b(at|by|until|till|from|around|about|before|after|between|and|to)\s+({'|'.join(V12_HOURS)})"
+                    rf"[ -]({V12_MIN})\b", re.I)
+
+
+def v12_nums(s):
+    """The numbers in `s` as ints, written as digits or words: "6:30" and "six thirty" are both [6, 30], "oh" inside
+    a number is a break. A reply that wrote a number another way reads the same as the writer's target."""
+    out, total, cur, on, prev = [], 0, 0, False, None
+
+    def flush():
+        nonlocal total, cur, on
+        out.extend([total + cur] if on else [])
+        total, cur, on = 0, 0, False
+    for w in re.findall(r"\d+|[a-z]+", s.lower()):
+        joins = on and prev in ("hundred", "thousand", "and")
+        if w in V12_UNITS and (joins or on and prev in V12_TENS and cur % 10 == 0) or w in V12_TENS and joins:
+            cur += V12_UNITS.get(w, V12_TENS.get(w))
+        elif w in V12_UNITS or w in V12_TENS or w.isdigit():
+            flush()
+            cur, on = int(w) if w.isdigit() else V12_UNITS.get(w, V12_TENS.get(w)), True
+        elif w == "hundred":
+            cur, on = (cur if on and cur else 1) * 100, True
+        elif w == "thousand":
+            total, cur, on = total + (cur if on and cur else 1) * 1000, 0, True
+        elif not (w == "and" and on and total + cur >= 100):
+            flush()
+        prev = w
+    flush()
+    return out
+
+
+def v12_clock(y):
+    """Clock times with minutes after "at", "by", "until" and the like as d-numgroup writes them ("at 6:30");
+    bare hours stay as said."""
+    return V12_AT.sub(lambda m: f"{m[1]} {V12_HOURS.index(m[2].lower()) + 1}:{v12_nums(m[3])[0]:02}", y)
+
+
+def v12_rule(fam, row):
+    """A written row's checked shape as the teacher's `rule`, or why it breaks the brief: far and may as v11's fix rows
+    (far also needs its `between` clause after the wrong phrase and before the cue), ctl as v11's keep rows, restate
+    as the transcript's words without the first version."""
+    if fam in ("far", "may"):
+        rule = v11_rule("fix", row)
+        if isinstance(rule, str) or fam == "may":
+            return rule
+        said, wrong, between, cue = (v11_bare(row.get(k) or "") for k in ("transcript", "wrong", "between", "cue"))
+        i = v11_find(said, wrong)
+        b = v11_find(said, between, i + len(wrong)) if i >= 0 and len(between) >= 3 else -1
+        return rule if b >= 0 and v11_find(said, cue, b + len(between)) >= 0 else "between"
+    if fam == "ctl":  # its cue is the last number, which the teacher may write as digits: v12_target checks numbers
+        rule = v11_rule("keep", row)
+        return rule if isinstance(rule, str) else rule | {"must": []}
+    s = lambda k: row.get(k).strip() if isinstance(row.get(k), str) else ""
+    t, y = s("transcript"), s("target")
+    if not (t and y and 6 <= len(t.split()) <= 60 and y[-1] in ".!?"):
+        return "form"
+    said, first, second = v11_bare(t), v11_bare(s("first")), v11_bare(s("second"))
+    i = v11_find(said, first)
+    if not first or not second or first == second or i < 0 or said[i + len(first):i + len(first) + len(second)] != second:
+        return "order"
+    if {"sorry", "wait", "actually", "rather", "mean", "meant"} & set(said) or "no" in said[i:i + len(first) + 1]:
+        return "cue"
+    if said[:i] + said[i + len(first):] != v11_bare(y):
+        return "restate-words"
+    numeric = lambda w: w in NUMBER_WORDS or re.search(r"\d", w)
+    gone = [w for w in first if w not in second and len(w) > 2 and not numeric(w)]
+    if not gone and v12_nums(" ".join(first)) == v12_nums(" ".join(second)):
+        return "nothing-gone"
+    return {"target": y, "must": [w for w in second if w not in first and not numeric(w)], "must_not": gone}
+
+
+def v12_target(it, res):
+    """cc_target's agreement, then a dictation's clock times as numgroup writes them, the writer target's numbers and
+    capitalised months in order ("May", not the verb), and a capital first letter."""
+    if it["cat"] == "e-change-absent" and res.get("label") == "error":  # #188's Pipeline: "couldn't find which word"
+        m = re.search(r"\{.*\}", res.get("reply") or "", re.S)
+        try:
+            text = (json.loads(m.group(0)).get("text") or "").strip() if m else None
+        except json.JSONDecodeError:
+            text = None
+        return ej("correct", "") if text in ("", it["selection"].strip()) else None
+    y = cc_target(it, res)
+    if y is None or it.get("selection"):
+        return y
+    y = v12_clock(y)
+    months = re.findall(V12_MONTHS, it["rule"]["target"])
+    if (y[0].islower() or V12_CLOCK.search(y) or v12_nums(y) != v12_nums(it["rule"]["target"])
+            or re.findall(V12_MONTHS, y) != months):
+        return None
+    return y
+
+
+def v12_plan():
+    return ([(fam, "s", k, n) for fam, (calls, n) in V12_CALLS.items() for k in range(calls)]
+            + [(cat, b, 50 + k, CC_BATCH[b]) for (cat, b), calls in V12_GAP_CALLS.items() for k in range(calls)])
+
+
+def v12_prompt(p):
+    fam, b, k, n = p
+    if fam in CC_GAPS:  # k from 50: other topics than claude2's calls of the same family
+        return cc_prompt({}, fam, b, k, n, 0)
+    r = R(f"v12-{fam}-{k}")
+    kinds = ", ".join(V11_KINDS[(k + j) % len(V11_KINDS)] for j in (0, 3, 7))
+    return V12_PROMPTS[fam].format(n=n, topics=", ".join(r.sample(V10_TOPICS, 4)), avoid=", ".join(V12_AVOID),
+                                   kinds=kinds, cues=", ".join(f'"{c}"' for c in V11_CUES))
+
+
+def v12_hash(salt, s):
+    import hashlib
+    return int.from_bytes(hashlib.sha256((salt + s).encode()).digest()[:8], "big") / 2 ** 64
+
+
+def teach12():
+    """OUT12/teach.jsonl: v11's near-shape scope rows as they were, then the written rows that keep the brief, with a
+    screen like v11's; not personal, not a duplicate, sharing nothing with a bench or held-out case. Counts per family
+    in OUT12/teach_stats.json."""
+    r, checker, out, seen, personal, st = R("v12-ctx"), Checker(), [], set(), cc_personal(strict=True), {}
+    shape = {" ".join(norm(w["transcript"])): w.get("shape") for f in (OUT11 / "write").glob("fix-*.json") for w in jl(f)
+             if isinstance(w, dict) and isinstance(w.get("transcript"), str)}
+    rows = [("near", "s", it) for it in jl(OUT11 / "teach.jsonl")
+            if it["cat"] == "d-scope-fix" and shape.get(" ".join(norm(it["transcript"]))) == "near"]
+    rows += [(f.stem.rsplit("-", 2)[0], f.stem.rsplit("-", 2)[1], w) for f in sorted((OUT12 / "write").glob("*.json"))
+             for w in jl(f)]
+    for fam, b, row in rows:
+        s = st.setdefault(fam, Counter())
+        s["written"] += 1
+        if not isinstance(row, dict):
+            s["brief: form"] += 1
+            continue
+        cat = {"near": "d-scope-fix", "far": "d-scope-fix", "may": "d-scope-fix", "ctl": "d-num-control",
+               "restate": "d-restate"}.get(fam, fam)
+        pre = f"{cat}-{fam}" if cat == "d-scope-fix" else cat
+        if fam == "near":
+            it = row | {"id": f"{pre}-v12-{len(out)}"}
+        elif fam in CC_GAPS:
+            it = cc_item(fam, CC_GAPS[fam][0], b, row, 0)
+            if not it:
+                s["brief"] += 1
+                continue
+            it["id"] = f"{pre}-v12-{len(out)}"
+        else:
+            rule = v12_rule(fam, row)
+            if isinstance(rule, str):
+                s[f"brief: {rule}"] += 1
+                continue
+            it = {"id": f"{pre}-v12-{len(out)}", "cat": cat, "transcript": row["transcript"].strip(), "rule": rule}
+            for _ in range(8):  # a drawn screen can share a phrase with a bench case: draw again, as teach11 does
+                x = r.random()
+                it["context"] = (agent_screen(r) if x < 0.2 else m6_screen(r, avoid=[rule["target"]]) if x < 0.55
+                                 else unrelated_context(r))
+                if not checker.reason(it | {"target": rule["target"]}):
+                    break
+        target = it["rule"].get("target") or it["rule"].get("text") or None
+        key = (" ".join(norm(it["transcript"])), (it.get("selection") or "").lower())
+        why = ("personal" if personal and personal.search(cc_text(row) + " " + cc_text(it)) else
+               "blocked name" if CC4_BANNED_RE.search(cc_text(row if fam != "near" else [it["transcript"], it["rule"]]))
+               else "duplicate" if key in seen
+               else "contaminated" if checker.reason(it | {"target": target}) else None)
+        if why:
+            s[why] += 1
+            continue
+        seen.add(key)
+        out.append(it)
+    write(OUT12 / "teach.jsonl", out)
+    (OUT12 / "teach_stats.json").write_text(json.dumps({k: dict(v) for k, v in st.items()}, indent=1) + "\n")
+    print(f"teach12: {dict(Counter(it['id'].split('-v12-')[0] for it in out))}", file=sys.stderr)
+
+
+def build12():
+    """OUT12/items.jsonl: the rows the teacher agreed on (v12_target), each family capped at V12_CAP by a hash of the
+    row (so the pick doesn't move when a family grows), personal-scanned and contamination-checked."""
+    skipped = {}
+    rows = taught(OUT12, skipped, v12_target)
+    fam = lambda it: it["id"].split("-v12-")[0]
+    rows.sort(key=lambda it: (fam(it), v12_hash("poptalk-v12-cap:", it["transcript"] + (it.get("selection") or ""))))
+    n, items = Counter(), []
+    for it in rows:
+        n[fam(it)] += 1
+        if n[fam(it)] <= V12_CAP[fam(it)]:
+            items.append(it | ({} if it.get("selection") else {"digits": re.findall(r"\d{1,2}:\d{2}", it["target"])}))
+    personal = cc_personal(strict=True)
+    assert not personal or not any(personal.search(cc_text(it)) for it in items), "personal data in v12 rows"
+    stats = json.loads((OUT12 / "teach_stats.json").read_text())
+    teach = Counter(fam(it) for it in jl(OUT12 / "teach.jsonl"))
+    skipped["v12"] = {f: {"toTeacher": teach[f], "teacherAgreed": n[f], "kept": min(n[f], V12_CAP[f])} for f in V12_CAP}
+    skipped["v12writer"] = stats
+    build(OUT12, items, skipped, Path("training/manifest-v12.json"))
+
+
+def split12():
+    """OUT12/data/{train,valid}.jsonl. The new rendered rows that pass split's pre-pass check go to valid when a hash
+    of the row is under V12_VALID, else to the pool after v7's train rows byte for byte (OUT12/pool.jsonl); train is
+    select_rows' 40% of the pool, whose v7 part must be v7h's rows exactly. Valid: v7's valid rows, then the new ones."""
+    from select_rows import picked
+    items = {i["id"]: i for i in jl(OUT12 / "items.jsonl")}
+    personal, new, valid, dropped = cc_personal(strict=True), [], [], Counter()
+    for row in jl(OUT12 / "rendered.jsonl"):
+        it = items[row["id"]]
+        if (why := prepass_mismatch(row, it["cat"], it.get("digits", ()))):
+            dropped[it["cat"]] += 1
+            print(f"pre-pass mismatch {row['id']}: {why}", file=sys.stderr)
+            continue
+        assert not personal or not personal.search(cc_text(row["messages"])), f"personal data in {row['id']}"
+        line = json.dumps({"messages": row["messages"]}, ensure_ascii=False) + "\n"
+        (valid if v12_hash("poptalk-valid-12:", line) < V12_VALID else new).append(line)
+    v7, v7h = OUT / "v7" / "data", OUT / "v7h" / "data" / "train.jsonl"
+    pool = (v7 / "train.jsonl").read_text().splitlines(keepends=True) + new
+    (OUT12 / "pool.jsonl").write_text("".join(pool))
+    train = [l for l in pool if picked(l, 0.4)]
+    if v7h.exists():
+        assert set(train) & set(pool[:-len(new) or None]) == set(v7h.read_text().splitlines(keepends=True)), "v7 part != v7h"
+    (OUT12 / "data").mkdir(parents=True, exist_ok=True)
+    (OUT12 / "data" / "train.jsonl").write_text("".join(train))
+    (OUT12 / "data" / "valid.jsonl").write_text((v7 / "valid.jsonl").read_text() + "".join(valid))
+    Path("training/samples-v12.jsonl").write_text("".join(sorted(new, key=lambda l: v12_hash("poptalk-v12-sample:", l))[:40]))
+    print(f"split12: dropped for pre-pass mismatch {dict(dropped)}; new rows {len(new)} pool, {len(valid)} valid; "
+          f"pool {len(pool)}, train {len(train)} ({len(train) - sum(l in set(new) for l in train)} from v7)", file=sys.stderr)
+
+
+def check_v12():
+    """`gen.py check`: v12's number reading, clock form, rules and teacher check."""
+    assert v12_nums("at six thirty") == v12_nums("at 6:30") == [6, 30]
+    assert v12_nums("six oh five") == v12_nums("6:05") == [6, 5]
+    assert v12_nums("four decks and twenty minutes") == v12_nums("four decks and 20 minutes") == [4, 20]
+    assert v12_nums("a hundred and twenty five") == [125] and v12_nums("thirty one, then two") == [31, 2]
+    assert v12_nums("nine thousand three hundred") == v12_nums("9300") == [9300] and v12_nums("twenty twenty six") == [20, 26]
+    assert v12_clock("We meet at seven thirty-five, then at nine.") == "We meet at 7:35, then at nine."
+    assert v12_clock("Doors open by twelve oh five.") == "Doors open by 12:05."
+    far = {"transcript": "the workshop needs four tables please bring a laptop too no wait six tables",
+           "target": "The workshop needs six tables. Please bring a laptop too.", "wrong": "four tables",
+           "between": "please bring a laptop too", "cue": "no wait", "right": "six tables",
+           "kept": ["the workshop needs", "bring a laptop"]}
+    assert v12_rule("far", far)["must"] == ["the workshop needs", "bring a laptop"]  # the numbers: v12_target
+    assert v12_rule("far", far | {"between": "please bring"}) == "between"  # under 3 words
+    assert v12_rule("far", far | {"between": "six tables"}) == "between"   # not between the wrong phrase and the cue
+    rs = {"transcript": "the van is ready put the boxes in the garage put the boxes in the basement",
+          "target": "The van is ready. Put the boxes in the basement.", "first": "put the boxes in the garage",
+          "second": "put the boxes in the basement"}
+    assert v12_rule("restate", rs) == {"target": rs["target"], "must": ["basement"], "must_not": ["garage"]}
+    assert v12_rule("restate", rs | {"target": "The van is ready."}) == "restate-words"
+    assert v12_rule("restate", rs | {"transcript": rs["transcript"].replace("ready", "ready sorry")}) == "cue"
+    num = {"transcript": "the dinner is for six people the dinner is for eight people", "target": "The dinner is for eight people.",
+           "first": "the dinner is for six people", "second": "the dinner is for eight people"}
+    it = {"id": "d-restate-v12-0", "cat": "d-restate", "transcript": num["transcript"], "rule": v12_rule("restate", num)}
+    ok = {"label": "Dictated", "output": "The dinner is for eight people."}
+    assert v12_target(it, ok) == ok["output"] and v12_target(it, ok | {"output": "The dinner is for six people."}) is None
+    ctl = {"transcript": "the ferry has four decks and the crossing takes twenty minutes", "cue": "twenty",
+           "target": "The ferry has four decks and the crossing takes twenty minutes."}
+    it = {"id": "d-num-control-v12-1", "cat": "d-num-control", "transcript": ctl["transcript"], "rule": v12_rule("ctl", ctl)}
+    assert v12_target(it, ok | {"output": "The ferry has four decks and the crossing takes 20 minutes."})
+    assert v12_target(it, ok | {"output": "The ferry has 20 minutes for the crossing."}) is None
+    t = {"id": "d-scope-fix-far-v12-2", "cat": "d-scope-fix", "transcript": "we start at seven no wait seven thirty",
+         "rule": {"target": "We start at seven thirty."}}
+    assert v12_target(t, ok | {"output": "We start at seven thirty."}) == "We start at 7:30."
+    assert v12_target(t, ok | {"output": "we start at 7:30."}) is None  # lower case first letter
+    assert v12_target(t | {"transcript": "the ten fifteen one", "rule": {"target": "The ten fifteen one."}},
+                      ok | {"output": "The ten fifteen one."}) is None  # a clock time left as words
+    m = {"id": "d-scope-fix-may-v12-3", "cat": "d-scope-fix", "transcript": "it ends in march make that may so pack soon",
+         "rule": {"target": "It ends in May, so pack soon."}}
+    assert v12_target(m, ok | {"output": "It ends in May, so pack soon."})
+    assert v12_target(m, ok | {"output": "It ends in March, so pack soon."}) is None
+    assert v12_target(m, ok | {"output": "It ends in may, so pack soon."}) is None
+    sel = "The bakery opens at eight. Bring two trays."
+    a = {"id": "e-change-absent-v12-4", "cat": "e-change-absent", "transcript": "change friday to saturday", "selection": sel,
+         "rule": {"action": "correct", "text": ""}}
+    assert v12_target(a, {"label": "error", "reply": ej("correct", sel)}) == ej("correct", "")
+    assert v12_target(a, {"label": "error", "reply": ej("correct", sel + " On Saturday.")}) is None
+    assert v12_target(a, {"label": "Nothing", "output": ""}) == ej("correct", "")
+    assert len({v12_prompt(p) for p in v12_plan()}) == len(v12_plan())
+    print("v12 check ok")
+
+
 # ---------- held-out eval ----------
 # Templates, sentences and phrasings below are used only here, never in training, so the held-out
 # set measures generalization to new wording (names and tools still come from the shared lexicon).
@@ -4980,6 +5341,7 @@ def main(cmd):
         check_cc4()
         check_cc6()
         check_v11()
+        check_v12()
     elif cmd == "v8":
         train, val = v8_pools()
         write(OUT / "pool-v8" / "train.jsonl", train)
@@ -5003,6 +5365,10 @@ def main(cmd):
         cc_write(OUT11, v11_plan(), v11_prompt)
     elif cmd == "teach11":
         teach11()
+    elif cmd == "write12":  # #186: see the v12 section
+        cc_write(OUT12, v12_plan(), v12_prompt)
+    elif cmd in ("teach12", "build12", "split12"):
+        {"teach12": teach12, "build12": build12, "split12": split12}[cmd]()
     elif cmd == "teach-e4b-clean":  # #156: v7's teacher inputs, for Claude
         write(LEVEL_OUT["clean"] / "teach.jsonl", level_only(jl(OUT6 / "teach.jsonl"), "clean"))
     elif cmd in ("build6", "build7", "build8", "teach8", "build10", "build11", "build-e4b-clean"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead

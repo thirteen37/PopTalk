@@ -1,0 +1,86 @@
+{
+  "items": 731,
+  "byCategory": {
+    "d-lookalike-keep": 80,
+    "d-num-control": 150,
+    "d-restate": 120,
+    "d-scope-fix": 281,
+    "e-change-absent": 100
+  },
+  "contaminationRejected": {},
+  "skipped": {
+    "v12": {
+      "d-scope-fix-near": {
+        "toTeacher": 334,
+        "teacherAgreed": 311,
+        "kept": 90
+      },
+      "d-scope-fix-far": {
+        "toTeacher": 257,
+        "teacherAgreed": 231,
+        "kept": 180
+      },
+      "d-scope-fix-may": {
+        "toTeacher": 14,
+        "teacherAgreed": 11,
+        "kept": 11
+      },
+      "d-num-control": {
+        "toTeacher": 178,
+        "teacherAgreed": 175,
+        "kept": 150
+      },
+      "d-restate": {
+        "toTeacher": 157,
+        "teacherAgreed": 131,
+        "kept": 120
+      },
+      "d-lookalike-keep": {
+        "toTeacher": 154,
+        "teacherAgreed": 128,
+        "kept": 80
+      },
+      "e-change-absent": {
+        "toTeacher": 142,
+        "teacherAgreed": 136,
+        "kept": 100
+      }
+    },
+    "v12writer": {
+      "near": {
+        "written": 335,
+        "contaminated": 1
+      },
+      "ctl": {
+        "written": 180,
+        "contaminated": 1,
+        "duplicate": 1
+      },
+      "d-lookalike-keep": {
+        "written": 164,
+        "blocked name": 3,
+        "brief": 3,
+        "contaminated": 4
+      },
+      "e-change-absent": {
+        "written": 150,
+        "contaminated": 6,
+        "blocked name": 2
+      },
+      "far": {
+        "written": 260,
+        "contaminated": 1,
+        "brief: nothing-gone": 2
+      },
+      "may": {
+        "written": 15,
+        "contaminated": 1
+      },
+      "restate": {
+        "written": 160,
+        "blocked name": 1,
+        "brief: cue": 2
+      }
+    }
+  }
+}
