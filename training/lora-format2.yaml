@@ -18,14 +18,14 @@ mask_prompt: true          # loss on the assistant turn only
 num_layers: 16             # as v7: the swap needs the same layers
 batch_size: 1
 grad_accumulation_steps: 4   # effective batch 4, as v7
-iters: 3528                # one epoch of train rows (make_data_format.zsh syncs this and the two below)
+iters: 6116                # one epoch of train rows (make_data_format.zsh syncs this and the two below)
 learning_rate: 1.0e-4
 lr_schedule:
   name: cosine_decay
   warmup: 10
-  arguments: [1.0e-4, 882, 1.0e-6]   # decay over the optimizer steps
+  arguments: [1.0e-4, 1529, 1.0e-6]   # decay over the optimizer steps
 steps_per_report: 100
-steps_per_eval: 1764
+steps_per_eval: 3058
 val_batches: 60
 save_every: 300
 max_seq_length: 2048       # a style prompt with examples plus a 150-word text and its reply: under ~1,500 tokens
