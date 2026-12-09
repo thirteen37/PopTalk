@@ -21,7 +21,7 @@ Revision 2 adds the owner's review decisions:
 - **Open-ended word pairs.** Words PopTalk writes are compared with the forms the user types, normalized (lowercase, no hyphens, dots or spaces). That learns "email" over "e-mail", "GitHub" over "Github", or "setup" over "set up", for any word, with no list. Only the differing pairs are stored, with counts, and the postpass applies them.
 - **Storage.** Counts only, in `conventions.json`: per rule form, per word pair, and per app for style rules. No sentences, no matched numbers.
 - **Pins.** Every rule, word pair and per-app style rule can be pinned. A pin works with learning off.
-- **Default and exclusions.** The switch is **off by default**. Learning skips secure input, password fields, password managers, private windows, and (by default) terminals and code editors. Per-app exclusion reuses App profiles (#96).
+- **Default and exclusions.** The switch is **off by default**. Learning skips secure input, password fields, password managers, private windows, terminals, and (by default) code editors. Terminals are always excluded in v1 (owner's decision): besides passwords they hold API keys and tokens, and a window title can't reliably say what's running. Per-app exclusion reuses App profiles (#96).
 - **#177 (per-app layout)** is subsumed: its learning becomes #199's style rules, in the same store.
 
 From history, the payoff of the rewrite rules alone is small, and history itself is no evidence of the user's conventions (see "Measure first"). Of 1,215 inserts, 31 (2.6%) contain a token a v1 rewrite rule covers. With the best guess at the user's conventions, about 10 (0.8%) would change. The style rules and word pairs can't be estimated from history at all.
@@ -107,7 +107,7 @@ These are checked at each keystroke where that's cheap; the rest are checked at 
 | Password fields that don't enable secure input | The focused element's subrole is `AXSecureTextField` (`CapturePolicy.isSensitive`) | At a match, before the readback: nothing is recorded |
 | Password managers | `CapturePolicy.passwordManagers` (`isSensitive`) | App switch: pause until the next one |
 | Private browser windows | `CapturePolicy.isPrivateWindow` | At a match |
-| Terminals | `Terminal.isTerminal`: built-in list, detection, profile override | App switch. **Excluded by default.** Shell commands ("sleep 5m", "-n 6"), password prompts that don't enable secure input, and line-editor keys the run can't follow would all skew the counts. A profile can turn learning on. |
+| Terminals | `Terminal.isTerminal`: built-in list, detection, profile override | App switch. **Always excluded in v1, no profile opt-in** (owner, 2026-12-09: terminals also hold API keys and tokens, and the window title can't reliably tell an AI prompt from a shell). Shell commands ("sleep 5m", "-n 6"), password prompts that don't enable secure input, and line-editor keys the run can't follow would all skew the counts. |
 | Code editors | A small built-in list in `CapturePolicy`: Xcode, VS Code, Zed, JetBrains IDEs, Nova | App switch. Excluded by default: "6m" in code is a duration literal, not prose. A profile can turn learning on. |
 | Per app and per site | App profiles (#96) get a new `ContextSource.conventions`, "Learn and use writing conventions". "Don't read this app's screen" leaves it alone, since typing isn't the screen. | App switch, and the domain at a match |
 | PopTalk's own inserts | They're pasted, so they never enter the run; posted keystrokes are ignored; the run resets on insert; the readback confirms only typed tokens | Always |
@@ -475,7 +475,7 @@ The sheet is 560 pt wide, with a segmented picker for its three lists:
 ## Open questions for the owner
 
 1. **Default off?** Recommended: off. Reading keystrokes is a bigger privacy step than anything PopTalk does now. You turn it on for yourself.
-2. **Terminals and code editors excluded from learning by default?** Recommended: yes, with a per-app profile to opt one in. This costs the per-app style evidence for your terminal prompts, where most of your dictation goes: the Prompt group would have to learn from the Claude app and other prompt boxes instead. If you'd rather, opt your terminals in and accept some shell-command noise in the counts.
+2. **Terminals: decided, always excluded in v1.** Code editors excluded by default? Recommended: yes, with a per-app profile to opt one in. Terminal prompts, where most dictation goes, get no per-app style evidence: the Prompt group learns from the Claude app and other prompt boxes instead.
 3. **Style-rule fallback: app, then group, then nothing?** Recommended: yes, with no global fallback. You said these conventions depend on the medium, so a global majority would carry chat habits into email.
 4. **Apply style rules only with "Format for the app" on?** Recommended: yes. That's the switch that allows the format model call, and it stays off until the format path is benched. With it off, style rules are learned and shown.
 5. **Close #177 into #199 when the style rules ship?** Recommended: yes. #199 learns the same per-app layout from your own typing instead of from screen text, with line breaks and lists added later as style rules.
