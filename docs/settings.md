@@ -77,6 +77,8 @@ iCloud Drive sync. Each toggle is off by default, and turning one off offers to 
 | Saved vocabulary | `PopTalk/vocabulary`, one file per Mac | Each file holds the latest change per term, and the newest change wins, so a delete on one Mac sticks. |
 | Usage history, when it's on | `PopTalk/history`, audio excluded | Merges your Macs' history. |
 
+PopTalk doesn't encrypt these files itself. They're end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud); without it, Apple holds the keys. On this Mac, FileVault protects them against a stolen disk, but other apps running as you can read them (#201).
+
 ## For A/B runs
 
 | Environment variable | Effect |

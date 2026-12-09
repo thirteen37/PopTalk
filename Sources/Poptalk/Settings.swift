@@ -949,7 +949,7 @@ private struct SyncSettings: View {
                     LabeledContent("History synced", value: stats.map(syncStatus) ?? "…")
                 }
             } footer: {
-                Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. With standard iCloud data protection it's encrypted, but Apple holds the keys. With Advanced Data Protection it's end-to-end encrypted.")
+                Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. Synced files are end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud).")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

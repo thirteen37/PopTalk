@@ -517,6 +517,8 @@ Usage history is opt-in (Settings → Context). Besides each request, its reply 
 - **Re-dictation:** a dictation into the same field within 30 s of the insert, or 120 s after it was deleted or undone, that is at least 0.6 similar to the last raw transcript is recorded as saying it again (`Redictation`).
 - **Trace** (#182): each request's history line lists the stages and rules it reached (`Pipeline.rules`), whether each changed or decided anything, and seconds for the timed ones. Names and numbers only, no text. [Dictation guards](guards.md#names-and-trace) has the names.
 
+**Protection** (#201): PopTalk doesn't encrypt the history itself; macOS does. FileVault protects the files on this Mac against a stolen disk. Sync (#76) writes plain JSON-lines files to iCloud Drive, end-to-end encrypted only with Advanced Data Protection on; without it, Apple holds the keys. Neither stops other apps running as you from reading the local history files.
+
 ## Memory
 
 With the default model, PopTalk uses about 1.6 GB of memory (about 3 GB with Gemma 4 E4B).
