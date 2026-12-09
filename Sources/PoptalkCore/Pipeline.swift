@@ -308,8 +308,13 @@ public struct Pipeline: Sendable {
         let spelled = Self.spelledWord(transcript, selection: selection)
         mark("spelledWord", spelled != nil)
         if let word = spelled {
-            let offer = word.caseInsensitiveCompare(selection) == .orderedSame ? nil : VocabTerm(text: word, aliases: [selection.lowercased()])
-            return PipelineResult(outcome: .replaceSelection(word, label: "Corrected"), vocabularyOffer: offer)
+            // #211: "change X to <spelling>" over a passage that has X swaps only X, as `spliceChange` does.
+            let x = Self.changeParts(transcript)?.x
+            let spliced = x.flatMap { x in SpeechMetrics.words(selection).count > SpeechMetrics.words(x).count
+                ? Self.replacingWord(x, with: word, in: selection) : nil }
+            let was = spliced == nil ? selection : x!
+            let offer = word.caseInsensitiveCompare(was) == .orderedSame ? nil : VocabTerm(text: word, aliases: [was.lowercased()])
+            return PipelineResult(outcome: .replaceSelection(spliced ?? word, label: "Corrected"), vocabularyOffer: offer)
         }
         // #53: "replace this with X" is a whole replacement; the model tends to paste the utterance.
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {

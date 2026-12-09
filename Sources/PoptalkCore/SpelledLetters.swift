@@ -12,7 +12,8 @@ extension Pipeline {
     /// Letters may be spaced, hyphenated or comma-separated: "A J A Y", "capital T-O-D-O-I-S-T".
     /// The run can start with letters heard for the spoken name ("R J A J A Y"), so each suffix of 3+ letters
     /// is scored by its best similarity (edit distance, raw or on a consonant skeleton) to the selection, to the
-    /// words just before the run, or to how the letters before it sound. The best suffix wins (ties: the longest)
+    /// words just before the run, or to how the letters before it sound; a shorter suffix only if the letters cut
+    /// off sound like it (#211). The best suffix wins (ties: the longest)
     /// if it scores at least 0.6. "capital" uppercases the next letter (the rest lowercase); "all caps" uppercases
     /// all; otherwise the word is capitalized ("Ajay"). Nil on other casing words or a "capital" on the last letter.
     /// ponytail: string similarity, not phonetics; a misheard name that sounds alike but spells differently
@@ -40,6 +41,9 @@ extension Pipeline {
         for k in 0...(letters.count - 3) {
             let word = String(letters[k...])
             let spoken = letters[..<k].compactMap { letterNames[$0] }.joined()
+            // #211: letters are dropped only as a heard name ("R J" ≈ "Ajay"), never because the rest matches X
+            // ("change jango to D J A N G O" is Django).
+            if k > 0, similarity(word, spoken) < 0.6 { continue }
             let score = (refs + (k > 0 ? [spoken] : [])).map { similarity(word, $0) }.max() ?? 0
             if score > (best?.score ?? 0) { best = (k, score) }
         }
