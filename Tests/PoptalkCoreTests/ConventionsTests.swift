@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+@testable import PoptalkCore
+
+// #199: matching typed text, the postpass and word pairs. Strings are invented.
+
+private let all = ConventionRuleSet.load()
+
+private func set(_ targets: [String: String], words: [WordPair] = []) -> ConventionSet {
+    ConventionSet(rules: all.rules.compactMap { r in targets[r.key].map { (r, $0) } }, words: words)
+}
+
+private func apply(_ s: String, _ targets: [String: String], words: [WordPair] = [], keep: [String] = []) -> String {
+    Pipeline.applyConventions(s, set(targets, words: words), keep: keep).text
+}
+
+private func seen(_ run: String) -> [String] { all.observations(endingAt: run).map { "\($0.key).\($0.form)" } }
+
+@Test func typedRunsYieldTheFormThatEndsThem() {
+    #expect(seen("see you at 6pm ") == ["time.ampm.compact_lower"])
+    #expect(seen("see you at 6 PM. ") == ["time.ampm.spaced_caps"])
+    #expect(seen("at 6:30 p.m., ") == ["time.ampm.dotted"])
+    #expect(seen("the rope is 6m ") == ["unit.length.compact"])
+    #expect(seen("about 5 kilograms ") == ["unit.length.word"])
+    #expect(seen("it costs $5.00 ") == ["money.cents.cents"])
+    #expect(seen("it costs $5. ") == ["money.cents.whole"])
+    #expect(seen("on Dec 9th ") == ["date.ordinal.ordinal"])
+    #expect(seen("ok ") == ["spell.okay.ok"])
+    #expect(seen("my favourite ") == ["spell.region.uk"])
+    #expect(seen("a v6pm ").isEmpty)
+    #expect(seen("6pm then more words ").isEmpty)
+}
+
+@Test func thePostpassRewritesTimesUnitsAndSpellings() {
+    #expect(apply("Let's meet at 6 PM tomorrow.", ["time.ampm": "compact_lower"]) == "Let's meet at 6pm tomorrow.")
+    #expect(apply("Call at 3:30 PM, then leave.", ["time.ampm": "compact_lower"]) == "Call at 3:30pm, then leave.")
+    #expect(apply("The board is 6 meters long and 5 kilograms.", ["unit.length": "compact"]) == "The board is 6m long and 5kg.")
+    #expect(apply("Took 1 m of tape.", ["unit.length": "word"]) == "Took 1 meter of tape.")
+    #expect(apply("Okay, that works. Then okay again.", ["spell.okay": "ok"]) == "Ok, that works. Then ok again.")
+    #expect(apply("My favorite color.", ["spell.region": "uk"]) == "My favourite colour.")
+    #expect(apply("It was $40.00 and 5 percent off.", ["money.cents": "whole", "percent": "sign"]) == "It was $40 and 5% off.")
+    #expect(apply("Due Dec 9.", ["date.ordinal": "ordinal"]) == "Due Dec 9th.")
+}
+
+@Test func aSentenceEndingPeriodSurvivesAndIsNotDoubled() {
+    #expect(apply("We start at 6 p.m. Bring snacks.", ["time.ampm": "compact_lower"]) == "We start at 6pm. Bring snacks.")
+    #expect(apply("We start at 6 p.m.", ["time.ampm": "compact_lower"]) == "We start at 6pm.")
+    #expect(apply("We start at 6 p.m. sharp.", ["time.ampm": "compact_lower"]) == "We start at 6pm sharp.")
+    #expect(apply("We start at 6pm.", ["time.ampm": "dotted"]) == "We start at 6 p.m.")
+}
+
+@Test func skipZonesAndKeepTermsAreLeftAlone() {
+    let t = ["unit.length": "word", "spell.okay": "okay", "time.ampm": "compact_lower"]
+    #expect(apply("See https://example.com/6m and docs/6m and `6m`.", t) == "See https://example.com/6m and docs/6m and `6m`.")
+    #expect(apply("Mail ok@example.org now.", t) == "Mail ok@example.org now.")
+    #expect(apply("Use the OK Studio app.", ["spell.okay": "ok"], keep: ["OK Studio"]) == "Use the OK Studio app.")
+    #expect(apply("Model v6m and 6m2 stay.", t) == "Model v6m and 6m2 stay.")
+    #expect(apply("Nothing to change here.", t) == "Nothing to change here.")
+}
+
+@Test func earlierRulesWinAndNothingIsRewrittenTwice() {
+    let (text, n) = Pipeline.applyConventions("At 6 PM and 7 PM.", set(["time.ampm": "compact_lower"]))
+    #expect(text == "At 6pm and 7pm." && n == 2)
+    // Idempotent: running again changes nothing.
+    #expect(Pipeline.applyConventions(text, set(["time.ampm": "compact_lower"])).count == 0)
+}
+
+@Test func wordPairsRewriteWholeWordsAndCapitalizedSentenceStarts() {
+    let w = [WordPair(from: "e-mail", to: "email"), WordPair(from: "Github", to: "GitHub")]
+    #expect(apply("E-mail me the Github link, e-mail is fine.", [:], words: w) == "Email me the GitHub link, email is fine.")
+    #expect(apply("Re-e-mail nothing; e-mails stay.", [:], words: w) == "Re-e-mail nothing; e-mails stay.")
+    #expect(apply("Please set up the room.", [:], words: [WordPair(from: "set up", to: "setup")]) == "Please setup the room.")
+}
+
+@Test func writtenWordsGiveEvidenceForDifferentlySpelledTypedWords() {
+    var w = WrittenWords()
+    w.add("I sent the e-mail to the Github team. Okay then.")
+    #expect(w.observe("email", atStart: false) == ConventionObservation(.word(wrote: "e-mail"), key: "email", form: "email"))
+    #expect(w.observe("GitHub", atStart: false)?.form == "GitHub")
+    // Agreement is reported too; the store counts it only for a known pair.
+    #expect(w.observe("e-mail", atStart: false)?.form == "e-mail")
+    // A capital at a sentence start, or all caps, isn't a spelling.
+    #expect(w.observe("E-mail", atStart: true) == nil)
+    #expect(w.observe("EMAIL", atStart: false) == nil)
+    #expect(w.observe("unseen", atStart: false) == nil)
+    #expect(w.observe("42", atStart: false) == nil)
+    w.add("We set up the demo.")
+    #expect(w.observations(endingAt: "I will setup ").map(\.form) == ["setup"])
+    #expect(w.observations(endingAt: "I will set up ").map(\.form).contains("set up"))
+}
+
+@Test func writtenWordsKeepTheNewestKeysOnly() {
+    var w = WrittenWords()
+    for i in 0..<(WrittenWords.capacity + 10) { w.add("word\(String(UnicodeScalar(97 + i % 26)!))x\(String(repeating: "q", count: i / 26 + 1))") }
+    #expect(w.entries.count <= WrittenWords.capacity)
+}
+
+@Test func typedFixesGiveRuleAndWordEvidence() {
+    #expect(all.fixObservations(old: "6 PM", new: "6pm") == [ConventionObservation(.rule(version: 1), key: "time.ampm", form: "compact_lower")])
+    #expect(all.fixObservations(old: "Github", new: "GitHub") == [ConventionObservation(.word(wrote: "Github"), key: "github", form: "GitHub")])
+    #expect(all.fixObservations(old: "the cat", new: "a dog").isEmpty)
+}
