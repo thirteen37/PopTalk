@@ -662,7 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await TextIO.retype(deleting: n, then: new)
             return true
         }
-        guard let field = TextIO.focusedElement(), TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
+        guard let field = TextIO.focusedElement(), await TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
         await TextIO.replaceSelection(new)
         return true
     }
@@ -707,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for step in steps {
             switch step {
             case .select(let location, let length):
-                guard let field, TextIO.select(location: location, length: length, expecting: last.prefix + last.text,
+                guard let field, await TextIO.select(location: location, length: length, expecting: last.prefix + last.text,
                                                in: field) else { continue }
                 typing?.end(flush: false)  // the edit isn't the user's typing
                 // A paste of "" leaves the selection in some editors (ProseMirror): a Backspace deletes it.
