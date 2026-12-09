@@ -659,6 +659,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// terminal by backspaces and a paste (#79); elsewhere by selecting it (checked by reading it back) and pasting
     /// over it. A raw insert's cleanup, and every undo in a terminal, goes through here.
     private func replaceLast(_ last: LastInsert<AXUIElement>, with new: String, raw: Bool = false) async -> Bool {
+        // An `AXUndo` app (#93) may not take an AX selection (Beeper's composer): undo's steps, select else backspaces.
+        if last.axUndo != nil { return await takeBack(last, putting: new) }
         guard canEdit(last, raw: raw) else { return false }
         if let n = backspaces(last) {
             let typed = last.prefix + last.text  // #89: graphemes vs UTF-16 of what the backspaces delete
