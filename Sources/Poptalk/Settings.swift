@@ -71,6 +71,7 @@ struct SettingsView: View {
     let status: StatusModel
     let store: VocabularyStore
     let learned: LearnedTerms
+    let conventions: TypingLearner
     let history: HistoryStore
     let stats: UsageStatsStore
     /// Retries whatever failed to load (speech model and/or LLM models).
@@ -198,6 +199,7 @@ struct SettingsView: View {
                 Text("What PopTalk reads on each press to understand what you're writing. Selected text is always used (edits need it), saved vocabulary always boosts recognition, and password fields are never read. Screen text needs Screen Recording. Apps turns sources off for one app or website.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            ConventionsSection(learner: conventions)
             HistorySection(history: history)
         }
         .formStyle(.grouped)
@@ -665,6 +667,15 @@ private struct ProfileSheet: View {
                         Text("In a terminal, PopTalk undoes and edits with backspaces, since ⌘Z isn't a text undo there.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if CapturePolicy.isCodeEditor(draft.bundleID) {
+                        Section {
+                            Toggle("Learn writing conventions from typing here", isOn: Binding(
+                                get: { draft.learnTyping == true }, set: { draft.learnTyping = $0 ? true : nil }))
+                        } footer: {
+                            Text("Off by default in code editors, since most of what's typed there is code. Terminals are never learned from.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -672,7 +683,7 @@ private struct ProfileSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(others.contains { $0.id == draft.id } ? "Save" : "Add") {
                     draft.domain = AppProfile.host(draft.domain)
-                    if !appOnly { draft.terminal = nil }
+                    if !appOnly { (draft.terminal, draft.learnTyping) = (nil, nil) }
                     save(draft)
                     dismiss()
                 }
@@ -816,6 +827,7 @@ private extension ContextSource {
         case .screenVocabulary: "Boost recognition with words on screen"
         case .rememberScreenTerms: "Use remembered screen terms"
         case .learnScreenTerms: "Remember screen terms from here"
+        case .conventions: "Learn and use writing conventions"
         }
     }
 }

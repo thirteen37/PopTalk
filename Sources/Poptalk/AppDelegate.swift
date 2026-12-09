@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
+    /// Writing conventions learned from typing, and the postpass's rules and pins (#199).
+    let conventions = TypingLearner()
     /// The Stats tab's counts (#202), kept with history on or off; counts and saved-term keys only.
     let stats = UsageStatsStore()
     /// Names and jargon from the opt-in history (#206), ranked; none with history off. Prompt vocabulary only, never boosted.
@@ -74,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 self?.settingsWork?.cancel()
                 let work = DispatchWorkItem {
-                    self?.prepareModels(); self?.loadTranscriber()
+                    self?.prepareModels(); self?.loadTranscriber(); self?.updateConventionsFront()
                     self?.recorder.prepare(deviceUID: Settings.inputDeviceUID)  // a no-op unless the input changed
                 }
                 self?.settingsWork = work
@@ -87,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let app = NSWorkspace.shared.frontmostApplication { self?.isTerminal(app) }
+                self?.conventions.reset()
+                self?.updateConventionsFront()
             }
         }
         hotkey = Hotkey(onPress: { [weak self] in self?.pressed(afterTap: $0) },
@@ -97,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onTapSettled: { [weak self] in self?.overlay.tapped() },
                         onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
+        hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
+        updateConventionsFront()
         installHotkeyWhenTrusted()  // also checks permissions
         if let tab = status.value.launchTab { openSettings(at: tab) }
     }
@@ -442,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var request = Request(transcript: heard.text, selection: selection, context: snapshot, cleanup: profile.cleanup)
             request.terms = terms
             request.format = formatStyle(profile)
+            request.conventions = conventions.conventions(sources)
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
             // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
             // showed, as heard then. Not when Best-of picked another recognizer's hearing (#164), on purpose.
@@ -638,6 +645,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Bundle ID → `Terminal.detect` (#92).
     private var terminalApps: [String: Bool] = [:]
+    /// Apps `Terminal.detect` is still checking: not learned from until it's done (#199).
+    private var terminalPending: Set<String> = []
+
+    /// #199: whether typing in the frontmost app may teach conventions, worked out when it comes to the front (or the
+    /// profiles or terminal detection change), not per keystroke. Never PopTalk itself, a terminal (or an app still
+    /// being checked) or password manager, a code editor unless its profile opts in, nor an app whose profile turns
+    /// conventions off. Website
+    /// profiles aren't looked up per keystroke: they stop the rewriting, not the learning.
+    private func updateConventionsFront() {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { conventions.front = nil; return }
+        let terminal = isTerminal(app)
+        let allowed = app.processIdentifier != getpid() && !terminalPending.contains(id)
+            && AppProfiles.learnsTyping(bundleID: id, terminal: terminal, profiles: AppProfiles.load(.standard))
+        conventions.front = (app.processIdentifier, id, allowed)
+    }
 
     /// Whether `app` is a terminal: its app profile's Terminal setting (#152), else the bundle-ID list, else
     /// `Terminal.detect`, started off the main thread the first time an app is seen (on activation, see launch).
@@ -647,7 +669,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let listed = Terminal.contains(id)
             terminalApps[id] = listed
             if !listed, let url = app.bundleURL {
-                Task { @MainActor in terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value }
+                terminalPending.insert(id)
+                Task { @MainActor in
+                    terminalApps[id] = await Task.detached { Terminal.detect(bundleID: id, at: url) }.value
+                    terminalPending.remove(id)
+                    updateConventionsFront()
+                }
             }
         }
         return Terminal.isTerminal(id, profiles: AppProfiles.load(.standard), detected: terminalApps[id] ?? false)
@@ -780,6 +807,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     var request = Request(transcript: text, selection: fixed.selection, context: fixed.context, cleanup: fixed.cleanup)
                     request.terms = fixed.terms
                     request.format = fixed.format
+                    request.conventions = fixed.conventions
                     speculate(request, fixed, heard: samples.count, since: tick)
                 }
                 showLive()
@@ -810,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private struct LiveInput {
         let context: ScreenSnapshot, selection: String?, cleanup: CleanupLevel, terms: [VocabTerm], boost: [VocabTerm], learned: [VocabTerm]
         let lexicon: [String]
-        let format: AppFormatStyle?
+        let format: AppFormatStyle?, conventions: ConventionSet?
         let complete: Pipeline.Complete, models: ModelSettings.Selection, features: DictationFeatures
     }
 
@@ -833,7 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let (terms, boost) = pressTerms(context, sources, learned: learned)
         return LiveInput(context: context, selection: selection, cleanup: profile.cleanup, terms: terms, boost: boost, learned: learned,
                          lexicon: lexiconTerms(),
-                         format: formatStyle(profile), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
+                         format: formatStyle(profile), conventions: conventions.conventions(sources), complete: complete, models: Settings.selection, features: DictationFeatures(.standard, sources: sources))
     }
 
     /// The press's format style (#170): its profile's, with "Format for the app" on; nil (None) when off, or when the
@@ -931,6 +959,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     stats.update { $0.typedFix(id, fix) }
                     history.append(HistoryEvent(.typedCorrection, id: id, text: fix.text))
                 }
+                conventions.fixed(fix)
                 let reverted = fix.reverted(written)
                 if !reverted.isEmpty { Timing.log.info("typed fix: forgot \(self.learned.forget(reverted)) learned terms") }
             },
@@ -1015,6 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             watchTyping(field, pasted: space + text, transcript: raw.request.transcript, id: last.requestID, written: wrote)
         }
         if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text, id: id) }
+        if pasted { conventions.wrote(text) }  // #199: in memory, to compare the user's spellings with
         // No confirmed paste: ⌘Z could undo something unrelated (e.g. a Finder move).
         let inserted = lastInsert
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
@@ -1108,7 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
             tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
-                let view = SettingsView(tab: t, status: status, store: store, learned: learned, history: history, stats: stats) { [weak self] in
+                let view = SettingsView(tab: t, status: status, store: store, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }

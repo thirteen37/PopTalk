@@ -147,7 +147,15 @@ enum ScreenContext {
                                          bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
 
-    private static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
+    /// App `pid`'s focused window is a private browser window (see `CapturePolicy.isPrivateWindow`). AX only, so it
+    /// can run off the main thread (#199's learner).
+    static func isPrivateWindow(pid: pid_t, bundleID: String) -> Bool {
+        let window: AXUIElement? = attr(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
+        return CapturePolicy.isPrivateWindow(bundleID: bundleID, title: window.flatMap { attr($0, kAXTitleAttribute) } ?? "",
+            addressField: bundleID == "com.apple.Safari" ? window.flatMap(addressFieldDescription) : nil)
+    }
+
+    static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success else { return nil }
         return v as? T

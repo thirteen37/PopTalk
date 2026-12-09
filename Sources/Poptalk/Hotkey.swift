@@ -21,6 +21,8 @@ final class Hotkey {
     var shifted: Bool { gesture.shifted }
     /// Shift made the held press raw, once per press; not called when Shift was already down at the press.
     var onShift: () -> Void = {}
+    /// Every other process's key-down and mouse-down (#199, `TypingLearner`).
+    var onEvent: (CGEventType, CGEvent) -> Void = { _, _ in }
 
     init(onPress: @escaping (_ afterTap: Bool) -> Void, onRelease: @escaping () -> Void, onCancel: @escaping () -> Void,
          onTap: @escaping () -> Void, onTapSettled: @escaping () -> Void, onDoubleTap: @escaping () -> Void) {
@@ -37,6 +39,8 @@ final class Hotkey {
     func install() -> Bool {
         guard tap == nil else { return true }
         let mask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.rightMouseDown.rawValue)
+            | (1 << CGEventType.otherMouseDown.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
             eventsOfInterest: CGEventMask(mask),
@@ -56,6 +60,7 @@ final class Hotkey {
     private func handle(_ type: CGEventType, _ event: CGEvent) {
         // Ignore keystrokes PopTalk itself posts (⌘C fallback while the key is held).
         if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
+        onEvent(type, event)
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
