@@ -67,7 +67,19 @@ def iterate_batches(dataset, batch_size, max_seq_length, loop=False, seed=None, 
         epoch += 1
 
 
+def config_seed(argv: list[str]) -> int:
+    """The run's seed as mlx_lm.lora resolves it: --seed, else the config's, else its default 0. trainer.train calls
+    iterate_batches without one, so it has to be bound here or every run hashes with seed None."""
+    import yaml
+    if "--seed" in argv:
+        return int(argv[argv.index("--seed") + 1])
+    cfg = yaml.safe_load(open(argv[argv.index("--config") + 1])) if "--config" in argv else {}
+    return int(cfg.get("seed", 0))
+
+
 if __name__ == "__main__":
-    lora.train = functools.partial(trainer.train, iterate_batches=iterate_batches)
+    seed = config_seed(sys.argv)
+    print(f"lora_ordered: hash order seed {seed}", file=sys.stderr)
+    lora.train = functools.partial(trainer.train, iterate_batches=functools.partial(iterate_batches, seed=seed))
     sys.argv[0] = "mlx_lm.lora"
     lora.main()
