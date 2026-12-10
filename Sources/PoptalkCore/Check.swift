@@ -97,4 +97,56 @@ extension Pipeline {
         let ends = lead.last.map { ".!?".contains($0) } == true
         return lead.prefix(1).uppercased() + lead.dropFirst() + " " + (ends ? String(out) : lowercasingFirstWord(out, unlessNamedIn: transcript))
     }
+
+    /// A screen term must score this by `soundSimilarity` against a run of 1–3 of the spoken words it replaced, joined,
+    /// digits read as words, to be a misheard term fixed (#190). Fixes score 0.57–1 ("pop top" → "Poptalk" 0.57,
+    /// "cotypers" → "Cotypist" 0.63, "E for B" → "E4B" 1 on skeletons); unrelated names 0–0.25.
+    static let swapMin = 0.5
+    private static let digitWords = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+    /// #190: where the reply put a screen term in place of spoken words that don't sound like it. A screen term here is
+    /// a reply word of 3+ characters, with a letter and not a number, that wasn't said, and that the screen the model saw
+    /// has as a `TermExtractor` term or as a word that isn't `isCommonWord`. The words it replaced are the transcript's
+    /// between the `Alignment` anchors around it; a term added with none replaced isn't a swap. Each swap: the reply's
+    /// unaligned words around the term, and the spoken words to put back when the swap is clear (those words are the
+    /// term alone, and it replaced 1–3 words), else nil.
+    /// ponytail: spelling, not phonetics; a swap to a name spelled much like the spoken one passes.
+    static func screenSwaps(_ output: String, transcript: String, screen: String) -> [(wrote: Range<String.Index>, said: String?)] {
+        let shown = Set(Alignment.tokens(screen).map(\.word))
+        let a = Alignment(said: transcript, wrote: output)
+        let heard = Set(a.said.map(\.word))
+        func unsaid(_ w: String) -> Bool {
+            w.count >= 3 && shown.contains(w) && !heard.contains(w) && w.contains(where: \.isLetter) && !isNumberPhrase(w)
+        }
+        guard a.wrote.contains(where: { unsaid($0.word) }) else { return [] }
+        let terms = Set(TermExtractor.terms(from: screen, limit: .max).flatMap { Alignment.tokens($0.text).map(\.word) })
+        func spoken(_ s: String) -> String { s.map { $0.wholeNumberValue.map { digitWords[$0] } ?? String($0) }.joined() }
+        var swaps: [(wrote: Range<String.Index>, said: String?)] = [], j = 0
+        while j < a.wrote.count {
+            guard a.from[j] == nil else { j += 1; continue }
+            let k = (j..<a.wrote.count).first { a.from[$0] != nil } ?? a.wrote.count
+            let gap = a.wrote[j..<k], said = a.said[(j == 0 ? 0 : a.from[j - 1]! + 1)..<(k == a.wrote.count ? a.said.count : a.from[k]!)]
+            j = k
+            let runs = said.indices.flatMap { i in (i + 1...min(i + 3, said.endIndex)).map { spoken(said[i..<$0].map(\.word).joined()) } }
+            guard !said.isEmpty, gap.contains(where: { t in
+                unsaid(t.word) && (terms.contains(t.word) || !isCommonWord(t.word))
+                    && !runs.contains { soundSimilarity(spoken(t.word), $0) >= swapMin }
+            }) else { continue }
+            let clear = gap.count == 1 && said.count <= 3
+            swaps.append((gap.first!.range.lowerBound..<gap.last!.range.upperBound,
+                          clear ? String(transcript[said.first!.range.lowerBound..<said.last!.range.upperBound]) : nil))
+        }
+        return swaps
+    }
+
+    /// #190: each clear `screenSwaps` term replaced by the spoken words, capitalized when the term was.
+    static func restoreSpoken(_ output: String, transcript: String, screen: String) -> String {
+        var out = "", at = output.startIndex
+        for s in screenSwaps(output, transcript: transcript, screen: screen) {
+            guard let said = s.said else { continue }
+            out += output[at..<s.wrote.lowerBound] + (output[s.wrote].first!.isUppercase ? said.prefix(1).uppercased() + said.dropFirst() : said)
+            at = s.wrote.upperBound
+        }
+        return out + output[at...]
+    }
 }

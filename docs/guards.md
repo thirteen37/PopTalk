@@ -24,8 +24,8 @@ flowchart TD
     G -- no --> M["Cleanup model, replyLimit = maxCleanupLength<br/>timeout 4 s + 20 ms/word<br/>5 words or fewer: no screen text"]
     M -- ModelLoading --> L["Raw: model loading, degraded"]
     M -- timeout or error --> O["Raw, no rejectedBy"]
-    M -- reply --> F["Repairs: stripChatter, restoreMarks, openingCue, opener"]
-    F --> J{"First reject that holds:<br/>empty, echoesContext, length,<br/>dropsContent, dropsCorrection, dropsProtected"}
+    M -- reply --> F["Repairs: stripChatter, restoreMarks, openingCue, opener,<br/>restoreSpoken"]
+    F --> J{"First reject that holds:<br/>empty, echoesContext, length,<br/>dropsContent, dropsCorrection, dropsProtected,<br/>swapsScreenTerm"}
     J -- one holds --> X["Raw: rejectedBy = its name"]
     J -- none --> FP{"Fidelity probe on,<br/>score below +2.0?"}
     FP -- yes --> X
@@ -48,8 +48,8 @@ flowchart TD
    - A dictation of 5 words or fewer gets [no screen text](#short-dictations-get-no-screen-text) in its prompt (#116).
    - Model still loading: **raw, model loading** ([degraded](#model-loading)).
    - Timeout or error: **raw on timeout**.
-7. The [repairs](#repairs), in order: `stripChatter`, `restoreMarks`, `openingCue`, `opener`.
-8. The [rejects](#rejects), in order: `empty`, `echoesContext`, `length`, `dropsContent`, `dropsCorrection`, `dropsProtected`. The first that holds: **raw on reject**, with `rejectedBy`.
+7. The [repairs](#repairs), in order: `stripChatter`, `restoreMarks`, `openingCue`, `opener`, `restoreSpoken`.
+8. The [rejects](#rejects), in order: `empty`, `echoesContext`, `length`, `dropsContent`, `dropsCorrection`, `dropsProtected`, `swapsScreenTerm`. The first that holds: **raw on reject**, with `rejectedBy`.
 9. The [fidelity probe](#fidelity-probe), if on and no reject held: below its threshold, **raw on reject** with `rejectedBy` "fidelityProbe".
 10. [Format for the app](how-it-works.md#format-for-the-app) (#170), if on. Only a used cleanup reply can get the format model, within the [time budget](#timeout-and-time-budget). Raw, Verbatim and skipped dictations get the code rules only.
 11. The text is fitted to the cursor (`fitToCursor`) and goes in: the **cleaned** reply if nothing rejected it, else the raw transcript.
@@ -111,6 +111,7 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
 | `restoreMarks` | Marks the prepass made that the model changed or added | Puts them back as the prepass wrote them | #75, #77 |
 | `openingCue` | An opening "no", "sorry", "wait" or "actually" the model dropped | Puts the cue back as "No, " | #105 |
 | `opener` | Openers starting the transcript that the model dropped: "so", "and", "but", "well", "okay", an interjection before , . ! ? ("Oops,", "Great.", "By the way,"), or a first-word "like" with no pause after it | Puts them back as said, capitalized | #171, #208 |
+| `restoreSpoken` | A [screen swap](#screen-swaps) the reply made in one word for 1–3 spoken words | Puts the spoken words back in its place, capitalized if the term was | #190 |
 
 - **`stripChatter`.** It unescapes `&amp;` last, so "&amp;lt;" stays "&lt;" (#145).
 - **`restoreMarks`.**
@@ -125,6 +126,19 @@ The repairs put back what the model dropped or changed by mistake, and strip wha
   - Only when the reply starts with no opener of its own but with a word said after them, or letters spelled after them joined ("like G P S" → "GPS"), so a misheard name ("and I" for a name) stays.
   - "Like" only as the first word with no mark or um/uh after it ("like the blue one", #208): "Like, …" and "so like …" are filler.
   - Not after a spoken cancel.
+- Repairs see the screen the model saw, as the rejects do ([What a reject sees](#what-a-reject-sees)). Only `restoreSpoken` reads it.
+
+### Screen swaps
+
+The cleanup model can write an on-screen name in place of a spoken one that sounds nothing like it: "the larkspur summary" said under a window titled "Quillon" comes out "the Quillon summary". The fidelity probe can't tell that from a good term fix (a misheard tool name written as the on-screen name it sounds like), so it is a rule (`screenSwaps` in `Check.swift`, #190).
+
+- **What counts.** A reply word of 3+ characters, with a letter and not a number, that wasn't said, and that the screen the model saw has as a `TermExtractor` term (capitalized, camelCase, all caps, digits) or as a word that isn't a dictionary word ("lazygit").
+- **What it replaced.** The said words between the reply words on either side of it that `Alignment` pairs with the transcript. None: the term was added, not swapped, and it isn't one.
+- **Sounds like.** The term must score 0.5 by `soundSimilarity` (spelling or consonant skeleton, with `soundFold`) against a run of 1–3 of those words joined, digits read as words. Fixes score 0.57–1: "pop top" → "Poptalk" 0.57, "cotypers" → "Cotypist" 0.63, "wool tree" → "worktree" and "SIFTAS" → "Siftr" 0.75, "Shift for" → "Siftr" 0.8, "E for B" → "E4B" and "lazy gateway" → "lazygit" 1 on skeletons. Unrelated names score 0–0.25.
+- **Restore or reject.** When the term is the only new reply word there and it replaced 1–3 words, `restoreSpoken` puts them back. Otherwise (more words rewritten around it, or more than 3 replaced) `swapsScreenTerm` rejects the reply to raw.
+- It never fires with no screen, or on a casing change, a term that was said (a self-correction to it included), or a digit.
+- Saved vocabulary isn't on the screen, so a vocabulary term the model wrote for its alias isn't checked.
+- Ceiling: it compares spellings, not sounds. A swap to a name spelled much like the spoken one passes.
 
 ### Alignment
 
@@ -150,6 +164,7 @@ A reject catches a reply that is wrong in a way no repair can fix. The first tha
 | `dropsContent` | The reply lost at least 3 content words and more than 40% of them: the model kept only part of the dictation. | #47, #102, #137, #148 |
 | `dropsCorrection` | The reply has none of the content words said after the last correction cue: the model cut the dictation off at the cue. | #173 |
 | `dropsProtected` | A ( … ), “ … ” or " … " span from the transcript isn't in the reply in order, or the reply has fewer line breaks than the transcript. | #61 |
+| `swapsScreenTerm` | A [screen swap](#screen-swaps) is left that `restoreSpoken` couldn't undo. | #190 |
 
 **`echoesContext`**
 
@@ -300,6 +315,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `insertDedupe` | An insert that repeats the selection has it removed | |
 
 - A failed or timed-out edit (20 s) leaves the selection unchanged and says so.
+- No [screen swap](#screen-swaps) check: an edit's reply is meant to differ from what was said. A bare phrase dictated over a selection (`replace`) could still have a spoken name swapped for a screen term (#190).
 
 ## Names and trace
 
