@@ -33,3 +33,12 @@ def test_another_seed_is_another_order():
 
 def test_same_seed_same_order():
     assert order(range(100)) == order(range(100))
+
+
+def test_config_seed_reads_flag_then_config(tmp_path):
+    from lora_ordered import config_seed
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("seed: 61\n")
+    assert config_seed(["x", "--config", str(cfg)]) == 61
+    assert config_seed(["x", "--config", str(cfg), "--seed", "62"]) == 62
+    assert config_seed(["x"]) == 0
