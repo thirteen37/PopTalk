@@ -518,6 +518,34 @@ public enum MLXProvider {
         return (scores, reused)
     }
 
+    /// PoptalkBench `--margin` (#214): per reply, the mean log P per token of its tokens after `messages`' prompt
+    /// (generation prompt included), teacher-forced on the model as loaded, without the prefix cache. The prompt is
+    /// prefilled once; each reply runs on a copy of its cache.
+    /// ponytail: the turn-end token isn't scored, so a reply that should stop early isn't penalised for running on;
+    /// fine for edits' JSON, which both replies end with "}".
+    public static func replyLogProbs(_ model: String, _ messages: [ChatMessage], _ replies: [String]) async throws -> [Double] {
+        let (container, _, _, _, _, _) = try await models.container(model)
+        let prompt = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
+        guard prompt.count > 1 else { throw LLMError(description: "mlx: empty prompt") }
+        return try await container.perform { context in
+            let cache = try context.model.newCache(parameters: nil)
+            let text = LMInput(tokens: MLXArray(prompt.map(Int32.init))).text
+            let step = PrefillParameters.defaultStepSize
+            for s in stride(from: 0, to: prompt.count - 1, by: step) {
+                _ = context.model(text[.newAxis, s ..< min(s + step, prompt.count - 1)], cache: cache, state: nil)
+                eval(cache)
+            }
+            return try replies.map { reply in
+                let ids = context.tokenizer.encode(text: reply, addSpecialTokens: false)
+                guard !ids.isEmpty else { throw LLMError(description: "mlx: empty reply") }
+                let input = LMInput(tokens: MLXArray(([prompt.last!] + ids.dropLast()).map(Int32.init))).text
+                let logits = context.model(input[.newAxis, 0...], cache: cache.map { $0.copy() }, state: nil).logits[0].asType(.float32)
+                let next = MLXArray(ids.map(Int32.init)).expandedDimensions(axis: -1)
+                return Double((takeAlong(logits, next, axis: -1).squeezed(axis: -1) - logSumExp(logits, axis: -1)).mean().item(Float.self))
+            }
+        }
+    }
+
     /// Generation on top of a stored prompt prefix (#42): a copy of `entry`'s cache, cut back to the shared prefix,
     /// is prefilled up to `plan.snapshot` and stored again there; `generate` prefills the rest as usual. Stored
     /// caches are only ever copied, never generated into. With the cache off, `plan` is empty: a plain generation.
