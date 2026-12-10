@@ -289,7 +289,7 @@ if [[ ${1:-} == counts ]]; then
 fi
 
 zparseopts -D -E -F -- -model:=model -timeout:=timeout -subset:=s -guards:=guards -skip-gate:=gate -fidelity:=fid -format:=fmt -history+:=hist -words=words -edits=edits -commands=cmdcount -lexicon-count=lexcount -keep=keep || exit 1
-model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v7} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
+model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v8} timeout=${timeout[-1]:-4} subset=${s[-1]:-}
 [[ ${gate[-1]:-off} == (on|off) ]] || { print -u2 -- "--skip-gate takes on or off"; exit 1 }
 [[ ${fid[-1]:-on} == (on|shadow|off) ]] || { print -u2 -- "--fidelity takes on, shadow or off"; exit 1 }
 [[ ${fmt[-1]:-off} == (on|off|base|e4b) || -d ${fmt[-1]} ]] || { print -u2 -- "--format takes on, off, base, e4b or an adapter dir"; exit 1 }

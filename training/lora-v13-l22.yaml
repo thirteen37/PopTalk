@@ -1,0 +1,31 @@
+# lora-v13.yaml with LoRA on the last 22 of 35 layers instead of 16, so it covers Gemma 4 E2B's KV-computing layers
+# 13-14 (#186). Same rows, seed and order; make_data_v13.zsh syncs iters here too. Judge the layer change on its own
+# against lora-v7h-l22.yaml (v7h's rows, 22 layers).
+#   uv run --project training python training/lora_ordered.py --config training/lora-v13-l22.yaml   holds the GPU
+model: mlx-community/gemma-4-e2b-it-4bit
+train: true
+data: training/out/v13/data
+adapter_path: training/out/adapters-v13-l22
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 22             # last 22 of 35 layers: covers the KV-computing layers 13-14
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4; batch 4 pushed a shared 24 GB Mac into swap (262k-vocab logits)
+iters: 6767
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 1691, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 3383
+val_batches: 60
+save_every: 300
+max_seq_length: 3072       # longest v6 row ~9,300 characters, about 2,300 tokens
+grad_checkpoint: true
+seed: 61
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0

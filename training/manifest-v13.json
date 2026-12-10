@@ -1,0 +1,135 @@
+{
+  "items": 745,
+  "byCategory": {
+    "d-lookalike-keep": 80,
+    "d-num-control": 150,
+    "d-restate": 120,
+    "d-scope-fix": 236,
+    "d-scope-keep": 59,
+    "e-change-absent": 50,
+    "e-change-in-passage": 50
+  },
+  "contaminationRejected": {},
+  "skipped": {
+    "v13": {
+      "d-scope-fix-near": {
+        "toTeacher": 334,
+        "teacherAgreed": 311,
+        "kept": 90
+      },
+      "d-scope-fix-far": {
+        "toTeacher": 217,
+        "teacherAgreed": 195,
+        "kept": 65
+      },
+      "d-scope-fix-may": {
+        "toTeacher": 14,
+        "teacherAgreed": 11,
+        "kept": 11
+      },
+      "d-num-control": {
+        "toTeacher": 178,
+        "teacherAgreed": 175,
+        "kept": 150
+      },
+      "d-restate": {
+        "toTeacher": 157,
+        "teacherAgreed": 131,
+        "kept": 120
+      },
+      "d-lookalike-keep": {
+        "toTeacher": 154,
+        "teacherAgreed": 128,
+        "kept": 80
+      },
+      "d-scope-keep-sorry": {
+        "toTeacher": 20,
+        "teacherAgreed": 17,
+        "kept": 15
+      },
+      "d-scope-keep-actually": {
+        "toTeacher": 20,
+        "teacherAgreed": 18,
+        "kept": 15
+      },
+      "d-scope-keep-not": {
+        "toTeacher": 19,
+        "teacherAgreed": 16,
+        "kept": 15
+      },
+      "d-scope-keep-nolater": {
+        "toTeacher": 19,
+        "teacherAgreed": 14,
+        "kept": 14
+      },
+      "d-scope-fix-two": {
+        "toTeacher": 57,
+        "teacherAgreed": 51,
+        "kept": 40
+      },
+      "d-scope-fix-adj": {
+        "toTeacher": 37,
+        "teacherAgreed": 36,
+        "kept": 30
+      },
+      "e-change-in-passage": {
+        "toTeacher": 80,
+        "teacherAgreed": 75,
+        "kept": 50
+      },
+      "e-change-absent": {
+        "toTeacher": 80,
+        "teacherAgreed": 75,
+        "kept": 50
+      }
+    },
+    "v13writer": {
+      "d-scope-fix-near": {
+        "from v12": 334
+      },
+      "d-num-control": {
+        "from v12": 178
+      },
+      "d-lookalike-keep": {
+        "from v12": 154
+      },
+      "d-scope-fix-far": {
+        "from v12": 257,
+        "person slot": 40
+      },
+      "d-scope-fix-may": {
+        "from v12": 14
+      },
+      "d-restate": {
+        "from v12": 157
+      },
+      "adj": {
+        "written": 40,
+        "contaminated": 1,
+        "brief: fix-order": 2
+      },
+      "keep-actually": {
+        "written": 20
+      },
+      "keep-nolater": {
+        "written": 20,
+        "contaminated": 1
+      },
+      "keep-not": {
+        "written": 20,
+        "contaminated": 1
+      },
+      "keep-sorry": {
+        "written": 20
+      },
+      "pair": {
+        "written": 80
+      },
+      "two": {
+        "written": 60,
+        "contaminated": 2,
+        "blocked name": 1
+      }
+    }
+  }
+}
