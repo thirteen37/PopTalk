@@ -4,8 +4,8 @@ import Testing
 
 // #108: the dictation guards are named lists, run in order; PoptalkBench --guards turns steps off.
 @Test func guardNamesAreUniqueAndOrdered() {
-    #expect(Pipeline.guardNames == ["spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedUnit", "stripChatter", "restoreMarks", "openingCue", "opener",
-                                    "empty", "echoesContext", "length", "dropsContent", "dropsCorrection", "dropsProtected"])
+    #expect(Pipeline.guardNames == ["spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedUnit", "stripChatter", "restoreMarks", "openingCue", "opener", "restoreSpoken",
+                                    "empty", "echoesContext", "length", "dropsContent", "dropsCorrection", "dropsProtected", "swapsScreenTerm"])
     #expect(Set(Pipeline.guardNames).count == Pipeline.guardNames.count)
 }
 
