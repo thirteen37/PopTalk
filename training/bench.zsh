@@ -20,6 +20,8 @@
 # Runs per case: BENCH_RUNS (default 3; #214: 1 when judging recipes on several seeds, training/multi_seed.zsh). The
 # speech set runs once either way. `--margin` (#214) passes through like any trailing flag.
 set -euo pipefail
+# Build first: a stale release binary silently benches old code (a --margin run after #214 recorded nothing).
+swift build -c release --product PoptalkBench > .build/bench-build.log 2>&1 || { print -u2 "Build failed: .build/bench-build.log"; exit 1 }
 runs=${BENCH_RUNS:-3}
 m=$1; shift
 edit=()
