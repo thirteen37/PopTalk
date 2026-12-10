@@ -333,7 +333,7 @@ A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-proce
 
 | Option | Notes |
 | --- | --- |
-| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v7`, applied unfused on the base, for both of PopTalk's jobs |
+| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v8`, applied unfused on the base, for both of PopTalk's jobs. v8 (#186) is the average of three training runs; it handles self-corrections that replace part of what was said ("Tuesday, no, Wednesday morning") better than v7, which is still bundled as a custom model id (`adapters/gemma-4-e2b-poptalk-v7`) |
 | Base Gemma 4 E4B | With prompts tuned for it |
 | A custom model id | A local LoRA adapter folder (as `training/` makes), applied on its base at load |
 
