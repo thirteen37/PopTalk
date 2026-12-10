@@ -149,6 +149,25 @@ public struct BenchCase: Decodable, Sendable {
         }
     }
 
+    /// #214: the reply this case wants, in the model's own JSON `reply`: its "text" value swapped for `expectExact`
+    /// and, when its action is outside `expectAction`'s family, its action too; the rest kept byte for byte, so a
+    /// margin against `reply` measures the text. nil without `expectExact` or a "text" string in `reply`.
+    public func expectedReply(_ reply: String) -> String? {
+        guard let expectExact else { return nil }
+        func value(_ key: String, _ s: String) -> Range<String.Index>? {
+            let re = try! NSRegularExpression(pattern: #""\#(key)"\s*:\s*"((?:[^"\\]|\\.)*)""#)
+            return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)).flatMap { Range($0.range(at: 1), in: s) }
+        }
+        let enc = JSONEncoder()
+        enc.outputFormatting = .withoutEscapingSlashes
+        guard let r = value("text", reply), let json = try? enc.encode(expectExact) else { return nil }
+        var out = reply.replacingCharacters(in: r, with: String(decoding: json, as: UTF8.self).dropFirst().dropLast())
+        if let want = expectAction, EditAction(rawValue: want) != nil, let a = value("action", out), Self.family(String(out[a])) != Self.family(want) {
+            out.replaceSubrange(a, with: want)
+        }
+        return out
+    }
+
     /// replace / correct / edit all replace the selection identically; only the overlay label differs.
     static func family(_ action: String) -> String { ["replace", "correct", "edit"].contains(action) ? "replaceSelection" : action }
 }
@@ -172,6 +191,9 @@ public struct BenchRun: Codable, Sendable {
     /// `PipelineResult.rejectedBy`: the guard that made it a raw fallback, and for "length" its limit (#103).
     public var rejectedBy: String? = nil
     public var lengthLimit: Int? = nil
+    /// `--margin` (#214), edit cases with `expectExact`: the teacher-forced mean log-prob per token of the expected
+    /// reply (`BenchCase.expectedReply`) minus the model's own; 0 when they're the same reply.
+    public var margin: Double? = nil
     public var passed: Bool { failures.isEmpty }
     /// A guard (insert ask, blank text) changed the model's action family.
     public var overridden: Bool { modelAction.map { BenchCase.family($0) != BenchCase.family(action) } ?? false }
@@ -311,6 +333,76 @@ public struct BenchReport: Codable, Sendable {
                 + rates.indices.map { String(format: "  %@ %4.0f%%", "\(rates[$0].0)/\(rates[$0].1)".padding(toLength: 7, withPad: " ", startingAt: 0), pct[$0]) }.joined()
                 + (pct.count == 2 ? String(format: "  %+4.0f", pct[1] - pct[0]) : "")
         }).joined(separator: "\n")
+    }
+
+    /// One report with each case's runs from all `reports` (one per seed, #214), for pass rates summed over seeds.
+    public static func pooled(_ reports: [BenchReport]) -> BenchReport {
+        var order: [String] = [], byID: [String: BenchCaseResult] = [:]
+        for c in reports.flatMap(\.cases) {
+            if byID[c.id] == nil { order.append(c.id); byID[c.id] = c } else { byID[c.id]!.runs += c.runs }
+        }
+        return BenchReport(date: reports.first?.date ?? "", provider: reports.first?.provider ?? [:], cases: order.map { byID[$0]! })
+    }
+
+    /// Exact two-sided McNemar test (#214): with `x` and `y` discordant pairs, 2 × P(X ≤ min(x, y)) for
+    /// X ~ Binomial(x + y, 1/2), capped at 1.
+    public static func mcnemarP(_ x: Int, _ y: Int) -> Double {
+        let n = x + y
+        guard n > 0 else { return 1 }
+        let tail = (0...min(x, y)).reduce(0.0) { s, k in
+            s + exp(lgamma(Double(n + 1)) - lgamma(Double(k + 1)) - lgamma(Double(n - k + 1)) - Double(n) * log(2.0))
+        }
+        return min(1, 2 * tail)
+    }
+
+    /// Whether each case passed every run.
+    static func casePasses(_ r: BenchReport) -> [String: Bool] {
+        Dictionary(r.cases.map { ($0.id, !$0.runs.isEmpty && $0.runs.allSatisfy(\.passed)) }, uniquingKeysWith: { x, _ in x })
+    }
+
+    /// Discordant case-seed pairs (#214), seed i of `a` against seed i of `b`, pooled: cases only `a` passed, and only `b`.
+    public static func discordance(_ a: [BenchReport], _ b: [BenchReport], ids: Set<String>? = nil) -> (a: Int, b: Int) {
+        var d = (a: 0, b: 0)
+        for (ra, rb) in zip(a.map(casePasses), b.map(casePasses)) {
+            for (id, x) in ra where ids?.contains(id) ?? true {
+                guard let y = rb[id], x != y else { continue }
+                if x { d.a += 1 } else { d.b += 1 }
+            }
+        }
+        return d
+    }
+
+    /// #214: one recipe on several seeds (`a`) against another (`b`), file i of each a pair: cases whose pass count
+    /// across seeds changed, then a McNemar verdict per family with 10+ discordant case-seeds and one overall. The
+    /// pooled pairs aren't independent (a case tends to flip the same way on every seed), so read p as a guide.
+    public static func seedCompare(_ a: [BenchReport], _ b: [BenchReport]) -> [String] {
+        let (pa, pb) = (a.map(casePasses), b.map(casePasses))
+        func count(_ p: [[String: Bool]], _ id: String) -> (Int, Int) { let v = p.compactMap { $0[id] }; return (v.filter { $0 }.count, v.count) }
+        var lines = ["\(min(a.count, b.count)) seed pair(s); cases whose pass count changed (seeds passing every run):"]
+        lines += Set(pa.flatMap(\.keys)).intersection(pb.flatMap(\.keys)).sorted().compactMap { id in
+            let (x, y) = (count(pa, id), count(pb, id))
+            return x.0 * y.1 == y.0 * x.1 ? nil : "  \(id): a \(x.0)/\(x.1) → b \(y.0)/\(y.1)"
+        }
+        func verdict(_ d: (a: Int, b: Int), _ on: String) -> String {
+            let p = mcnemarP(d.a, d.b)
+            let who = p >= 0.05 ? "no clear difference" : d.b > d.a ? "b better" : "a better"
+            return "verdict: \(who) \(on) (\(d.a + d.b) discordant: b \(d.b), a \(d.a), p=\(String(format: "%.2g", p)))"
+        }
+        lines += families(Array(Set((a + b).flatMap { $0.cases.map(\.id) }))).compactMap { f in
+            let d = discordance(a, b, ids: f.ids)
+            return d.a + d.b >= 10 ? verdict(d, "on \(f.name)") : nil
+        }
+        return lines + [verdict(discordance(a, b), "overall")]
+    }
+
+    /// `--margin` cases (#214) whose mean margin is nonzero and within `within` of 0, nearest first: "id  ±m".
+    public func marginLines(within: Double) -> [String] {
+        cases.compactMap { c -> (String, Double)? in
+            let m = c.runs.compactMap(\.margin)
+            guard !m.isEmpty else { return nil }
+            let mean = m.reduce(0, +) / Double(m.count)
+            return mean != 0 && abs(mean) < within ? (c.id, mean) : nil
+        }.sorted { abs($0.1) < abs($1.1) }.map { String(format: "%@  %+.3f", $0.0, $0.1) }
     }
 
     /// Lines describing what changed from `a` to `b`: metadata warnings, then per-case pass-rate changes.

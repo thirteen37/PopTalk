@@ -214,3 +214,69 @@ private func editReport(_ runs: [(String?, String, Bool?)]) -> BenchReport {
         == "refer to my Meal Prep project, restart CloudFront, open todoist")  // Todoist isn't on screen
     #expect(c.oracleRecase("mealprepper") == "mealprepper")  // whole words only
 }
+
+// #214: exact two-sided McNemar on discordant pairs: 2 × P(X ≤ min) for X ~ Binomial(n, 1/2), capped at 1.
+@Test func mcnemarExactBinomial() {
+    #expect(abs(BenchReport.mcnemarP(9, 1) - 0.021484375) < 1e-12)  // 2 × 11/1024
+    #expect(BenchReport.mcnemarP(1, 9) == BenchReport.mcnemarP(9, 1))
+    #expect(BenchReport.mcnemarP(8, 2) > 0.05)
+    // The review's thresholds for p < 0.05 (docs/reviews/2026-12-10-gemma-finetune-practices.md, section 5).
+    #expect(BenchReport.mcnemarP(12, 3) < 0.05 && BenchReport.mcnemarP(11, 4) > 0.05)
+    #expect(BenchReport.mcnemarP(15, 4) < 0.05 && BenchReport.mcnemarP(14, 5) > 0.05)
+    #expect(abs(BenchReport.mcnemarP(18, 7) - 2.0 * 726_206 / 33_554_432) < 1e-12)
+    #expect(BenchReport.mcnemarP(0, 0) == 1)
+    #expect(BenchReport.mcnemarP(5, 5) == 1)
+    let tiny = BenchReport.mcnemarP(0, 2000)
+    #expect(tiny >= 0 && tiny < 1e-300)  // no NaN from 2^-2000
+}
+
+@Test func pooledConcatenatesRunsAcrossSeeds() {
+    let p = BenchReport.pooled([report(["d1": [true], "d2": [false]]), report(["d1": [false], "d3": [true]])])
+    #expect(p.cases.map(\.id) == ["d1", "d2", "d3"])
+    #expect(p.cases[0].runs.map(\.passed) == [true, false])
+}
+
+@Test func seedCompareCountsDiscordantCaseSeedsAndGivesAVerdict() {
+    let ids = (1...12).map { "d-restate-c\($0)" } + ["d-other"]
+    let aFails = Set((1...10).map { "d-restate-c\($0)" })
+    // Seed i of a pairs with seed i of b. a fails 10 restate cases on both seeds, b none; b fails d-other on seed 2.
+    let a = (0..<2).map { _ in report(Dictionary(uniqueKeysWithValues: ids.map { ($0, [!aFails.contains($0)]) })) }
+    let b = (0..<2).map { s in report(Dictionary(uniqueKeysWithValues: ids.map { ($0, [$0 != "d-other" || s == 0]) })) }
+    let d = BenchReport.discordance(a, b)
+    #expect(d.a == 1 && d.b == 20)
+    let lines = BenchReport.seedCompare(a, b).joined(separator: "\n")
+    #expect(lines.contains("d-restate-c1: a 0/2 → b 2/2"))
+    #expect(lines.contains("d-other: a 2/2 → b 1/2"))
+    #expect(!lines.contains("d-restate-c11:"))
+    #expect(lines.contains("verdict: b better on d-restate-* (20 discordant: b 20, a 0, p="))
+    #expect(lines.contains("verdict: b better overall (21 discordant: b 20, a 1, p="))
+    // One file a side (the two-file form).
+    #expect(BenchReport.seedCompare([a[0]], [b[0]]).last == "verdict: b better overall (10 discordant: b 10, a 0, p=0.002)")
+    // A family under 10 discordant gets no line of its own.
+    let few = report(Dictionary(uniqueKeysWithValues: ids.map { ($0, [!["d-restate-c1", "d-restate-c2"].contains($0)]) }))
+    #expect(!BenchReport.seedCompare([few], [b[0]]).joined().contains(" on d-restate-*"))
+    #expect(BenchReport.seedCompare([a[0]], [a[0]]).last == "verdict: no clear difference overall (0 discordant: b 0, a 0, p=1)")
+}
+
+// #214: the expected edit reply is the model's own JSON with only the text (and a wrong action) swapped, so the
+// margin measures the text, not formatting.
+@Test func expectedReplySwapsTextAndActionInTheModelsJSON() throws {
+    let c = try one(#"{"id":"e1","kind":"edit","transcript":"x","selection":"pria","expectExact":"Priya \"P\"","expectAction":"correct"}"#)
+    #expect(c.expectedReply(#"{"action": "insertAfter", "text": "Pria", "remember": true}"#)
+            == #"{"action": "correct", "text": "Priya \"P\"", "remember": true}"#)
+    // replace, correct and edit are one family to the scorer (`BenchCase.family`), so the action stays.
+    #expect(c.expectedReply(#"{"action":"replace","text":"Pria"}"#) == #"{"action":"replace","text":"Priya \"P\""}"#)
+    #expect(c.expectedReply(#"{"action":"correct","text":"Priya \"P\""}"#) == #"{"action":"correct","text":"Priya \"P\""}"#)
+    #expect(c.expectedReply("no json") == nil)
+    let noExact = try one(#"{"id":"e2","kind":"edit","transcript":"x","selection":"y"}"#)
+    #expect(noExact.expectedReply(#"{"action":"replace","text":"z"}"#) == nil)
+}
+
+@Test func marginLinesListNonzeroMarginsNearZero() {
+    var r = report(["e1": [false], "e2": [false], "e3": [true], "e4": [false]])
+    r.cases[0].runs[0].margin = -0.05
+    r.cases[1].runs[0].margin = -2.5
+    r.cases[2].runs[0].margin = 0
+    r.cases[3].runs[0].margin = 0.2
+    #expect(r.marginLines(within: 1) == ["e1  -0.050", "e4  +0.200"])
+}

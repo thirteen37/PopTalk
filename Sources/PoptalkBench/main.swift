@@ -36,7 +36,12 @@ import PoptalkSpeech
 //     [--confidences]   (#164: each run's speech also gets audioSeconds, the recognizer's confidence, the raw text's tokens
 //       with times and confidences, and the CTC log-likelihood of the raw and boosted text)
 //     [--audio-dir DIR]   (#99: DIR/<id>.wav, when there, replaces the case's audio; results go to bench/results-real/)
+//     [--margin]   (#214, mlx: edit cases with expectExact record each run's margin, the teacher-forced mean log-prob per
+//       token of the expected reply minus the model's own (BenchCase.expectedReply); prints the ones within 1 of 0)
 //   swift run PoptalkBench --compare a.json b.json
+//   PoptalkBench --compare a1.json a2.json a3.json -- b1.json b2.json b3.json   (#214: one file per seed, file i of each
+//     side a pair: tables and families with runs summed over seeds, cases whose pass count changed, and an exact McNemar
+//     verdict on discordant case-seeds, overall and per family with 10+; the two-file form prints the verdicts too)
 //   PoptalkBench --format-cases bench/format-cases.jsonl [--cleanup-model ID] [--runs 1] [--min-words 25]   (#170: the
 //     format step on its own; see below)
 //   PoptalkBench --record [--filter 's-*'] [--out bench/audio-real] [--redo]   (#99: read each case's script into the mic;
@@ -61,13 +66,22 @@ func load(_ path: String) -> BenchReport {
 }
 
 if let i = args.firstIndex(of: "--compare") {
-    guard i + 2 < args.count else { fail("usage: PoptalkBench --compare a.json b.json") }
-    let (a, b) = (load(args[i + 1]), load(args[i + 2]))
-    print("a: \(args[i + 1])\n\(a.table())\n\nb: \(args[i + 2])\n\(b.table())\n")
-    let lines = BenchReport.compare(a, b)
+    let files = Array(args[(i + 1)...])
+    let (fa, fb) = files.firstIndex(of: "--").map { (Array(files[..<$0]), Array(files[($0 + 1)...])) }
+        ?? (Array(files.prefix(1)), Array(files.dropFirst().prefix(1)))
+    guard !fa.isEmpty, fa.count == fb.count else {
+        fail("usage: PoptalkBench --compare a.json b.json, or --compare a1.json a2.json … -- b1.json b2.json … (one file per seed, as many each side, in seed order)")
+    }
+    let (ra, rb) = (fa.map(load), fb.map(load))
+    // #214: several seeds a side are pooled: runs summed over seeds in the tables.
+    let (a, b) = (BenchReport.pooled(ra), BenchReport.pooled(rb))
+    print("a: \(fa.joined(separator: " "))\n\(a.table())\n\nb: \(fb.joined(separator: " "))\n\(b.table())\n")
+    let lines = BenchReport.compare(a, b).filter { fa.count == 1 || $0.hasPrefix("warning:") }
     print(lines.isEmpty ? "no per-case changes" : lines.joined(separator: "\n"))
     let families = BenchReport.familyTable([a, b])
     if !families.isEmpty { print("\n\(families)") }
+    // One file a side: compare's lines already list the cases, so only the verdicts.
+    print("\n" + BenchReport.seedCompare(ra, rb).filter { fa.count > 1 || $0.hasPrefix("verdict:") }.joined(separator: "\n"))
     exit(0)
 }
 
@@ -1062,6 +1076,8 @@ guard ["mlx", "raw"].contains(provider) else { fail("--provider takes mlx or raw
 let cleanupModel = opt("--cleanup-model") ?? ModelSettings.fineTune
 let editModel = opt("--edit-model") ?? cleanupModel
 let runs = Int(opt("--runs") ?? "3") ?? 3
+let margin = args.contains("--margin")
+if margin, provider != "mlx" { fail("--margin needs the mlx provider") }
 
 let cases: [BenchCase]
 do {
@@ -1079,6 +1095,7 @@ do {
 } catch { fail(error) }
 meta["provider"] = provider
 meta["runs"] = "\(runs)"
+if margin { meta["margin"] = "on" }
 meta.merge(promptFiles) { $1 }
 let oracleTerms = args.contains("--oracle-terms")
 if oracleTerms { meta["oracleTerms"] = "on" }
@@ -1255,6 +1272,11 @@ for c in cases {
             run.modelReply = reply
         }
         if provider == "raw" { run.failures.removeAll { $0 == "raw fallback" } }
+        // #214: how far the expected edit reply is from the model's own, teacher-forced.
+        if margin, let call = calls.call, call.kind == "edit", let reply = call.reply, let want = c.expectedReply(reply) {
+            if want == reply { run.margin = 0 }
+            else if let s = try? await MLXProvider.replyLogProbs(call.model, call.messages, [want, reply]) { run.margin = s[0] - s[1] }
+        }
         if let heard {
             run.speech = SpeechRun(reference: c.transcript, finalReference: c.written, terms: c.mustContain, raw: heard.raw, boosted: heard.text, final: run.output,
                                    boostTerms: boost.count, asrSeconds: heard.asrSeconds, rescoreSeconds: heard.rescoreSeconds)
@@ -1294,6 +1316,10 @@ let details = report.failureDetails(cases)
 print((details.isEmpty ? "\n" : "\n\(details)\n\n") + report.table())
 let families = BenchReport.familyTable([report])
 if !families.isEmpty { print("\n\(families)") }
+if margin {
+    let near = report.marginLines(within: 1)
+    print("\nmargin (expected − own reply, mean log-prob per token) within 1 of 0: " + (near.isEmpty ? "none" : "\n" + near.joined(separator: "\n")))
+}
 if skipGate {
     let skipped = results.filter { $0.runs.contains { $0.skippedLLM == true } }
     print("\nskip gate: \(skipped.count)/\(results.filter { $0.kind == .dictation }.count) dictation cases skipped the LLM: "
