@@ -272,6 +272,47 @@ public struct BenchReport: Codable, Sendable {
         }.joined(separator: "\n")
     }
 
+    /// Case families (#213): the dash-cut prefixes ("d-scope-*") and suffixes ("*-in-passage") of 2+ segments that at
+    /// least `minCases` ids share. Of groups covering the same ids, the most specific name stays ("*-not-in-selection",
+    /// not "*-in-selection"). One-segment groups ("d-*") are the kinds the main table already shows.
+    public static func families(_ ids: [String], minCases: Int = 5) -> [(name: String, ids: Set<String>)] {
+        var groups: [String: Set<String>] = [:]
+        for id in ids {
+            let s = id.split(separator: "-")
+            for k in stride(from: 2, to: s.count, by: 1) {
+                groups[s.prefix(k).joined(separator: "-") + "-*", default: []].insert(id)
+                groups["*-" + s.suffix(k).joined(separator: "-"), default: []].insert(id)
+            }
+        }
+        var named: [Set<String>: String] = [:]
+        for (name, ids) in groups where ids.count >= minCases {
+            if let n = named[ids], (n.count, name) > (name.count, n) { continue }
+            named[ids] = name
+        }
+        return named.map { (name: $0.value, ids: $0.key) }.sorted { $0.name < $1.name }
+    }
+
+    /// Pass rate per family (`families`) for each report side by side, and with two, b's change in points. Empty
+    /// when no family is big enough.
+    public static func familyTable(_ reports: [BenchReport], minCases: Int = 5) -> String {
+        let fams = families(Array(Set(reports.flatMap { $0.cases.map(\.id) })), minCases: minCases)
+        guard !fams.isEmpty else { return "" }
+        let width = max(fams.map(\.name.count).max()!, 6)
+        let head = "family".padding(toLength: width, withPad: " ", startingAt: 0) + " cases"
+            + reports.indices.map { "  " + String(UnicodeScalar(97 + $0)!).padding(toLength: 13, withPad: " ", startingAt: 0) }.joined()
+            + (reports.count == 2 ? "    pp" : "")
+        return ([head] + fams.map { fam in
+            let rates = reports.map { r -> (Int, Int) in
+                let runs = r.cases.filter { fam.ids.contains($0.id) }.flatMap(\.runs)
+                return (runs.filter(\.passed).count, runs.count)
+            }
+            let pct = rates.map { $0.1 == 0 ? 0 : 100 * Double($0.0) / Double($0.1) }
+            return fam.name.padding(toLength: width, withPad: " ", startingAt: 0) + String(format: " %5d", fam.ids.count)
+                + rates.indices.map { String(format: "  %@ %4.0f%%", "\(rates[$0].0)/\(rates[$0].1)".padding(toLength: 7, withPad: " ", startingAt: 0), pct[$0]) }.joined()
+                + (pct.count == 2 ? String(format: "  %+4.0f", pct[1] - pct[0]) : "")
+        }).joined(separator: "\n")
+    }
+
     /// Lines describing what changed from `a` to `b`: metadata warnings, then per-case pass-rate changes.
     public static func compare(_ a: BenchReport, _ b: BenchReport) -> [String] {
         var lines = Set(a.provider.keys).union(b.provider.keys).sorted().compactMap { k -> String? in

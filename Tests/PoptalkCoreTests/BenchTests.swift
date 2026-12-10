@@ -168,6 +168,30 @@ private func editReport(_ runs: [(String?, String, Bool?)]) -> BenchReport {
     #expect(lines.contains("edit guard overrides 1 → 0"))
 }
 
+// #213: families are id prefixes ("d-scope-*") and suffixes ("*-in-passage") of 2+ segments that enough cases share.
+@Test func familiesGroupIDsByPrefixAndSuffix() {
+    let ids = ["d-scope-near-day", "d-scope-far-name", "e-change-day-in-passage", "e-swap-word-in-passage", "d-solo",
+               "e-change-word-not-in-selection", "e-replace-phrase-not-in-selection"]
+    let f = BenchReport.families(ids, minCases: 2)
+    // "e-change-*" holds one passage and one absent-word case; "*-in-selection" covers the same cases as the
+    // more specific "*-not-in-selection", which wins; one-segment groups ("d-*", "*-passage") are kinds, not families.
+    #expect(f.map(\.name) == ["*-in-passage", "*-not-in-selection", "d-scope-*", "e-change-*"])
+    #expect(f[0].ids == ["e-change-day-in-passage", "e-swap-word-in-passage"])
+    #expect(BenchReport.families(ids, minCases: 3).isEmpty)
+}
+
+@Test func familyTableComparesPassRates() {
+    let ids = (1...5).map { "d-scope-c\($0)" }
+    let a = report(Dictionary(uniqueKeysWithValues: ids.map { ($0, [true, $0 != "d-scope-c1"]) }))  // 9/10
+    let b = report(Dictionary(uniqueKeysWithValues: ids.map { ($0, [$0 > "d-scope-c3", false]) }))  // 2/10
+    let one = BenchReport.familyTable([a])
+    #expect(one.contains("family"))
+    #expect(one.contains("d-scope-*") && one.contains("9/10") && one.contains("90%"))
+    let two = BenchReport.familyTable([a, b])
+    #expect(two.contains("9/10") && two.contains("2/10") && two.contains("-70"))
+    #expect(BenchReport.familyTable([report(["d1": [true]])]).isEmpty)
+}
+
 // #42: at temperature 0, cached and uncached runs must match output for output.
 @Test func compareCountsChangedOutputs() {
     let a = report(["d1": [true, true], "e1": [true]])
