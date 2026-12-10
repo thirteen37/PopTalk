@@ -17,7 +17,10 @@
 # Real voice (#99, docs/real-voice-bench.md): add `--audio-dir bench/audio-real`. Only the speech set uses it, and its
 # results go to the gitignored bench/results-real/: they hold what you said, so commit or post only counts
 # (WER, recall, pass counts), never the files or transcripts.
+# Runs per case: BENCH_RUNS (default 3; #214: 1 when judging recipes on several seeds, training/multi_seed.zsh). The
+# speech set runs once either way. `--margin` (#214) passes through like any trailing flag.
 set -euo pipefail
+runs=${BENCH_RUNS:-3}
 m=$1; shift
 edit=()
 [[ ${1:-} == (|--*) ]] || { edit=(--edit-model $1); shift }
@@ -28,11 +31,11 @@ files=()
 run() { $b "$@" | tee $log; files+=("$(sed -n 's/^wrote //p' $log)") }
 for guards in "" -repairs,-rejects; do
   g=(${guards:+--guards} $guards)
-  run --runs 3 --filter 'd-*' $g
-  run --runs 3 --filter 'e-*' $g
-  run --runs 3 --filter 'l-*' $g
+  run --runs $runs --filter 'd-*' $g
+  run --runs $runs --filter 'e-*' $g
+  run --runs $runs --filter 'l-*' $g
   [[ -n $guards ]] || run --runs 1 --filter 's-*'
-  run --runs 3 --cases training/heldout.jsonl --filter 'h-*' $g
+  run --runs $runs --cases training/heldout.jsonl --filter 'h-*' $g
 done
 other() {  # "other" word changes in a results file's dictation runs (h-* also has edits), against its cases file
   jq -c --slurpfile c $2 '($c | map({key: .id, value: .}) | from_entries) as $k
