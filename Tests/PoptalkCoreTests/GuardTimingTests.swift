@@ -35,8 +35,8 @@ func guardTiming() {
             ("termShortlist", median(9) { _ = Pipeline.termShortlist(clean, terms: terms) }),
         ]
         rows += Pipeline.prepass.map { s in (s.name, median(200) { _ = s.run(said) }) }
-        rows += Pipeline.repairs.map { s in (s.name, median(200) { _ = s.run(reply, transcript) }) }
-        let cleaned = Pipeline.repairs.reduce(reply) { $1.run($0, transcript) }
+        rows += Pipeline.repairs.map { s in (s.name, median(200) { _ = s.run(reply, transcript, screen) }) }
+        let cleaned = Pipeline.repairs.reduce(reply) { $1.run($0, transcript, screen) }
         rows += Pipeline.rejects.map { s in (s.name, median(200) { _ = s.test(cleaned, transcript, check) }) }
         print("guardTiming \(label) (\(said.count) chars): " + rows.map { "\($0.0) \(String(format: "%.0f", $0.1)) µs" }.joined(separator: ", "))
         // #120 budget, debug: 104 ms measured at 38 words (-O: 4.8 ms, and 170 ms before the prefilter).

@@ -257,18 +257,18 @@ public struct Pipeline: Sendable {
                 let (text, run) = await layout(transcript, model: false)
                 return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
             }
+            // What the model saw (#143): a short dictation's prompt has no screen text.
+            let seen = Self.cleanupContext(r.context, words: words)
+            let shown = seen.titleAndDomain + " " + Prompts.trimmedContext(seen)
             var repaired: [String] = []
             let cleaned = Self.repairs.filter { !off.contains($0.name) }.reduce(reply) { out, step in
-                let next = step.run(out, transcript)
+                let next = step.run(out, transcript, shown)
                 let changed = next.trimmingCharacters(in: .whitespacesAndNewlines) != out.trimmingCharacters(in: .whitespacesAndNewlines)
                 if changed { repaired.append(step.name) }
                 mark(step.name, changed)
                 return next
             }
-            // What the model saw (#143): a short dictation's prompt has no screen text.
-            let seen = Self.cleanupContext(r.context, words: words)
-            var rejectedBy = Self.rejectedBy(reply: cleaned, transcript: transcript,
-                                             screen: seen.titleAndDomain + " " + Prompts.trimmedContext(seen), level: level, off: off)
+            var rejectedBy = Self.rejectedBy(reply: cleaned, transcript: transcript, screen: shown, level: level, off: off)
             // The rejects run in order up to the first that holds.
             for name in Self.rejects.map(\.name) where !off.contains(name) {
                 mark(name, name == rejectedBy)
@@ -520,11 +520,13 @@ extension Pipeline {
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
     static let selfCorrections: Set = ["spokenCancel", "correctedUnit"]
-    public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String) -> String)] = [
-        ("stripChatter", { out, _ in stripChatter(out) }),
-        ("restoreMarks", { restoreMarks($0, transcript: $1) }),
-        ("openingCue", { restoreOpeningCue($0, transcript: $1) }),  // #105
-        ("opener", { restoreOpener($0, transcript: $1) }),  // #171
+    /// A repair sees the screen the model saw too, as a reject does (`ReplyCheck.screen`).
+    public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String, _ screen: String) -> String)] = [
+        ("stripChatter", { out, _, _ in stripChatter(out) }),
+        ("restoreMarks", { out, said, _ in restoreMarks(out, transcript: said) }),
+        ("openingCue", { out, said, _ in restoreOpeningCue(out, transcript: said) }),  // #105
+        ("opener", { out, said, _ in restoreOpener(out, transcript: said) }),  // #171
+        ("restoreSpoken", { restoreSpoken($0, transcript: $1, screen: $2) }),  // #190
     ]
     /// What a reject sees besides the reply and the transcript: `maxCleanupLength`, the screen the model saw, and the
     /// level it was sent (#96: Clean unless the model takes levels).
@@ -539,6 +541,7 @@ extension Pipeline {
         ("dropsContent", { out, said, _ in dropsContent(out, transcript: said) }),
         ("dropsCorrection", { out, said, _ in dropsCorrection(out, transcript: said) }),  // #173
         ("dropsProtected", { out, said, _ in dropsProtected(out, transcript: said) }),
+        ("swapsScreenTerm", { out, said, c in !screenSwaps(out, transcript: said, screen: c.screen).isEmpty }),  // #190
     ]
     public static var guardNames: [String] { prepass.map(\.name) + repairs.map(\.name) + rejects.map(\.name) }
 
