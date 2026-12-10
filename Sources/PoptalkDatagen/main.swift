@@ -123,7 +123,7 @@ case "render":
             Pipeline.dictationMessages(model: ModelSettings.e2b, transcript: Pipeline.dictationPrepass(said, cleanup: it.cleanup ?? .clean), context: ctx,
                                        vocabulary: it.vocabulary ?? [], cleanup: it.cleanup ?? .clean)
         }
-        if let t = it.target { m.append(ChatMessage(role: "assistant", content: isEdit ? t : Pipeline.correctSmallNumbers(Pipeline.spokenNumbers(t)))) }
+        if let t = it.target { m.append(ChatMessage(role: "assistant", content: isEdit ? t : Pipeline.spokenNumbers(t))) }
         emit(Out(id: it.id, messages: m))
     }
 

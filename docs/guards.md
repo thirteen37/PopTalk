@@ -17,7 +17,7 @@ flowchart TD
     H --> S{"Selection?"}
     S -- yes --> E(["Edit path: no repairs or rejects"])
     S -- no --> R["Casing fix and sound-alike terms<br/>E2B fine-tunes, setting on"]
-    R --> P["Prepass: spokenFormatting, spokenMarks, spokenCancel,<br/>spokenNumbers, correctedSmall, correctedUnit"]
+    R --> P["Prepass: spokenFormatting, spokenMarks, spokenCancel,<br/>spokenNumbers, correctedUnit"]
     P -- all cancelled --> N2(["Nothing"])
     P --> G{"Verbatim, or skip gate on<br/>and skipsLLM holds?"}
     G -- yes --> K["As heard: skippedLLM"]
@@ -42,7 +42,7 @@ flowchart TD
 1. `stripHesitations`. If nothing is left: **nothing** is inserted.
 2. With a selection, the [edit path](#edits) runs instead; the rest of this list is dictation only.
 3. The [casing fix and, if on, sound-alike terms](#before-the-prepass).
-4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedSmall`, `correctedUnit`. If everything was cancelled: **nothing**.
+4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedUnit`. If everything was cancelled: **nothing**.
 5. Verbatim (#96), or the [skip gate](#skip-gate) if on and `skipsLLM` holds: the pre-passed transcript goes in, **skipped LLM**.
 6. The cleanup model, with [`replyLimit`](#reply-limit) set and the [timeout](#timeout-and-time-budget).
    - A dictation of 5 words or fewer gets [no screen text](#short-dictations-get-no-screen-text) in its prompt (#116).
@@ -91,17 +91,15 @@ The prepass carries out spoken commands and numbers in code, before the model se
 | `spokenMarks` | "question mark", "exclamation mark" / "point", "period", "full stop", and a "new line" / "new paragraph" `spokenFormatting` left | ? ! . on the word before, or the break | #181, #182 |
 | `spokenCancel` | "scratch that" / "delete that" as its own unit | Drops the sentence before it and the command | #98 |
 | `spokenNumbers` | Number words | Digits, where they're unambiguous: "twenty five percent" → 25%, "three thirty pm" → 3:30 PM, "one hundred and five" → 105 | #59 |
-| `correctedSmall` | A small spoken number corrected to another ("three, no, four") | The second number, dropping the first and the cue | #106 |
 | `correctedUnit` | A number and a unit corrected to another unit of the same kind ("6 days, no, months", "20 seconds, I mean minutes") | The number with the second unit: "6 months" | #182 |
 
 - **`spokenFormatting`.** A lone "quote", "quote and unquote", or a "new line" that isn't its own punctuated unit ("draw a new line") stay words.
 - **`spokenMarks`.** Only where `Commands.cue` reads a command ([Command or mention](#command-or-mention)). It drops the marks around the phrase and capitalizes the next letter. "period" and "full stop" also need a pause before them.
   - Unclear phrases and mentions stay words. Cancels are never executed from a cue.
 - **`spokenCancel`.** With no sentence before it in this dictation, it stays literal. If everything is cancelled, nothing is inserted.
-- **`spokenNumbers`.** Zero to nine stay words in prose.
-- **`correctedSmall`.** Only for the cues the v7 training data knew (`Pipeline.correctionCues`).
+- **`spokenNumbers`.** Zero to nine stay words in prose, a corrected one too ("three actually 20"): the model resolves the correction (#190).
 - **`correctedUnit`.** Cues: "no" with a pause after it, "no wait", "I mean(t)", "sorry", "make that". A second number, a unit of another kind, "actually" and "rather" are left to the model.
-- **Verbatim** (#96) skips the steps that apply a self-correction or cancel: `spokenCancel`, `correctedSmall` and `correctedUnit` (`Pipeline.selfCorrections`).
+- **Verbatim** (#96) skips the steps that apply a self-correction or cancel: `spokenCancel` and `correctedUnit` (`Pipeline.selfCorrections`).
 
 ## Repairs
 
@@ -289,7 +287,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | Step | Does | From |
 | --- | --- | --- |
 | `literally` | An instruction starting "literally" replaces the selection with the rest, in code | |
-| `spelledWord` | A trailing spelling replaces the selection with that word, in code | #50, #159 |
+| `spelledWord` | A trailing spelling replaces the selection with that word, in code. The word is all the letters, unless the first few sound like the rest (a name heard as letters: "R J A J A Y" is "Ajay"). "change X to <spelling>" over a passage with X in it swaps only X, as `spliceChange` does. | #50, #159, #211 |
 | `replaceWith` | "replace this with" replaces the selection with what follows, in code | #53, #157 |
 | `changeBySound` | "change X to Y" with X not in the text: the run that sounds like X, in code | #176 |
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |

@@ -577,6 +577,23 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
         == "The bus leaves at noon.")
 }
 
+// #211: "change X to <spelling>" takes every letter, and over a passage swaps only X; no model call.
+@Test func spelledChangeJoinsAllLettersAndSwapsOnlyX() async {
+    let calls = Calls()
+    #expect(Pipeline.spelledWord("change jango to D J A N G O", selection: "jango") == "Django")
+    #expect(Pipeline.spelledWord("Change rafana to G R A F A N A.", selection: "rafana") == "Grafana")
+    #expect(Pipeline.spelledWord("change llama to O L L A M A", selection: "We run models with llama.") == "Ollama")
+    let alone = await pipeline(calls: calls).run(req("change jango to D J A N G O", selection: "jango"))
+    #expect(alone.outcome == .replaceSelection("Django", label: "Corrected"))
+    #expect(alone.vocabularyOffer == VocabTerm(text: "Django", aliases: ["jango"]))
+    let sel = "We rebuilt the admin pages in jango last spring, and jango still runs the API."
+    let passage = await pipeline(calls: calls).run(req("change jango to D J A N G O", selection: sel))
+    #expect(passage.outcome == .replaceSelection("We rebuilt the admin pages in Django last spring, and Django still runs the API.",
+                                                 label: "Corrected"))
+    #expect(passage.vocabularyOffer == VocabTerm(text: "Django", aliases: ["jango"]))
+    #expect(calls.models.isEmpty)
+}
+
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
     for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {

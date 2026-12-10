@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PoptalkCore
 
@@ -186,16 +187,18 @@ private func lines(_ store: HistoryStore) throws -> [Data] {
 }
 
 @Test func modelCallRecorderKeepsTheFirstTokenTimeOfTheCall() async throws {
-    let calls = ModelCallRecorder()
+    // A fake clock (#212): sleeps overshoot on a busy machine, so wall-clock bounds flaked.
+    let clock = OSAllocatedUnfairLock(initialState: t0)
+    let calls = ModelCallRecorder(now: { clock.withLock { $0 } })
+    clock.withLock { $0 += 7 }  // time before the call doesn't count
     _ = try await calls.wrap { _, _, _, _ in
-        try await Task.sleep(for: .milliseconds(20))
+        clock.withLock { $0 += 0.5 }
         await Task { ModelCallRecorder.current?.firstToken() }.value
-        try await Task.sleep(for: .milliseconds(300))
+        clock.withLock { $0 += 2 }
         ModelCallRecorder.current?.firstToken()  // later chunks don't move it
         return "ok"
     }("m", [], false, 1)
-    let t = try #require(calls.call?.firstTokenSeconds)
-    #expect(t >= 0.02 && t < 0.3)  // wide margin: the suite runs in parallel, so sleeps overshoot
+    #expect(calls.call?.firstTokenSeconds == 0.5)
     _ = try await calls.wrap { _, _, _, _ in "ok" }("m", [], false, 1)
     #expect(calls.call?.firstTokenSeconds == nil)
 }

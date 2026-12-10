@@ -129,14 +129,6 @@ private func level(_ bundleID: String?, _ domain: String?, _ profiles: [AppProfi
     #expect(await prompts(model: "adapters/candidate", levels: true, [polished]).allSatisfy { !$0.contains("Scratch that") })
 }
 
-// Verbatim skips spokenNumbers' corrected-small-number step too (#106): "three actually 20" stays as said.
-@Test func verbatimPrepassKeepsACorrectedSmallNumber() {
-    let said = "Book a table for three actually twenty people."
-    #expect(Pipeline.dictationPrepass(said) == "Book a table for 3 actually 20 people.")
-    #expect(Pipeline.dictationPrepass(said, cleanup: .verbatim) == "Book a table for three actually 20 people.")
-    #expect(Pipeline.dictationPrepass(said, cleanup: .polished) == Pipeline.dictationPrepass(said))
-}
-
 private func verbatim(_ transcript: String, model: String = ModelSettings.fineTune, levels: Bool? = nil,
                       skipGate: Bool = false) async -> (PipelineResult, calls: Int) {
     let seen = Seen()

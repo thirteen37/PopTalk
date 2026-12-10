@@ -308,8 +308,13 @@ public struct Pipeline: Sendable {
         let spelled = Self.spelledWord(transcript, selection: selection)
         mark("spelledWord", spelled != nil)
         if let word = spelled {
-            let offer = word.caseInsensitiveCompare(selection) == .orderedSame ? nil : VocabTerm(text: word, aliases: [selection.lowercased()])
-            return PipelineResult(outcome: .replaceSelection(word, label: "Corrected"), vocabularyOffer: offer)
+            // #211: "change X to <spelling>" over a passage that has X swaps only X, as `spliceChange` does.
+            let x = Self.changeParts(transcript)?.x
+            let spliced = x.flatMap { x in SpeechMetrics.words(selection).count > SpeechMetrics.words(x).count
+                ? Self.replacingWord(x, with: word, in: selection) : nil }
+            let was = spliced == nil ? selection : x!
+            let offer = word.caseInsensitiveCompare(was) == .orderedSame ? nil : VocabTerm(text: word, aliases: [was.lowercased()])
+            return PipelineResult(outcome: .replaceSelection(spliced ?? word, label: "Corrected"), vocabularyOffer: offer)
         }
         // #53: "replace this with X" is a whole replacement; the model tends to paste the utterance.
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
@@ -511,11 +516,10 @@ extension Pipeline {
         ("spokenMarks", spokenMarks),  // #182 step 3b
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
-        ("correctedSmall", correctSmallNumbers),  // #106
         ("correctedUnit", correctUnits),  // #182 step 8
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
-    static let selfCorrections: Set = ["spokenCancel", "correctedSmall", "correctedUnit"]
+    static let selfCorrections: Set = ["spokenCancel", "correctedUnit"]
     public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String) -> String)] = [
         ("stripChatter", { out, _ in stripChatter(out) }),
         ("restoreMarks", { restoreMarks($0, transcript: $1) }),
@@ -713,8 +717,8 @@ extension Pipeline {
         pattern: #"\b(?:scratch that|never ?mind)\b|(?:^|[.!?,;:\n]|\b(?:actually|wait|no))[ \t]*[,;:]?[ \t]*forget (?:that|it|the)\b"#,
         options: .caseInsensitive)
 
-    /// Self-correction cues, the base `spokenNumbers`' `correctedSmall` uses (#106). `dropsContent` adds the training
-    /// data's "I meant", "or rather" and "correction" (#150); the prepass keeps the base so its output stays as trained.
+    /// Self-correction cues the v7 training data's prepass knew (#106; its `correctedSmall` step went in #190).
+    /// `dropsContent` adds the training data's "I meant", "or rather" and "correction" (#150).
     static let correctionCues = #"actually|no|wait|sorry|i mean|make (?:that|it)"#
     nonisolated(unsafe) private static let correctionCue =
         try! Regex(#"(?i)\b(?:"# + correctionCues + #"|i meant|(?:or )?rather|correction)\b"#)
