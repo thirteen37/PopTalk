@@ -47,7 +47,6 @@ extension Pipeline {
         Rule("spokenMarks", .understand, .command, 182),
         Rule("spokenCancel", .understand, .command, 98, 85),
         Rule("spokenNumbers", .understand, .normalise, 59, 125, 136),
-        Rule("correctedSmall", .understand, .normalise, 106),
         Rule("correctedUnit", .understand, .command, 182),
         Rule("commandTags", .understand, .parse, 182),
         Rule("lexicon", .understand, .term, 206),

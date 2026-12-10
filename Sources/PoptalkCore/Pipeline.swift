@@ -511,11 +511,10 @@ extension Pipeline {
         ("spokenMarks", spokenMarks),  // #182 step 3b
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
-        ("correctedSmall", correctSmallNumbers),  // #106
         ("correctedUnit", correctUnits),  // #182 step 8
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
-    static let selfCorrections: Set = ["spokenCancel", "correctedSmall", "correctedUnit"]
+    static let selfCorrections: Set = ["spokenCancel", "correctedUnit"]
     public static let repairs: [(name: String, run: @Sendable (_ out: String, _ said: String) -> String)] = [
         ("stripChatter", { out, _ in stripChatter(out) }),
         ("restoreMarks", { restoreMarks($0, transcript: $1) }),
@@ -713,8 +712,8 @@ extension Pipeline {
         pattern: #"\b(?:scratch that|never ?mind)\b|(?:^|[.!?,;:\n]|\b(?:actually|wait|no))[ \t]*[,;:]?[ \t]*forget (?:that|it|the)\b"#,
         options: .caseInsensitive)
 
-    /// Self-correction cues, the base `spokenNumbers`' `correctedSmall` uses (#106). `dropsContent` adds the training
-    /// data's "I meant", "or rather" and "correction" (#150); the prepass keeps the base so its output stays as trained.
+    /// Self-correction cues the v7 training data's prepass knew (#106; its `correctedSmall` step went in #190).
+    /// `dropsContent` adds the training data's "I meant", "or rather" and "correction" (#150).
     static let correctionCues = #"actually|no|wait|sorry|i mean|make (?:that|it)"#
     nonisolated(unsafe) private static let correctionCue =
         try! Regex(#"(?i)\b(?:"# + correctionCues + #"|i meant|(?:or )?rather|correction)\b"#)
