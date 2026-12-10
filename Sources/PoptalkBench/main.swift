@@ -66,6 +66,8 @@ if let i = args.firstIndex(of: "--compare") {
     print("a: \(args[i + 1])\n\(a.table())\n\nb: \(args[i + 2])\n\(b.table())\n")
     let lines = BenchReport.compare(a, b)
     print(lines.isEmpty ? "no per-case changes" : lines.joined(separator: "\n"))
+    let families = BenchReport.familyTable([a, b])
+    if !families.isEmpty { print("\n\(families)") }
     exit(0)
 }
 
@@ -1290,6 +1292,8 @@ if provider == "mlx" { meta.merge(["cleanupModel": cleanupModel, "editModel": ed
 let report = BenchReport(date: date, provider: meta, cases: results)
 let details = report.failureDetails(cases)
 print((details.isEmpty ? "\n" : "\n\(details)\n\n") + report.table())
+let families = BenchReport.familyTable([report])
+if !families.isEmpty { print("\n\(families)") }
 if skipGate {
     let skipped = results.filter { $0.runs.contains { $0.skippedLLM == true } }
     print("\nskip gate: \(skipped.count)/\(results.filter { $0.kind == .dictation }.count) dictation cases skipped the LLM: "
