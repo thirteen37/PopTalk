@@ -33,7 +33,7 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
     #expect(r.trace.first { $0.name == "commandTags" }?.note == "layout:1,correction:1")
     // Every step it reached is there, fired or not, in run order, and every name is a registered rule.
     let names = r.trace.map(\.name)
-    #expect(names == ["stripHesitations", "commandCue", "spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedSmall", "correctedUnit", "commandTags", "shortScreen", "cleanup",
+    #expect(names == ["stripHesitations", "commandCue", "spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedUnit", "commandTags", "shortScreen", "cleanup",
                       "stripChatter", "restoreMarks", "openingCue", "opener", "empty", "echoesContext", "length", "dropsContent",
                       "dropsCorrection", "dropsProtected", "fitToCursor"])
     #expect(Set(names).isSubset(of: Pipeline.rules.map(\.name)))

@@ -105,7 +105,7 @@ public enum Commands {
             _ = Pipeline.dictationPrepass(heard) { name, changed in if changed { steps.insert(name) } }
             for kind in Set(found.map(\.kind)) {
                 c.withPhrase[kind, default: 0] += 1
-                let by = kind == .layout ? ["spokenFormatting", "spokenMarks"] : kind == .cancel ? ["spokenCancel"] : ["correctedSmall", "correctedUnit"]
+                let by = kind == .layout ? ["spokenFormatting", "spokenMarks"] : kind == .cancel ? ["spokenCancel"] : ["correctedUnit"]
                 if !steps.isDisjoint(with: by) { c.executed[kind, default: 0] += 1 }
             }
             for phrase in Set(found.map(\.phrase)) { c.perPhrase[phrase, default: 0] += 1 }
@@ -135,7 +135,7 @@ public struct Heard: Equatable, Sendable {
 extension Pipeline {
     /// The prepass with its commands tagged. `text` is `dictationPrepass`'s output: the adapter's input contract
     /// (`PoptalkDatagen render`) doesn't move.
-    /// ponytail: the executors (`spokenFormatting`, `spokenCancel`, `correctSmallNumbers`) keep their own regexes and
+    /// ponytail: the executors (`spokenFormatting`, `spokenCancel`, `correctUnits`) keep their own regexes and
     /// executed layout tags are read off the marks in the text, so a "(" the recognizer wrote is tagged too. Step 3
     /// moves execution onto the table; until then CommandsTests pins the table to what the executors do.
     public static func understand(_ said: String, off: Set<String> = [], cleanup: CleanupLevel = .clean,
@@ -147,7 +147,7 @@ extension Pipeline {
         }
         var tags: [Tag] = []
         if changed.contains("spokenCancel") { tags.append(Tag(range: nil, kind: .cancel, act: .cancel, executed: true)) }
-        if changed.contains("correctedSmall") || changed.contains("correctedUnit") { tags.append(Tag(range: nil, kind: .correction, act: .correction, executed: true)) }
+        if changed.contains("correctedUnit") { tags.append(Tag(range: nil, kind: .correction, act: .correction, executed: true)) }
         let marks: [Character: Command.Act] = ["“": .quoteOpen, "”": .quoteClose, "(": .parenOpen, ")": .parenClose]
         var placed: [Tag] = Commands.found(in: text).map { Tag(range: $0.range, kind: $0.command.kind, act: $0.command.act, executed: false) }
         var i = text.startIndex
