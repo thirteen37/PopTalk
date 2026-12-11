@@ -85,6 +85,27 @@ func changeAcrossBoundariesWithNoClearSpanSaysSo(_ said: String, _ selection: St
     #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
 }
 
+// #218: X said twice and there as said, after "the": that word is the target, so no sound match elsewhere.
+@Test(arguments: [
+    ("change Zorvex to Zorvex", "Run the Zorvex sync before you leave."),
+    ("Zorvex should be Zorvex", "Did the Zorvex test pass this morning?"),
+    ("change the Zorvex to the Zorvex", "Run the Zorvex sync before you leave."),
+])
+func changeWithXThereAsSaidLeavesItToTheModel(_ said: String, _ selection: String) async {
+    #expect(Pipeline.changeBySound(said, selection: selection) == nil)
+    #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
+}
+
+// #218: a run that is X plus a function word ("the Zorvex", "Range of") isn't X split differently.
+@Test(arguments: [
+    ("Zorvex", "Run the Zorvex sync before you leave."),
+    ("Rangeto", "Range of motion is fine, but my toe still hurts."),
+    ("there", "Leave the box by the door."),
+])
+func aRunGainingAFunctionWordIsNoTarget(_ x: String, _ selection: String) {
+    #expect(Pipeline.soundSpan(x, x, in: selection) == nil)
+}
+
 // No span clearly wins: the model gets it, and a short reply it can't place is reported, not pasted.
 @Test(arguments: [
     ("change their to their", "They're sure the box is over there."),       // "They're" and "there" tie

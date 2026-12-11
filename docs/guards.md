@@ -304,7 +304,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `literally` | An instruction starting "literally" replaces the selection with the rest, in code | |
 | `spelledWord` | A trailing spelling replaces the selection with that word, in code. The word is all the letters, unless the first few sound like the rest (a name heard as letters: "R J A J A Y" is "Ajay"). "change X to <spelling>" over a passage with X in it swaps only X, as `spliceChange` does. | #50, #159, #211 |
 | `replaceWith` | "replace this with" replaces the selection with what follows, in code | #53, #157 |
-| `changeBySound` | "change X to Y" with X not in the text: the run that sounds like X, in code. A run split into a different number of words than X may differ more in length, may start with X, and scores with b/d/g/v as p/t/k/f when it joins X's words. "the" and "where it says" before X are dropped. | #176, #218 |
+| `changeBySound` | "change X to Y" with X not in the text: the run that sounds like X, in code. A run split into a different number of words than X may differ more in length, may start with X, and scores with b/d/g/v as p/t/k/f when it joins X's words. "the" and "where it says" before X are dropped. A run with a function word at an edge X lacks ("the Zorvex") is no target, and X there as said (even X = Y) leaves the edit to the model. | #176, #218 |
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |
 | `asksToInsert` | An insert the instruction didn't ask for becomes a replace | |
 | `blankReplacement` | A blank replacement does nothing | |

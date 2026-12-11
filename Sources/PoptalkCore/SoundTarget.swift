@@ -19,6 +19,10 @@ extension Pipeline {
     /// the recognizer's spelling of the screen word, so 0.6 ("Tim" isn't "team", 0.5; "their"/"there" 0.6).
     static let soundSpanSpelled = 0.5, soundSpanSpelledOwn = 0.6
 
+    /// Words a `soundSpan` run may not gain at either edge over its target (#218).
+    static let functionWords: Set<String> = ["the", "a", "an", "to", "of", "in", "on", "at", "for", "by", "with", "and", "or",
+                                             "is", "it", "as", "from"]
+
     /// The better of `similarity` on the strings and on their `soundFold`s.
     static func soundSimilarity(_ a: String, _ b: String) -> Double {
         max(similarity(a, b), similarity(soundFold(a), soundFold(b)))
@@ -54,10 +58,15 @@ extension Pipeline {
             // "change there to there" over "their … there": the word heard may be the wrong one ("their" meant).
             if w == wx, wx == wy { return (0, 1) }
             guard w != wx, w != wy, s.count >= 3 else { return (0, 0) }
+            let rw = w.lowercased().split(separator: " ")
             return targets.map { t, tw -> (Double, Double) in
+                // #218: "the Zorvex" for "Zorvex", "Range of" for "Rangeto": a function word gained at an edge isn't a split.
+                let tws = tw.lowercased().split(separator: " ")
+                if let f = rw.first, rw.count > 1, Self.functionWords.contains(String(f)), f != tws.first { return (0, 0) }
+                if let l = rw.last, rw.count > 1, Self.functionWords.contains(String(l)), l != tws.last { return (0, 0) }
                 if s == t || soundFold(s) == soundFold(t) { return (1, 1) }  // split or joined: "any way" for "anyway"
                 let (a, b) = s.count < t.count ? (s, t) : (t, s)
-                let (ns, nt) = (w.split(separator: " ").count, tw.split(separator: " ").count)
+                let (ns, nt) = (rw.count, tws.count)
                 let split = a.count >= 5 && ns != nt
                 guard a.count >= 3, split ? 3 * a.count >= 2 * b.count : 4 * a.count >= 3 * b.count, split || !b.hasPrefix(a)
                 else { return (0, 0) }
@@ -110,7 +119,8 @@ extension Pipeline {
         let (x, y) = (xw.dropFirst(k).joined(separator: " "),
                       yw.count > k && yw.prefix(k).map { $0.lowercased() } == xw.prefix(k).map { $0.lowercased() }
                           ? yw.dropFirst(k).joined(separator: " ") : said.y)
-        guard x == y || replacingWord(x, with: y, in: selection) == nil,
+        // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
+        guard replacingWord(x, with: y, in: selection) == nil,
               let span = soundSpan(x, y, in: selection) else { return nil }
         return replacingWord(span, with: y, in: selection, followCase: true)
     }
