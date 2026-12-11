@@ -1,5 +1,6 @@
-"""Tests for format_data's checks (#170): built-in edits, the writer's expectations, written styles, blocked names."""
-from format_data import apply_edit, blocker, row_fails, sixgrams, styles_of
+"""Tests for format_data's checks (#170, #193): built-in edits, the writer's expectations, written styles, blocked names,
+the rules a style's prompt implies."""
+from format_data import apply_edit, blocker, implied_checks, row_fails, sixgrams, styles_of
 
 DEFAULT = "Style: email.\n- Rule one.\n- Rule two.\n\nExample 1\n<transcript>a</transcript>\nA"
 BUILTINS = {"email": {"id": "email", "name": "Email", "prompt": DEFAULT}}
@@ -56,3 +57,51 @@ def test_bench_names_are_blocked_as_written():
 def test_sixgrams():
     assert sixgrams("One two three four five six seven") == {("one", "two", "three", "four", "five", "six"),
                                                             ("two", "three", "four", "five", "six", "seven")}
+
+
+def test_a_lowercase_start_lowers_the_first_letter_but_not_i_names_or_acronyms():
+    f = lambda inp, out, name=None: row_fails(inp, out, False, [], [], ["lowercase_start"], opens_with_name=name)
+    assert f("Adds a banner to the form.", "adds a banner to the form.") is None
+    assert f("Adds a banner to the form.", "Adds a banner to the form.") == "lowercase_start"
+    assert f("I fixed the banner.", "I fixed the banner.") is None
+    assert f("I'm done with the banner.", "i'm done with the banner.") == "lowercase_start"
+    assert f("API keys rotate on Monday.", "API keys rotate on Monday.") is None
+    assert f("Kofi fixed it.", "Kofi fixed it.", name=True) is None
+    assert f("Kofi fixed it.", "kofi fixed it.", name=True) == "lowercase_start"
+    assert f("Kofi fixed it.", "Kofi fixed it.", name=False) == "lowercase_start"
+    # Unknown (format1's writer didn't say): a capital stays when the word is capitalized mid-sentence too.
+    assert f("Kofi fixed it, thanks Kofi.", "Kofi fixed it, thanks Kofi.") is None
+    assert f("Welcome to issue 42.", "Welcome to issue 42.") == "lowercase_start"
+    assert f("Kofi fixed it.", "kofi fixed it.") is None
+    assert f("\"Done\" is the word.", "\"done\" is the word.") is None  # the first letter, after any quote
+    # Or when the data never has the word in lowercase: a name the writer didn't flag.
+    g = lambda inp, out: row_fails(inp, out, False, [], [], ["lowercase_start"], common={"welcome", "says"})
+    assert g("Mateo says hi.", "Mateo says hi.") is None
+    assert g("Welcome to issue 42.", "Welcome to issue 42.") == "lowercase_start"
+
+
+def test_ordinal_words_stay_words():
+    f = lambda inp, out: row_fails(inp, out, False, [], [], ["ordinal_words"])
+    assert f("Our first try took three days.", "our first try took 3 days.") is None
+    assert f("Our first try took three days.", "our 1st try took 3 days.") == "ordinal_words"
+    assert f("It's on the 21st.", "it's on the 21st.") is None  # digits the text had
+    assert f("It's on the 21st.", "it's on the twenty-first.") is None
+
+
+def test_a_prompt_implies_the_rules_it_states():
+    assert implied_checks("Style: chat.\n- Start with a lowercase letter, unless the first word is \"I\", a name or an acronym.") == {"lowercase_start"}
+    assert implied_checks("- Lowercase the first letter of the message, unless it's an acronym.") == {"lowercase_start"}
+    assert implied_checks("- Everything lowercase, including I and names.") == set()  # all_lowercase's business
+    assert implied_checks("- List items start with a lowercase letter.") == set()
+    assert implied_checks("- Numbers zero to nine become digits. Ordinals like \"first\" stay as words.") == {"ordinal_words"}
+    assert implied_checks("- Numbers as digits: \"three\" → \"3\". Leave ordinals like \"first\" as words.") == {"ordinal_words"}
+    assert implied_checks("- Every number as digits: \"two\" → \"2\", \"first\" → \"1st\".") == set()
+    assert implied_checks("- Counts and ordinals always in digits.") == set()
+    # A date rule that writes a day as digits beside "first stays": the count can't tell them apart, so no check.
+    assert implied_checks("- \"June first\" becomes \"June 1st\". Ordinals like \"first\" stay as words.") == set()
+
+
+def test_focus_styles_are_own_styles():
+    rows = [{"name": "Release notes", "prompt": "Lowercase start; ordinals stay words.", "checks": ["lowercase_start", "ordinal_words"], "inputs": []}]
+    out = list(styles_of("focus", 2, rows, BUILTINS))
+    assert out[0][0]["style"]["id"] == "focus-002-0" and out[0][0]["checks"] == ["lowercase_start", "ordinal_words"]

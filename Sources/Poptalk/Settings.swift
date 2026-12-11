@@ -287,7 +287,7 @@ struct SettingsView: View {
                     Text("Gemma 4 E4B").tag(ModelSettings.e4b)
                 }
                 if let id = Settings.selection.formatModel { modelStatusRow("Status", id) }
-                Text("Lays out dictations when Format for the app is on. The format fine-tune follows styles best and runs on the E2B fine-tune's model, for about 50 MB more memory; with another cleanup model it runs as that model's base. Gemma 4 E4B is slower and uses about 3 GB more memory.")
+                Text("Lays out dictations when Format for the app is on. The format fine-tune follows styles best and runs on the E2B fine-tune's model, for about 70 MB more memory; with another cleanup model it runs as that model's base. Gemma 4 E4B is slower and uses about 3 GB more memory.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Features") {
