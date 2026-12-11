@@ -3,15 +3,19 @@ import Foundation
 /// Which MLX models the app uses (in-process MLX is the only language-model provider, #204), in UserDefaults.
 public enum ModelSettings {
     public static let e2b = "mlx-community/gemma-4-e2b-it-4bit"
-    /// The E2B v8 fine-tune (#186; v7 from #123, still bundled), the default for dictation and edits: a LoRA adapter
-    /// applied unfused on `e2b` at load, trained on `Prompts.dictationSystem` / `editSystem`. Relative: see `adapter(_:roots:)`.
-    public static let fineTune = "adapters/gemma-4-e2b-poptalk-v8"
+    /// The E2B v9 fine-tune (#216: v8's rows on 22 layers; v8 from #186 and v7 from #123, still bundled), the default
+    /// for dictation and edits: a LoRA adapter applied unfused on `e2b` at load, trained on `Prompts.dictationSystem` /
+    /// `editSystem`. Relative: see `adapter(_:roots:)`.
+    public static let fineTune = "adapters/gemma-4-e2b-poptalk-v9"
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
     /// The E4B fine-tune on all-Claude data (#156): fewer raw fallbacks than v7 on real history, slower.
     public static let e4bFineTune = "adapters/gemma-4-e4b-poptalk-clean-claude2"
     /// The format fine-tune (#170), the default format model: a LoRA adapter on `e2b` shaped like `fineTune`'s, swapped
     /// in for the cleanup model's own adapter for each format call (`MLXProvider.formatComplete(adapter:)`).
-    public static let formatFineTune = "adapters/gemma-4-e2b-poptalk-format1"
+    public static let formatFineTune = "adapters/gemma-4-e2b-poptalk-format2"
+    /// format1 (16 layers, v7's and v8's shape), saved by the picker before format2: read as `formatFineTune`, since
+    /// v9's 22 layers can't take it.
+    static let oldFormatFineTune = "adapters/gemma-4-e2b-poptalk-format1"
 
     /// `e2b` or `e4b` for that model at any MLX quant (`-4bit`, `-8bit`, `-bf16`, and the QAT builds
     /// `gemma-4-E2B-it-qat-4bit` etc.; #161), else nil: the quants share the text-only copy, the registry's settings
@@ -120,7 +124,8 @@ public enum ModelSettings {
     public static let formatModelKey = "mlxFormatModel"
 
     public static func selection(_ d: UserDefaults) -> Selection {
-        let format = AppFormat.enabled(d) ? d.string(forKey: formatModelKey) ?? formatFineTune : ""
+        let saved = d.string(forKey: formatModelKey).map { $0 == oldFormatFineTune ? formatFineTune : $0 }
+        let format = AppFormat.enabled(d) ? saved ?? formatFineTune : ""
         return Selection(cleanupModel: d.string(forKey: "mlxCleanupModel") ?? "", editModel: d.string(forKey: "mlxEditModel") ?? "",
                          formatModel: ["", formatFineTune].contains(format) ? nil : format,
                          formatAdapter: format == formatFineTune ? format : nil)

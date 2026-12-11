@@ -503,6 +503,15 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
     #expect(ModelSettings.selection(d).formatAdapter == nil)
 }
 
+// #216: format1, saved by the picker before format2, doesn't fit v9's 22 layers: it reads as the current fine-tune.
+@Test func aSavedFormat1ReadsAsTheFormatFineTune() {
+    let d = UserDefaults(suiteName: "format1-\(UUID())")!
+    d.set(true, forKey: AppFormat.key)
+    d.set("adapters/gemma-4-e2b-poptalk-format1", forKey: ModelSettings.formatModelKey)
+    let s = ModelSettings.selection(d)
+    #expect(s.formatAdapter == ModelSettings.formatFineTune && s.formatModel == nil)
+}
+
 /// The held-out format set (training/format_data.py, Claude-written, never trained on) is consistent the same way, and
 /// shares no input with the bench cases. Every case runs the model in the bench: no shipped Chat, and shipped Email and
 /// Prompt only over their threshold.

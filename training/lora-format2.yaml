@@ -1,4 +1,4 @@
-# mlx_lm.lora config for format2 (#193): format1's recipe (#170, lora-format1.yaml) on format1's rows scored again with
+# mlx_lm.lora config for format2 at 16 layers (#193; shipped at 22 as lora-format2-l22.yaml, #216): format1's recipe (#170, lora-format1.yaml) on format1's rows scored again with
 # #191's word check, plus Claude-written own styles that state a lowercase start and ordinal words that stay words, and
 # a build that drops rows breaking either rule. Same shape as v7, so MLXProvider.formatComplete(adapter:) can swap it in.
 #   0. swift build -c release

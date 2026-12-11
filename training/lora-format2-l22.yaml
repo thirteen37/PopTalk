@@ -1,0 +1,37 @@
+# mlx_lm.lora config for the shipped format2 (#193, #216): lora-format2.yaml (format2's rows and recipe) with LoRA on
+# the last 22 layers, v9's shape, so MLXProvider.formatComplete(adapter:) can swap it in for v9's weights.
+#   0. swift build -c release
+#      FMT_SET=format2 FMT_FROM=format1 FMT_HELDOUT=keep FMT_FOCUS=72 zsh training/make_data_format.zsh   Claude, no GPU
+#   1. uv run --project training mlx_lm.lora --config training/lora-format2-l22.yaml   holds the GPU
+#   2. mkdir -p adapters/gemma-4-e2b-poptalk-format2
+#      cp training/out/adapters-format2-l22/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e2b-poptalk-format2/
+#      Loads unfused; never fuse into the 4-bit base (#103).
+#   3. Format bench on bench/format-cases.jsonl and bench/format-heldout.jsonl with v9 as the cleanup model:
+#      PoptalkBench --format-cases F --runs 3 --cleanup-model adapters/gemma-4-e2b-poptalk-v9
+model: mlx-community/gemma-4-e2b-it-4bit
+train: true
+data: training/out/format2/data
+adapter_path: training/out/adapters-format2-l22
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 22             # as v9 (22 layers): the swap needs the same layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4, as v7
+iters: 6116                # one epoch of train rows (make_data_format.zsh syncs this and the two below)
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 1529, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 3058
+val_batches: 60
+save_every: 300
+max_seq_length: 2048       # a style prompt with examples plus a 150-word text and its reply: under ~1,500 tokens
+grad_checkpoint: true
+seed: 193
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0
