@@ -148,7 +148,8 @@ struct SettingsView: View {
             Section {
                 Text("""
                     Hold Right ⌥ to talk. With text selected, what you say edits the selection. Tap to accept an offer, \
-                    double-tap to undo, and tap, then hold, to edit what PopTalk just inserted.
+                    double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold ⌘ too to say it \
+                    again: what you say replaces the selection or that insert.
                     """)
             }
             Section("Microphone") {
