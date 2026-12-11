@@ -73,6 +73,24 @@ func changeFindsALooseSoundAlike(_ said: String, _ selection: String, _ expected
     #expect(await run(said, over: selection).outcome == .replaceSelection(expected, label: "Corrected"))
 }
 
+// #218: a run that is no dictionary word (the recognizer's try at a name) needs only half the lead over a dictionary
+// word ("mightiest" scores 0.67 against "mode typist", "motypus" 0.8).
+@Test func aNameLikeRunNeedsHalfTheLeadOverADictionaryWord() async {
+    #expect(await run("change mode typist to mode typist", over: "I think motypus handles the mightiest forms.").outcome
+        == .replaceSelection("I think mode typist handles the mightiest forms.", label: "Corrected"))
+}
+
+// #218: still half the lead over a dictionary word, a full lead over a run that is no dictionary word either, and a
+// full lead for a best run with a dictionary word in it ("motypus is the" scores 0.83).
+@Test(arguments: [
+    ("change mode typist to mode typist", "I think motypus fills in the midpoint forms."),  // "midpoint" 0.8, a tie
+    ("change mode typist to mode typist", "Both motypus and mightypist handle the forms."),
+    ("change mode typist to mode typist", "I think motypus is the mightiest of the form tools."),
+])
+func aNameLikeRunWithACloseRivalSaysSo(_ said: String, _ selection: String) async {
+    #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
+}
+
 // #218: nothing there sounds like the word, X's leftover words are there as said, or the closest run is unrelated.
 @Test(arguments: [
     ("change the Kestrava to Kestrava", "We booked a table at the harbor for Friday."),
