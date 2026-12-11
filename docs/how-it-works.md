@@ -114,6 +114,8 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 | Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction, or as a replacement made mostly of the words you said rather than the text's ("It should be synced.", #185) |
 
 - Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital.
+- Words split differently count too, even when the letters differ a little: "range toe" or "fern dales" for a one-word name, "vecks macks" for "Vexmax", one heard word for two spoken ones with the sound at the join blurred (b/d/g/v as p/t/k/f). Both sides need 5+ letters (#218).
+- Words that only point at X are dropped first: "change the Brackwell to …", "change where it says Lumiform to …" (#218).
 - Two sound-alikes in the text ("their … there"), or the word heard already in it as said, count as a tie.
 - A bare correction that finds no run: the model's answer is used as before.
 - A corrected name or term is offered for your vocabulary; a dictionary word ("whether" for "weather") isn't (#185).
