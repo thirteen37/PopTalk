@@ -19,10 +19,6 @@ extension Pipeline {
     /// the recognizer's spelling of the screen word, so 0.6 ("Tim" isn't "team", 0.5; "their"/"there" 0.6).
     static let soundSpanSpelled = 0.5, soundSpanSpelledOwn = 0.6
 
-    /// Words a `soundSpan` run may not gain at either edge over its target (#218).
-    static let functionWords: Set<String> = ["the", "a", "an", "to", "of", "in", "on", "at", "for", "by", "with", "and", "or",
-                                             "is", "it", "as", "from"]
-
     /// The better of `similarity` on the strings and on their `soundFold`s.
     static func soundSimilarity(_ a: String, _ b: String) -> Double {
         max(similarity(a, b), similarity(soundFold(a), soundFold(b)))
@@ -60,10 +56,10 @@ extension Pipeline {
             guard w != wx, w != wy, s.count >= 3 else { return (0, 0) }
             let rw = w.lowercased().split(separator: " ")
             return targets.map { t, tw -> (Double, Double) in
-                // #218: "the Zorvex" for "Zorvex", "Range of" for "Rangeto": a function word gained at an edge isn't a split.
+                // #218: "the Zorvex" for "Zorvex" is an article put in front, not a split; other short words can be half
+                // a split name ("Cal is" for "Calvis").
                 let tws = tw.lowercased().split(separator: " ")
-                if let f = rw.first, rw.count > 1, Self.functionWords.contains(String(f)), f != tws.first { return (0, 0) }
-                if let l = rw.last, rw.count > 1, Self.functionWords.contains(String(l)), l != tws.last { return (0, 0) }
+                if let f = rw.first, rw.count > 1, ["the", "a", "an"].contains(f), f != tws.first { return (0, 0) }
                 if s == t || soundFold(s) == soundFold(t) { return (1, 1) }  // split or joined: "any way" for "anyway"
                 let (a, b) = s.count < t.count ? (s, t) : (t, s)
                 let (ns, nt) = (rw.count, tws.count)

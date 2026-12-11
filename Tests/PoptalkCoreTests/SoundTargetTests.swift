@@ -96,14 +96,19 @@ func changeWithXThereAsSaidLeavesItToTheModel(_ said: String, _ selection: Strin
     #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
 }
 
-// #218: a run that is X plus a function word ("the Zorvex", "Range of") isn't X split differently.
+// #218: a run that is X with an article put in front ("the Zorvex") isn't X split differently.
 @Test(arguments: [
     ("Zorvex", "Run the Zorvex sync before you leave."),
-    ("Rangeto", "Range of motion is fine, but my toe still hurts."),
     ("there", "Leave the box by the door."),
 ])
-func aRunGainingAFunctionWordIsNoTarget(_ x: String, _ selection: String) {
+func aRunGainingALeadingArticleIsNoTarget(_ x: String, _ selection: String) {
     #expect(Pipeline.soundSpan(x, x, in: selection) == nil)
+}
+
+// #218: other short words can be half of a split name ("Cal is" for "Calvis").
+@Test func aSplitNameEndingInAFunctionWordIsFound() async {
+    #expect(await run("change calvus to Calvis", over: "Cal is runs the nightly backup for us.").outcome
+        == .replaceSelection("Calvis runs the nightly backup for us.", label: "Corrected"))
 }
 
 // No span clearly wins: the model gets it, and a short reply it can't place is reported, not pasted.
