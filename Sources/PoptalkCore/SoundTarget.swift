@@ -37,8 +37,9 @@ extension Pipeline {
     /// A run split into a different number of words than its target (#218) may be further apart (3 × shorter ≥ 2 ×
     /// longer), may start with it ("range toe" for "Rangeto" isn't an inflection), and also scores with b/d/g/v
     /// heard as p/t/k/f, as the join blurs them ("motypus" for "mode typist"). Nil unless it beats every run not
-    /// overlapping one with the same text by `soundSpanMargin`, rivals scored without the floor, and `x` heard as `y`
-    /// and found as is a full rival: a wrong word replaced is worse than none.
+    /// overlapping one with the same text by `soundSpanMargin` (half that over a dictionary word when it is none,
+    /// #218), rivals scored without the floor, and `x` heard as `y` and found as is a full rival: a wrong word replaced
+    /// is worse than none.
     /// ponytail: spelling, not phonetics; "write" for "right" (0.67) is missed. A phonetic key if history shows it.
     static func soundSpan(_ x: String, _ y: String, in selection: String, min: Double = soundSpanMin) -> String? {
         func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
@@ -83,8 +84,15 @@ extension Pipeline {
         guard let best = runs.max(by: { ($0.score, -$0.edits, -$0.range.length) < ($1.score, -$1.edits, -$1.range.length) }),
               best.score >= min else { return nil }
         let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
-        let rival = runs.filter { r in !same.contains { NSIntersectionRange($0, r.range).length > 0 } }.map(\.rival).max() ?? 0
-        return best.score - rival >= soundSpanMargin ? best.text : nil
+        let rivals = runs.filter { r in !same.contains { NSIntersectionRange($0, r.range).length > 0 } }
+        // #218: a run of no dictionary words is the recognizer's try at a name; a dictionary word near it in sound is
+        // less likely meant ("mightiest" 0.67 against "motypus" 0.8 for "mode typist"), so it needs half the lead. Not
+        // for a run with a dictionary word in it: "motypus is the" (0.83) gains its words cheaply in the skeleton.
+        let named = !best.text.split(separator: " ").contains { isCommonWord(String($0)) }
+        return rivals.allSatisfy { r in
+            let lead = best.score - r.rival
+            return lead >= soundSpanMargin || named && lead >= soundSpanMargin / 2 && isDictionaryPhrase(r.text)
+        } ? best.text : nil
     }
 
     /// Every whole-word match of `x` in `selection`, any case, replaced by `y`, the rest kept byte for byte; nil

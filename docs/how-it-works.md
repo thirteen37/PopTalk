@@ -109,7 +109,7 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 | --- | --- |
 | [`soundSimilarity`](matching-terms.md#similarity) of the run to X | at least 0.75 |
 | The spelling itself alike ("mail"/"male") | at least 0.5; 0.6 when X is heard as a word of its own |
-| Lead over every other spot | 0.2 |
+| Lead over every other spot | 0.2; 0.1 over a dictionary word when the run has none (a name heard as "motypus", #218) |
 | Bare correction: `soundSimilarity` | 0.95, with the same 0.2 lead |
 | Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction, or as a replacement made mostly of the words you said rather than the text's ("It should be synced.", #185) |
 
