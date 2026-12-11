@@ -1,0 +1,38 @@
+# mlx_lm.lora config for format2 (#193): format1's recipe (#170, lora-format1.yaml) on format1's rows scored again with
+# #191's word check, plus Claude-written own styles that state a lowercase start and ordinal words that stay words, and
+# a build that drops rows breaking either rule. Same shape as v7, so MLXProvider.formatComplete(adapter:) can swap it in.
+#   0. swift build -c release
+#      FMT_SET=format2 FMT_FROM=format1 FMT_HELDOUT=keep FMT_FOCUS=72 zsh training/make_data_format.zsh   Claude, no GPU
+#   1. uv run --project training mlx_lm.lora --config training/lora-format2.yaml   holds the GPU
+#   2. mkdir -p adapters/gemma-4-e2b-poptalk-format2
+#      cp training/out/adapters-format2/{adapter_config.json,adapters.safetensors} adapters/gemma-4-e2b-poptalk-format2/
+#      Loads unfused; never fuse into the 4-bit base (#103).
+#   3. Format bench on bench/format-cases.jsonl and bench/format-heldout.jsonl (unchanged since format1) against format1:
+#      PoptalkBench --format-cases F --runs 3 --format-adapter adapters/gemma-4-e2b-poptalk-format2
+model: mlx-community/gemma-4-e2b-it-4bit
+train: true
+data: training/out/format2/data
+adapter_path: training/out/adapters-format2
+fine_tune_type: lora
+mask_prompt: true          # loss on the assistant turn only
+num_layers: 16             # as v7: the swap needs the same layers
+batch_size: 1
+grad_accumulation_steps: 4   # effective batch 4, as v7
+iters: 6116                # one epoch of train rows (make_data_format.zsh syncs this and the two below)
+learning_rate: 1.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 10
+  arguments: [1.0e-4, 1529, 1.0e-6]   # decay over the optimizer steps
+steps_per_report: 100
+steps_per_eval: 3058
+val_batches: 60
+save_every: 300
+max_seq_length: 2048       # a style prompt with examples plus a 150-word text and its reply: under ~1,500 tokens
+grad_checkpoint: true
+seed: 193
+lora_parameters:
+  keys: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj, mlp.gate_proj, mlp.up_proj, mlp.down_proj]
+  rank: 16
+  scale: 2.0
+  dropout: 0.0
