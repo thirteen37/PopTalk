@@ -44,6 +44,73 @@ func changeFindsTheWordBySound(_ said: String, _ selection: String, _ expected: 
     #expect(await run(said, over: selection).outcome == .replaceSelection(expected, label: "Corrected"))
 }
 
+// #218: word boundaries differ between the selection and the spoken X, or X opens with "the" / "where it says".
+@Test(arguments: [
+    // Same sounds, spelled longer once split ("x" heard as "cks").
+    ("change Vexmax to Vexmax", "We moved the logs into vecks macks last week.", "We moved the logs into Vexmax last week."),
+    // A name heard as a word and a bit more: not an inflection when the words split differently.
+    ("change Rangeto to Rangeto", "The range toe dashboard is slow today.", "The Rangeto dashboard is slow today."),
+    // Two spoken words for one heard word, the stop at the join lost ("mode t…" for "mot…").
+    ("change mode typist to mode typist", "I think motypus handles the forms well.", "I think mode typist handles the forms well."),
+    ("change the Kestrava to Kestrava", "We booked a table at Kestraba for Friday.", "We booked a table at Kestrava for Friday."),
+    ("change the Kestrava to the Kestrava", "We booked a table at Kestraba for Friday.", "We booked a table at Kestrava for Friday."),
+    ("change where it says Brindlemoor to Brindlemoor", "The brindle more office closes early on Fridays.",
+     "The Brindlemoor office closes early on Fridays."),
+])
+func changeFindsTheWordAcrossWordBoundaries(_ said: String, _ selection: String, _ expected: String) async {
+    #expect(await run(said, over: selection).outcome == .replaceSelection(expected, label: "Corrected"))
+}
+
+// #218: looser sound-alikes that spell close enough: an uncommon name against the recognizer's try, a plural
+// against a near-homophone.
+@Test(arguments: [
+    ("change Tamsonet to Tamsonet", "Ask Tom sonnet about the schedule.", "Ask Tamsonet about the schedule."),
+    ("change Marovenko to Marovenko", "The parcel is from Marrow Venko in the next town.", "The parcel is from Marovenko in the next town."),
+    ("change patients to patients", "The clinic sees more patience on Mondays.", "The clinic sees more patients on Mondays."),
+    ("change smart lights to smart lights", "The smart lice in the hall keep turning off.", "The smart lights in the hall keep turning off."),
+])
+func changeFindsALooseSoundAlike(_ said: String, _ selection: String, _ expected: String) async {
+    #expect(await run(said, over: selection).outcome == .replaceSelection(expected, label: "Corrected"))
+}
+
+// #218: nothing there sounds like the word, X's leftover words are there as said, or the closest run is unrelated.
+@Test(arguments: [
+    ("change the Kestrava to Kestrava", "We booked a table at the harbor for Friday."),
+    ("change Rangeto to Rangeto", "The dashboard is slow today, so try again after lunch."),
+    ("change where it says Brindlemoor to Brindlemoor", "The office closes early on Fridays."),
+    ("change the cat to dog", "A cat sat by the door all morning."),
+    ("change mode typist to mode typist", "The printer jams whenever we print the forms."),
+])
+func changeAcrossBoundariesWithNoClearSpanSaysSo(_ said: String, _ selection: String) async {
+    #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
+}
+
+// #218: X said twice and there as said, after "the": that word is the target, so no sound match elsewhere.
+@Test(arguments: [
+    ("change Zorvex to Zorvex", "Run the Zorvex sync before you leave."),
+    ("Zorvex should be Zorvex", "Did the Zorvex test pass this morning?"),
+    ("change the Zorvex to the Zorvex", "Run the Zorvex sync before you leave."),
+])
+func changeWithXThereAsSaidLeavesItToTheModel(_ said: String, _ selection: String) async {
+    #expect(Pipeline.changeBySound(said, selection: selection) == nil)
+    #expect(await run(said, over: selection, reply: correct(Pipeline.changeParts(said)!.y)).outcome == .error(Pipeline.notFound))
+}
+
+// #218: a run that is X with an article put in front ("the Zorvex") isn't X split differently.
+@Test(arguments: [
+    ("Zorvex", "Run the Zorvex sync before you leave."),
+    ("there", "Leave the box by the door."),
+])
+func aRunGainingALeadingArticleIsNoTarget(_ x: String, _ selection: String) {
+    #expect(Pipeline.soundSpan(x, x, in: selection) == nil)
+}
+
+// #218: other short words can be half of a split name ("Cal is" for "Calvis").
+@Test func aSplitNameEndingInAFunctionWordIsFound() async {
+    #expect(await run("change calvus to Calvis", over: "Cal is runs the nightly backup for us.").outcome
+        == .replaceSelection("Calvis runs the nightly backup for us.", label: "Corrected"))
+}
+
 // No span clearly wins: the model gets it, and a short reply it can't place is reported, not pasted.
 @Test(arguments: [
     ("change their to their", "They're sure the box is over there."),       // "They're" and "there" tie

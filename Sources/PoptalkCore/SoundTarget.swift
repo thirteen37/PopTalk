@@ -31,18 +31,22 @@ extension Pipeline {
 
     /// The run of 1–3 words of `selection`, as written there, that sounds most like `x` (or `y`, when `x` sounds like
     /// `y`), scoring at least `min` by `soundSimilarity` on letters and digits, lowercased, and the `soundSpanSpelled`
-    /// floor by `spelled`; the same letters spaced differently score 1 ("any way"). Runs that are `x` or `y` word for
-    /// word are left out, and so are pairs too far apart in length (4 × shorter < 3 × longer), shorter than 3, or where
-    /// one starts with the other ("deleted", "delete"). Nil unless it beats every run not overlapping one with the same
-    /// text by `soundSpanMargin`, rivals scored without the floor, and `x` heard as `y` and found as is a full rival:
-    /// a wrong word replaced is worse than none.
+    /// floor by `spelled`; the same letters spaced differently, or the same `soundFold`, score 1 ("any way", "vecks
+    /// macks" for "Vexmax"). Runs that are `x` or `y` word for word are left out, and so are pairs too far apart in
+    /// length (4 × shorter < 3 × longer), shorter than 3, or where one starts with the other ("deleted", "delete").
+    /// A run split into a different number of words than its target (#218) may be further apart (3 × shorter ≥ 2 ×
+    /// longer), may start with it ("range toe" for "Rangeto" isn't an inflection), and also scores with b/d/g/v
+    /// heard as p/t/k/f, as the join blurs them ("motypus" for "mode typist"). Nil unless it beats every run not
+    /// overlapping one with the same text by `soundSpanMargin`, rivals scored without the floor, and `x` heard as `y`
+    /// and found as is a full rival: a wrong word replaced is worse than none.
     /// ponytail: spelling, not phonetics; "write" for "right" (0.67) is missed. A phonetic key if history shows it.
     static func soundSpan(_ x: String, _ y: String, in selection: String, min: Double = soundSpanMin) -> String? {
         func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         func spoken(_ s: String) -> String { SpeechMetrics.words(s).joined(separator: " ") }
+        func devoiced(_ s: String) -> String { String(soundFold(s).map { ["b": "p", "d": "t", "g": "k", "v": "f"][$0] ?? $0 }) }
         let (wx, wy) = (spoken(x), spoken(y))
         let (sx, sy) = (squash(x), squash(y))
-        let targets = sx == sy || soundSimilarity(sx, sy) < min ? [sx] : [sx, sy]
+        let targets = sx == sy || soundSimilarity(sx, sy) < min ? [(sx, wx)] : [(sx, wx), (sy, wy)]
         let floor = sx == sy ? soundSpanSpelled : soundSpanSpelledOwn
         // (as a target, as a rival): a rival needn't pass the `soundSpanSpelled` floor ("sight" still rivals "side").
         func score(_ text: String) -> (Double, Double) {
@@ -50,11 +54,19 @@ extension Pipeline {
             // "change there to there" over "their … there": the word heard may be the wrong one ("their" meant).
             if w == wx, wx == wy { return (0, 1) }
             guard w != wx, w != wy, s.count >= 3 else { return (0, 0) }
-            return targets.map { t -> (Double, Double) in
-                if s == t { return (1, 1) }  // split or joined: "any way" for "anyway"
+            let rw = w.lowercased().split(separator: " ")
+            return targets.map { t, tw -> (Double, Double) in
+                // #218: "the Zorvex" for "Zorvex" is an article put in front, not a split; other short words can be half
+                // a split name ("Cal is" for "Calvis").
+                let tws = tw.lowercased().split(separator: " ")
+                if let f = rw.first, rw.count > 1, ["the", "a", "an"].contains(f), f != tws.first { return (0, 0) }
+                if s == t || soundFold(s) == soundFold(t) { return (1, 1) }  // split or joined: "any way" for "anyway"
                 let (a, b) = s.count < t.count ? (s, t) : (t, s)
-                guard a.count >= 3, 4 * a.count >= 3 * b.count, !b.hasPrefix(a) else { return (0, 0) }
-                let sim = soundSimilarity(s, t)
+                let (ns, nt) = (rw.count, tws.count)
+                let split = a.count >= 5 && ns != nt
+                guard a.count >= 3, split ? 3 * a.count >= 2 * b.count : 4 * a.count >= 3 * b.count, split || !b.hasPrefix(a)
+                else { return (0, 0) }
+                let sim = max(soundSimilarity(s, t), split && ns < nt ? similarity(devoiced(s), devoiced(t)) : 0)
                 return (spelled(s, t) < floor ? 0 : sim, sim)
             }.reduce((0, 0)) { (max($0.0, $1.0), max($0.1, $1.1)) }
         }
@@ -65,7 +77,7 @@ extension Pipeline {
             let range = NSUnionRange(tokens[i], tokens[i + n - 1])
             let text = ns.substring(with: range)
             let (score, rival) = score(text)
-            return (range, text, score, rival, levenshtein(Array(squash(text)), Array(targets[0])))
+            return (range, text, score, rival, levenshtein(Array(squash(text)), Array(sx)))
         } }
         // Ties at one spot: the closer spelling, then the shorter run.
         guard let best = runs.max(by: { ($0.score, -$0.edits, -$0.range.length) < ($1.score, -$1.edits, -$1.range.length) }),
@@ -94,12 +106,19 @@ extension Pipeline {
     }
 
     /// #176: "change X to Y" whose X isn't a word of the selection to change (absent, or only already spelled Y),
-    /// with the `soundSpan` of X replaced by Y; nil when it isn't one, X is there, or no span clearly wins.
+    /// with the `soundSpan` of X replaced by Y; nil when it isn't one, X is there, or no span clearly wins. Words that
+    /// only point at X ("the", "where it says") are dropped first, and from Y too when it opens with them (#218).
     static func changeBySound(_ utterance: String, selection: String) -> String? {
-        guard let said = changeParts(utterance), !said.y.isEmpty,
-              said.x == said.y || replacingWord(said.x, with: said.y, in: selection) == nil,
-              let span = soundSpan(said.x, said.y, in: selection) else { return nil }
-        return replacingWord(span, with: said.y, in: selection, followCase: true)
+        guard let said = changeParts(utterance), !said.y.isEmpty else { return nil }
+        let (xw, yw) = (said.x.split(separator: " "), said.y.split(separator: " "))
+        let k = xw.dropLast().prefix { ["the", "where", "it", "says", "said"].contains($0.lowercased()) }.count
+        let (x, y) = (xw.dropFirst(k).joined(separator: " "),
+                      yw.count > k && yw.prefix(k).map { $0.lowercased() } == xw.prefix(k).map { $0.lowercased() }
+                          ? yw.dropFirst(k).joined(separator: " ") : said.y)
+        // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
+        guard replacingWord(x, with: y, in: selection) == nil,
+              let span = soundSpan(x, y, in: selection) else { return nil }
+        return replacingWord(span, with: y, in: selection, followCase: true)
     }
 
     private static let bare = try! NSRegularExpression(pattern: #"^(?:(?:it|that)\s+should\s+(?:be|say|read)\s+(\S+(?:\s+\S+){0,2})|(\S+(?:\s+\S+)?))$"#,

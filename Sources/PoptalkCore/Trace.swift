@@ -73,7 +73,7 @@ extension Pipeline {
         Rule("literally", .edit, .parse),
         Rule("spelledWord", .edit, .parse, 50, 159, 211),
         Rule("replaceWith", .edit, .parse, 53, 157),
-        Rule("changeBySound", .edit, .parse, 176),
+        Rule("changeBySound", .edit, .parse, 176, 218),
         Rule("editModel", .edit, .model, 54, 145),
         Rule("targetShadow", .edit, .parse, 182),
         Rule("asksToInsert", .edit, .parse),
