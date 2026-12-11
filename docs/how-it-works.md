@@ -16,6 +16,7 @@ Everything runs from right ⌥. Hold it to talk; tap it to accept or cancel; dou
 | Tap | Accept the showing offer, or cancel a recording |
 | Double tap | Undo |
 | Tap, then hold | Edit the last insert |
+| Hold with ⌘ | Say it again over the selection or the last insert |
 
 The timings, with their defaults. The first two change in Settings → Advanced ([ranges](settings.md#advanced)).
 
@@ -50,9 +51,20 @@ Hold Shift (either one) at any point in a hold, even before ⌥, to insert the r
 - The outcome says "Raw" and undo works as usual. History records the outcome as "Raw" with no model call.
 - Shift is a modifier, so it doesn't cancel.
 
+### Say it again, with Command
+
+Hold Command (either one) at any point in a hold, even before ⌥, to replace the hold's target with a fresh take (#221). The target is the selection, or the last insert on a tap, then hold. What you say runs as a plain dictation: prepass, cleanup model, guards and format, never the edit model. The result replaces the target. Command is next to right ⌥, so one hand can hold both.
+
+- The dictation sees the screen without the target, so it's spaced and cased for the gap it fills. If the target isn't at the cursor (the cursor moved, or there's no cursor), it goes in as is.
+- While recording, the footer says "Saying it again" once the target is known (a selection, once read). A cleaned preview made for an edit goes, and the next pause previews the dictation.
+- With Shift too, the transcript goes in as heard, still replacing the target.
+- With no target (nothing selected, a plain hold), Command changes nothing.
+- History records it as a dictation, not an edit. Said again over the last insert, it counts as a redictation of it (#95), with the same vocabulary offer (#97).
+- Command is a modifier, so it doesn't cancel. A key pressed with it (⌘Tab) still does.
+
 ### Edit the last insert
 
-Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back.
+Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back. Hold Command too to replace it with a fresh take instead ([Say it again](#say-it-again-with-command)).
 
 It needs the insert untouched: its field focused with the same text and not a password field, or, in a terminal, nothing typed since. Otherwise the overlay says "Nothing to edit" and nothing is inserted.
 
@@ -263,7 +275,8 @@ flowchart TD
     ASR --> Sh{"Shift held?"}
     Sh -- yes --> Raw["Insert as heard"]
     Sh -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
-    Sel -- yes --> Ed["The edit path"]
+    Sel -- "yes, without ⌘" --> Ed["The edit path"]
+    Sel -- "yes, with ⌘:<br/>said again in its place" --> Pre
     Sel -- no --> Pre["Prepass: hesitations, casing fix,<br/>spoken commands, numbers"]
     Pre --> LLM["Cleanup model"]
     Ctx -.-> LLM

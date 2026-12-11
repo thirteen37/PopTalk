@@ -195,3 +195,26 @@ private func run(_ events: [Event], _ gesture: HotkeyGesture = HotkeyGesture()) 
     g.press(at: t0 + 3)
     #expect(!g.shifted)
 }
+
+// #221: Command at any point in a hold says it again, like Shift: once per press, readable after release, never a
+// cancel, and on its own (Shift stays as it was).
+@Test func commandDuringAHoldIsRememberedAndNeverCancels() {
+    var g = HotkeyGesture()
+    g.modifiers(command: true)  // before the press: not this hold's
+    g.press(at: t0)
+    #expect(!g.commanded)
+    let changes = [g.modifiers(command: false), g.modifiers(command: true), g.modifiers(command: true)]
+    #expect(changes == [false, true, false])
+    g.modifiers(command: false)
+    #expect(!g.shifted)
+    #expect(g.release(at: t0 + 2) == .hold)
+    #expect(g.commanded)
+    // A tap-then-hold with Command is still an edit hold, now re-said.
+    g.press(at: t0 + 3)
+    #expect(!g.commanded)
+    #expect(g.release(at: t0 + 3.1) == .tap)
+    g.press(at: t0 + 3.3)
+    g.modifiers(command: true)
+    #expect(g.release(at: t0 + 5) == .editHold)
+    #expect(g.commanded)
+}

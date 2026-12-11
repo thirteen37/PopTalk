@@ -7,7 +7,8 @@ import PoptalkCore
 /// and once the double-tap window passes with nothing else pressed, `onTapSettled`, which accepts a showing offer
 /// (#111). A second tap soon after (`HotkeyGesture`) calls `onTap` and then `onDoubleTap` (undo, #109), on its
 /// release so ⌥ is up before any keystrokes are sent. A press soon after a tap is `onPress(true)`: held, it's a
-/// tap-then-hold, which edits the last insert (#110). Shift during a hold (`shifted`) makes it raw (#131).
+/// tap-then-hold, which edits the last insert (#110). Shift during a hold (`shifted`) makes it raw (#131); Command
+/// (`commanded`) says it again over the hold's target (#221). Modifiers never cancel: only a key-down does.
 @MainActor
 final class Hotkey {
     private static let rightOption: Int64 = 61
@@ -21,6 +22,10 @@ final class Hotkey {
     var shifted: Bool { gesture.shifted }
     /// Shift made the held press raw, once per press; not called when Shift was already down at the press.
     var onShift: () -> Void = {}
+    /// Command (either side) during this hold, or the last one (#221): a re-say over its target (`Resay`).
+    var commanded: Bool { gesture.commanded }
+    /// Command made the held press a re-say, once per press; not called when Command was already down at the press.
+    var onCommand: () -> Void = {}
     /// Every other process's key-down and mouse-down (#199, `TypingLearner`).
     var onEvent: (CGEventType, CGEvent) -> Void = { _, _ in }
 
@@ -75,6 +80,7 @@ final class Hotkey {
                 (gesture.tap, gesture.doubleTapGap) = (GestureTiming.tap(.standard), GestureTiming.doubleTapGap(.standard))
                 let afterTap = gesture.press(at: Date())
                 gesture.modifiers(shift: event.flags.contains(.maskShift))  // Shift already down
+                gesture.modifiers(command: event.flags.contains(.maskCommand))  // likewise Command (#221)
                 onPress(afterTap)
             } else if !rightDown {
                 let now = Date(), held = gesture.pressedAt.map { now.timeIntervalSince($0) }
@@ -96,8 +102,9 @@ final class Hotkey {
                 case nil: break
                 }
             }
-        case .flagsChanged:  // another modifier: Shift (either side) makes the hold raw (#131); it never cancels
+        case .flagsChanged:  // another modifier, never a cancel: Shift (either side) makes the hold raw (#131), Command re-says (#221)
             if gesture.modifiers(shift: event.flags.contains(.maskShift)) { onShift() }
+            if gesture.modifiers(command: event.flags.contains(.maskCommand)) { onCommand() }
         default:
             break
         }

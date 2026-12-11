@@ -104,6 +104,11 @@ final class Overlay {
         (note, rawHint) = (LivePreview.rawNote(note), false)
         if let preview { showPreview(preview) } else { show(Self.recordingHUD(preview: nil, note: note, strip: statusStrip()), for: nil) }
     }
+    /// A Command re-say (#221): `s` replaces the note (under the raw cue, if up), redrawn now.
+    func showNote(_ s: String) {
+        note = note?.hasPrefix(LivePreview.rawNote(nil)) == true ? LivePreview.rawNote(s) : s
+        if let preview { showPreview(preview) } else { show(Self.recordingHUD(preview: nil, note: note, hint: rawHint, strip: statusStrip()), for: nil) }
+    }
     /// Provisional live transcript; long text keeps its tail so the latest words stay visible. `cleaned` (#43): the
     /// latest speculative result, run on `input`; stale (greyed) once the transcript has moved on from it.
     func showPreview(_ text: String, cleaned: LivePreview.Shown? = nil, input: String? = nil) {
