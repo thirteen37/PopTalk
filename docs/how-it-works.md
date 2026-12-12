@@ -125,7 +125,7 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 | Bare correction: `soundSimilarity` | 0.95, with the same 0.2 lead |
 | Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction, or as a replacement made mostly of the words you said rather than the text's ("It should be synced.", #185) |
 
-- Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital.
+- Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital. So does a capitalized name: "change dalvenna to dalvenna" over "run by Dalvena" puts in "Dalvenna", unless Y has capitals of its own ("iPhone") (#220).
 - Words split differently count too, even when the letters differ a little: "range toe" or "fern dales" for a one-word name, "vecks macks" for "Vexmax", one heard word for two spoken ones with the sound at the join blurred (b/d/g/v as p/t/k/f). Both sides need 5+ letters (#218).
 - Words that only point at X are dropped first: "change the Brackwell to …", "change where it says Lumiform to …" (#218).
 - A run never gains a leading "the", "a" or "an" ("the Zorvex" isn't "Zorvex" split differently; "Cal is" can still be "Calvis"), and X already in the text as said is left to the model, even said twice (#218).

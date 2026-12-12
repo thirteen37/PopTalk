@@ -600,7 +600,8 @@ extension Pipeline {
     /// instruction itself, which would paste either over the whole selection. An echoed instruction (any action; its
     /// X is the utterance's) puts the utterance's Y in place of X. Otherwise, with `shortReplies`, a reply with fewer
     /// words than the selection keeps untouched goes in place of X. Either way every whole-word match of X, any
-    /// case, is replaced and the rest kept byte for byte; nil, so nothing is pasted, when X isn't in the selection.
+    /// case, is replaced and the rest kept byte for byte, Y cased as X's spot is (`followCase`, #220); nil, so
+    /// nothing is pasted, when X isn't in the selection.
     /// Any other reply comes back as is. #222: a short reply that repeats the selection's words next to X ("on
     /// Thursday", X's whole clause) goes in without them; what's left being X means nothing changed, so nil.
     /// ponytail: aligns words at X's edges only; a reply that also rewords a neighbour pastes that neighbour twice.
@@ -628,7 +629,7 @@ extension Pipeline {
             if SpeechMetrics.words(mid) == SpeechMetrics.words(x) { return nil }
             y = trimmedSpan(mid)
         }
-        return y.isEmpty ? nil : replacingWord(x, with: y, in: selection)
+        return y.isEmpty ? nil : replacingWord(x, with: y, in: selection, followCase: true)
     }
 
     /// #222: `reply` without its leading words that are the selection's just before X and its trailing words that are
