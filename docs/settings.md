@@ -19,7 +19,6 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | Context sources | | Which [screen context](how-it-works.md#screen-context) sources are read: focused field text, nearby text, screen text (OCR), app and window title with the web domain, and boosting recognition with words on screen. A source off here stays off in every app. |
 | Remember screen terms that fix dictations | Off | [Learned screen terms](matching-terms.md#learned-screen-terms). Stored on this Mac only, never synced. Turning it off offers to forget them. |
 | Learn how I write from my typing | Off | [Writing conventions](how-it-works.md#writing-conventions): learns from what you type how you write times, units, spellings and some words, and writes dictations that way. Counts only, in `conventions.json` on this Mac, never synced. Asks before turning on; turning it off forgets what was learned and keeps your pins. **Conventionsâ€¦** lists the rules and words with what was learned, a pin for each (Automatic, Never change, or a form), a forget button per row, Forget All (deletes the file), Show File in Finder, and your rules file (Open Rules File, Reload Rules; rules that fail their checks are listed with why). |
-| Usage history | Off | Opt-in local history, for training better models. Audio is optional. One button wipes it, on this Mac or, with history sync on, on all of them. |
 
 ## Models
 
@@ -98,7 +97,11 @@ PopTalk sees a fix made soon after a dictation in the same field. Later fixes, â
 
 ## Sync
 
-iCloud Drive sync. Each toggle is off by default, and turning one off offers to delete this Mac's synced copy.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Usage history | Off | Opt-in local history, for training better models. Audio is optional. One button wipes it, on this Mac or, with history sync on, on all of them. |
+
+Below it, iCloud Drive sync. Each toggle is off by default, and turning one off offers to delete this Mac's synced copy.
 
 | What | Folder | How |
 | --- | --- | --- |
