@@ -319,7 +319,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                   : { if case .raw(let note) = mode { note } else { nil } }(),
                                   raw: LivePreview.rawCue(shifted: hotkey.shifted,
                                                           uses: UserDefaults.standard.integer(forKey: LivePreview.rawHintKey),
-                                                          degraded: { if case .raw = mode { true } else { false } }()))
+                                                          degraded: { if case .raw = mode { true } else { false } }(),
+                                                          always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey)))
+            // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
+            if let sel = selectionTask {
+                let last = editTarget?.text
+                Task {
+                    let target = Resay.target(commanded: true, lastInsert: last, selection: await sel.value) != nil
+                    guard recording, selectionTask == sel,
+                          LivePreview.resayHint(target: target, commanded: hotkey.commanded,
+                                                uses: UserDefaults.standard.integer(forKey: LivePreview.resayHintKey),
+                                                always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey))
+                    else { return }
+                    overlay.showResayHint()
+                }
+            }
             // Live cleanup (#43) only with the model ready: degraded mode (#39) previews the raw transcript alone.
             startPreview(live: mode == .full && LivePreview.enabled(.standard))
             if hotkey.commanded { commanded() }  // Command already down (#221)
@@ -418,6 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timing.mark("release: selection awaited", since: t0)
             // #221: a dictation said again in place of the last insert or the selection.
             let target = Resay.target(commanded: resay, lastInsert: editing?.text, selection: selection)
+            // Counts re-says for the ⌘ keycap (#223), which stops at `LivePreview.rawHintLimit`.
+            if target != nil { UserDefaults.standard.set(UserDefaults.standard.integer(forKey: LivePreview.resayHintKey) + 1, forKey: LivePreview.resayHintKey) }
             // An in-flight preview must not interleave with the final pass on the actor. Its terms are this press's (#149).
             let live = await preview?.value ?? nil
             Timing.mark("release: preview drained", since: t0)

@@ -13,11 +13,31 @@ import Testing
 
 // The "⇧ hold for raw" hint until three raw dictations; Shift swaps it for the cue, even past the limit.
 @Test func rawHintUntilThreeUsesThenOnlyTheCue() {
-    let cue = { LivePreview.rawCue(shifted: $0, uses: $1, degraded: $2) }
+    let cue = { LivePreview.rawCue(shifted: $0, uses: $1, degraded: $2, always: false) }
     #expect([0, 2, 3, 9].map { cue(false, $0, false) } == [.hint, .hint, .none, .none])
     #expect([0, 3].map { cue(true, $0, false) } == [.cue, .cue])
     #expect(cue(false, 0, true) == .none)  // degraded: raw already
     #expect(cue(true, 0, true) == .cue)
+}
+
+// #223: "Always show key hints" keeps the ⇧ keycap past the limit; degraded and Shift still win.
+@Test func alwaysShowKeyHintsIgnoresTheRawLimit() {
+    let cue = { LivePreview.rawCue(shifted: $0, uses: $1, degraded: $2, always: true) }
+    #expect([0, 3, 9].map { cue(false, $0, false) } == [.hint, .hint, .hint])
+    #expect(cue(false, 9, true) == .none)
+    #expect(cue(true, 9, false) == .cue)
+}
+
+// #223: the "⌘ say it again" keycap while the hold has a target and Command isn't down, until three re-says;
+// "Always show key hints" ignores the count.
+@Test func resayHintWithATargetUntilThreeUses() {
+    let hint = { LivePreview.resayHint(target: $0, commanded: $1, uses: $2, always: $3) }
+    #expect([0, 2, 3, 9].map { hint(true, false, $0, false) } == [true, true, false, false])
+    #expect(hint(false, false, 0, false) == false)  // no target: Command does nothing
+    #expect(hint(true, true, 0, false) == false)  // Command down: the note says it
+    #expect(hint(true, false, 9, true) == true)
+    #expect(hint(false, false, 9, true) == false)
+    #expect(hint(true, true, 9, true) == false)
 }
 
 // #43: speculative cleanup while the key is held.

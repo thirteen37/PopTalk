@@ -47,7 +47,7 @@ Like undo, it works only while the overlay is up: a tap can't accept an offer yo
 Hold Shift (either one) at any point in a hold, even before ⌥, to insert the recogniser's transcript as is. Vocabulary boosting still applies, but nothing else: no spoken formatting, numbers, cancels, cleanup model, casing fix or term learning, so it's faster too. With a selection, it replaces it rather than being read as an instruction.
 
 - While recording, the overlay's footer says "Raw — no cleanup" as soon as Shift is seen. It is redrawn at once, and the cleaned preview goes.
-- Until your third raw dictation, recording shows a "⇧ hold for raw" keycap in its place (`rawHintUses` in UserDefaults; never in degraded mode).
+- Until your third raw dictation, recording shows a "⇧ hold for raw" keycap in its place (`rawHintUses` in UserDefaults; never in degraded mode). "Always show key hints" (Settings → Advanced, off) keeps it past that.
 - The outcome says "Raw" and undo works as usual. History records the outcome as "Raw" with no model call.
 - Shift is a modifier, so it doesn't cancel.
 
@@ -57,6 +57,7 @@ Hold Command (either one) at any point in a hold, even before ⌥, to replace th
 
 - The dictation sees the screen without the target, so it's spaced and cased for the gap it fills. If the target isn't at the cursor (the cursor moved, or there's no cursor), it goes in as is.
 - While recording, the footer says "Saying it again" once the target is known (a selection, once read). A cleaned preview made for an edit goes, and the next pause previews the dictation.
+- Until your third re-say, a hold with a target and no Command shows a "⌘ say it again" keycap, beside the ⇧ one when both apply, from when the target is known until Command goes down (`resayHintUses`; #223). It shows in degraded mode too, where a re-say goes in raw. "Always show key hints" keeps it past three.
 - With Shift too, the transcript goes in as heard, still replacing the target.
 - With no target (nothing selected, a plain hold), Command changes nothing.
 - History records it as a dictation, not an edit. Said again over the last insert, it counts as a redictation of it (#95), with the same vocabulary offer (#97).

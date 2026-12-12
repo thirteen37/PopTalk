@@ -102,6 +102,7 @@ struct SettingsView: View {
     @AppStorage(ModelSettings.formatModelKey) private var formatModel = ModelSettings.formatFineTune
     @State private var editingStyles = false
     @AppStorage(LivePreview.key) private var liveCleanup = true
+    @AppStorage(LivePreview.alwaysHintsKey) private var alwaysHints = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
@@ -314,6 +315,9 @@ struct SettingsView: View {
                 }
                 Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
                 Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Always show key hints", isOn: $alwaysHints)
+                Text("Keeps the \"⇧ hold for raw\" and \"⌘ say it again\" keycaps while recording, which otherwise go after you've used each three times.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
