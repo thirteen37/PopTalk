@@ -46,3 +46,7 @@ Bench a source as the recordings, with its dir:
 ```
 
 Each case from the dir is labelled `real` in the result JSON, whatever made it; `provider.audioDir` names the dir, and the result file is tagged with its name (`-kokoro-cafe10`, `-real`). Results go to `bench/results-real/`. Every `bench/audio-*/` dir is gitignored: the clone and noisy copies of your recordings are your voice, and the same rules apply to them as to the recordings.
+
+## The larger set (#227)
+
+200 more speech cases, written by Claude in the same families (`s2-ctx-*`, `s2-plain-*`, `s2-boost-*`, `s2-vocab-*`, `s2-fmt-*`, `s2-fix-*`, `s2-num-*`, `s2-long-*`), are meant for synthetic audio rather than recording. `--filter 's-*'` still selects only the original 50 (`--record` and `training/bench.zsh` keep to them); `--filter 's2-*'` selects the new 200, and `'s*'` both. Generate their audio with `training/tts_bench.py clone --filter 's2-*'` and pass the same filter to the bench; without audio they fall back to `say`.
