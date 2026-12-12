@@ -28,6 +28,12 @@ extension BenchCase {
 
     public static func recording(_ id: String, dir: String) -> String { (dir as NSString).appendingPathComponent("\(id).wav") }
 
+    /// Result-file suffix for `--audio-dir DIR`: its name less `audio-`, so `-real`, `-kokoro`, `-clone-cafe10` (#226).
+    public static func audioTag(dir: String) -> String {
+        let name = (dir as NSString).lastPathComponent
+        return "-" + (name.hasPrefix("audio-") ? String(name.dropFirst(6)) : name)
+    }
+
     /// Cases with a script to read, minus those already recorded in `dir` unless `redo`, so a session resumes.
     public static func toRecord(_ cases: [BenchCase], dir: String, redo: Bool,
                                 exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [BenchCase] {
