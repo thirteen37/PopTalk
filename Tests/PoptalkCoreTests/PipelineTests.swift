@@ -397,6 +397,25 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
     #expect(r.outcome == .replaceSelection("The review is on Tuesday at one. Bring the draft and your notes.", label: "Corrected"))
 }
 
+// #222: a short reply that is X's whole clause, or repeats a word next to X, goes in once, aligned to the selection.
+@Test func shortReplyWithXsNeighboursIsAlignedToTheSelection() async {
+    let sel = "It failed twice. The job is being retried from the nightly queue."
+    let said = "Change retried to restarted."
+    // X's clause with X unchanged: the model changed nothing.
+    #expect(Pipeline.spliceChange("The job is being retried from the nightly queue", utterance: said, selection: sel) == nil)
+    let same = await pipeline(reply: edit("correct", "The job is being retried from the nightly queue"))
+        .run(req(said, selection: sel))
+    #expect(same.outcome == .error(Pipeline.notFound))
+    // With X changed: spliced once, the rest byte for byte.
+    #expect(Pipeline.spliceChange("The job is being restarted from the nightly queue", utterance: said, selection: sel)
+        == "It failed twice. The job is being restarted from the nightly queue.")
+    // One neighbouring word repeated.
+    let r = await pipeline(reply: edit("correct", "on Thursday")).run(req("change Tuesday to Thursday", selection: passage))
+    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Corrected"))
+    #expect(Pipeline.spliceChange("Thursday at", utterance: "change Tuesday to Thursday", selection: passage)
+        == "The review is on Thursday at noon. Bring the draft and your notes.")
+}
+
 @Test func changeOfWordNotInSelectionLeavesItAlone() async {
     let r = await pipeline(reply: edit("correct", "Friday")).run(req("change Monday to Friday", selection: passage))
     #expect(r.outcome == .error(Pipeline.notFound))  // #176

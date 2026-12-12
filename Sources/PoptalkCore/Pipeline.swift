@@ -601,9 +601,10 @@ extension Pipeline {
     /// X is the utterance's) puts the utterance's Y in place of X. Otherwise, with `shortReplies`, a reply with fewer
     /// words than the selection keeps untouched goes in place of X. Either way every whole-word match of X, any
     /// case, is replaced and the rest kept byte for byte; nil, so nothing is pasted, when X isn't in the selection.
-    /// Any other reply comes back as is.
-    /// ponytail: a reply that also repeats a word next to X ("on Thursday") doubles it; align the reply to the
-    /// selection if that shows up.
+    /// Any other reply comes back as is. #222: a short reply that repeats the selection's words next to X ("on
+    /// Thursday", X's whole clause) goes in without them; what's left being X means nothing changed, so nil.
+    /// ponytail: aligns words at X's edges only; a reply that also rewords a neighbour pastes that neighbour twice.
+    /// Diff the reply against the selection if that shows up.
     static func spliceChange(_ reply: String, utterance: String, selection: String, shortReplies: Bool = true) -> String? {
         guard let said = changeParts(utterance) else { return reply }
         // #188: a Y spelled out ("to K A F K A", "all caps S Q L") is the word, cased as `spelledWord` cases it, in
@@ -622,9 +623,35 @@ extension Pipeline {
         let x = said.x
         guard echo || shortReplies && SpeechMetrics.words(reply).count < SpeechMetrics.words(selection).count - SpeechMetrics.words(x).count
         else { return reply }
-        let y = echo ? said.y : trimmedSpan(reply)
+        var y = echo ? said.y : trimmedSpan(reply)
+        if !echo, let mid = droppingContext(of: x, from: y, selection: selection) {
+            if SpeechMetrics.words(mid) == SpeechMetrics.words(x) { return nil }
+            y = trimmedSpan(mid)
+        }
         return y.isEmpty ? nil : replacingWord(x, with: y, in: selection)
     }
+
+    /// #222: `reply` without its leading words that are the selection's just before X and its trailing words that are
+    /// the selection's just after X (the X giving the most); nil when it shares no such word.
+    static func droppingContext(of x: String, from reply: String, selection: String) -> String? {
+        let ns = reply as NSString
+        let spans = wordToken.matches(in: reply, range: NSRange(location: 0, length: ns.length)).map(\.range)
+            .filter { !SpeechMetrics.words(ns.substring(with: $0)).isEmpty }
+        let r = spans.map { SpeechMetrics.words(ns.substring(with: $0)).joined() }
+        let (s, xw) = (SpeechMetrics.words(selection), SpeechMetrics.words(x))
+        let k = xw.count
+        guard k > 0, s.count >= k else { return nil }
+        let best = (0...s.count - k).filter { s[$0..<$0 + k].elementsEqual(xw) }.map { i in
+            let p = (0...min(i, r.count)).last { r.prefix($0).elementsEqual(s[(i - $0)..<i]) }!
+            let q = (0...min(s.count - i - k, r.count - p)).last { r.suffix($0).elementsEqual(s[(i + k)..<(i + k + $0)]) }!
+            return (p, q)
+        }.max { $0.0 + $0.1 < $1.0 + $1.1 }
+        guard let (p, q) = best, p + q > 0 else { return nil }
+        guard p + q < r.count else { return "" }
+        return ns.substring(with: NSRange(location: spans[p].location, length: NSMaxRange(spans[r.count - q - 1]) - spans[p].location))
+    }
+
+    private static let wordToken = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}'’]+"#)
 
     /// #163: the reply is the whole selection plus a near-copy of it (E4B Clean "changing" a word the selection lacks
     /// by appending an edited second copy). In words, any case: the selection's words appear in order, and of the
