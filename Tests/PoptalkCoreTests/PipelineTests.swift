@@ -615,10 +615,11 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
 
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
-    for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {
+    for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200",
+              "5GB", "10min", "1.5x", "May 5", "at 5", "room 4", "Mon 21", "21 Dec", "five o'clock"] {
         #expect(Pipeline.isNumberPhrase(t), "\(t)")
     }
-    for t in ["E4B", "Parakeet v3", "v3", "M3 Max", "Todoist", "May 5", "Q3 Notes"] {
+    for t in ["E4B", "Parakeet v3", "v3", "M3 Max", "Todoist", "Q3 Notes", "Gemma 4", "1Password"] {
         #expect(!Pipeline.isNumberPhrase(t), "\(t)")
     }
     let store = VocabularyStore(url: tmp())
