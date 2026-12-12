@@ -164,6 +164,17 @@ import Testing
     #expect(Pipeline.boostCbw == 1 && Pipeline.boostMinSimilarity == 0.7)
 }
 
+// #228: the rescorer proposes a term only for a span this close by plain edit distance. At 0.7 it never proposed a
+// model name for a heard "-er" form ("velter" for "Velta", 0.67), though the CTC scores favoured the term by far and
+// `applyBoosts`' own check (consonant skeleton, still at 0.7) takes it.
+@Test func boostCandidateGateAdmitsSoundAlikes() {
+    let plain = 1 - Double(Pipeline.levenshtein(Array("velter"), Array("velta"))) / 6
+    #expect(plain >= Double(Pipeline.boostCandidateSimilarity))
+    #expect(Pipeline.applyBoosts("I have a ZOOK velter too", [(span: "velter", term: "Velta")],
+                                 terms: [VocabTerm(text: "ZOOK"), VocabTerm(text: "ZOOK's"), VocabTerm(text: "Velta")])
+        == "I have a ZOOK Velta too")
+}
+
 // #99: with cbw > 0 the rescorer proposes part of a split term ("fluid" for FluidAudio), which left
 // "FluidAudio audio". Neighbouring words that complete the term go too, not across punctuation.
 @Test func applyBoostsAbsorbsNeighboursThatCompleteTheTerm() {
