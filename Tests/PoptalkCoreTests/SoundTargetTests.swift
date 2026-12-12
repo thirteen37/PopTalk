@@ -86,18 +86,22 @@ func changeFindsALooseSoundAlike(_ said: String, _ selection: String, _ expected
     ("Ipone", "iPhone", "She lost her Ipone again.", "She lost her iPhone again."),
     ("Sequel", "SQL", "The report runs on Sequel queries.", "The report runs on SQL queries."),
     ("Their", "they're", "Their going home. Ask them.", "They're going home. Ask them."),
+    // A capital that only opens a sentence is no name's, and a one-word span doesn't capitalize a two-word Y.
+    ("Shipped", "ship it", "Shipped to the east depot first.", "Ship it to the east depot first."),
+    ("Quorbit", "core bit", "Swap the Quorbit before drilling.", "Swap the core bit before drilling."),
 ])
 func replacingWordFollowsTheSpansCapitals(_ x: String, _ y: String, _ selection: String, _ expected: String) {
     #expect(Pipeline.replacingWord(x, with: y, in: selection, followCase: true) == expected)
 }
 
-// #220: a mid-sentence name with Y said lowercase keeps its capital, by sound and when the model echoes the change.
+// #220: a mid-sentence name with Y said lowercase keeps its capital when found by sound. `spliceChange`'s X is
+// literal, so its Y goes in as said: "Kestrel should be kestrel" lowercases it.
 @Test func changeOfANameSaidLowercaseKeepsItsCapital() {
     let selection = "The survey was run by Dalvena last spring."
     #expect(Pipeline.changeBySound("change dalvenna to dalvenna", selection: selection)
         == "The survey was run by Dalvenna last spring.")
-    #expect(Pipeline.spliceChange("change dalvena to dalvenna", utterance: "change dalvena to dalvenna", selection: selection)
-        == "The survey was run by Dalvenna last spring.")
+    #expect(Pipeline.spliceChange("kestrel", utterance: "Kestrel should be kestrel", selection: "We walked past the old Kestrel mill at dusk.")
+        == "We walked past the old kestrel mill at dusk.")
 }
 
 // #218: a run that is no dictionary word (the recognizer's try at a name) needs only half the lead over a dictionary

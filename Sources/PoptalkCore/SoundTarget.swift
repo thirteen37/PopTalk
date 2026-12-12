@@ -98,8 +98,9 @@ extension Pipeline {
     /// Every whole-word match of `x` in `selection`, any case, replaced by `y`, the rest kept byte for byte; nil
     /// when there's none. `followCase`: a match opening a sentence opens it with `y` capitalized ("Their going" →
     /// "They're going"; "some I scream" → "some ice cream"). #220: and a `y` with no capitals of its own takes the
-    /// match's: word by word when the word counts match, else every word when all the match's are capitalized ("by
-    /// Dalvena" → "by Dalvenna", "from Marrow Venko" → "from Marovenko").
+    /// match's: word by word when the word counts match, or a one-word `y` capitalized when all the match's words are
+    /// ("by Dalvena" → "by Dalvenna", "from Marrow Venko" → "from Marovenko"). Otherwise `y` as said ("the Quorbit" →
+    /// "the core bit"). A capital that only opens a sentence isn't a name's.
     static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false) -> String? {
         let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
                                             options: .caseInsensitive)
@@ -112,12 +113,14 @@ extension Pipeline {
         }
         func cased(_ r: NSRange) -> String {
             guard followCase else { return y }
-            // "I" ("some I scream", "I'll") is capitalized as a pronoun, not as a name.
-            let caps = ns.substring(with: r).split(separator: " ").map { $0.first?.isUppercase == true && $0.prefix(while: \.isLetter) != "I" }
+            // Not name capitals: "I" ("some I scream", "I'll"), or a word's only because it opens a sentence.
+            let caps = ns.substring(with: r).split(separator: " ").enumerated().map { i, w in
+                w.first?.isUppercase == true && w.prefix(while: \.isLetter) != "I" && !(i == 0 && opens(r))
+            }
             let yw = y.split(separator: " ", omittingEmptySubsequences: false)
-            let out = y.contains(where: \.isUppercase) ? y : yw.indices.map { i in
-                (caps.count == yw.count ? caps[i] : !caps.contains(false)) ? capped(yw[i]) : String(yw[i])
-            }.joined(separator: " ")
+            let follow = { (i: Int) in caps.count == yw.count ? caps[i] : yw.count == 1 && !caps.contains(false) }
+            let out = y.contains(where: \.isUppercase) ? y
+                : yw.indices.map { follow($0) ? capped(yw[$0]) : String(yw[$0]) }.joined(separator: " ")
             return opens(r) ? capped(out) : out
         }
         return matches.reversed().reduce(ns) { out, m in
