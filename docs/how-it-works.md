@@ -549,7 +549,7 @@ sequenceDiagram
 
 ## History
 
-Usage history is opt-in (Settings → Context). Besides each request, its reply and outcome, it records:
+Usage history is opt-in (Settings → Sync). Besides each request, its reply and outcome, it records:
 
 - **Re-dictation:** a dictation into the same field within 30 s of the insert, or 120 s after it was deleted or undone, that is at least 0.6 similar to the last raw transcript is recorded as saying it again (`Redictation`).
 - **Names you've used before** (#206): the history also feeds a lexicon of names and jargon, held in memory only and rebuilt from the files at launch. [Matching names and terms](matching-terms.md#names-youve-used-before) has the details. Turning history off or wiping it empties the lexicon.

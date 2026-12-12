@@ -179,7 +179,7 @@ struct SettingsView: View {
         .fitted()
     }
 
-    /// What's read at each press (#40), then what's recorded (#38).
+    /// What's read at each press (#40).
     private var context: some View {
         Form {
             Section {
@@ -202,7 +202,6 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             ConventionsSection(learner: conventions)
-            HistorySection(history: history)
         }
         .formStyle(.grouped)
         .fitted()
@@ -917,19 +916,22 @@ private struct MLXModelPicker: View {
     }
 }
 
-/// Opt-in usage history (#38): toggles, what's stored, and a wipe. Its iCloud sync (#76) is on the Sync tab.
+/// Opt-in usage history (#38): toggles, what's stored, and a wipe; at the top of the Sync tab (#224), whose `stats` it shares.
 private struct HistorySection: View {
     let history: HistoryStore
+    @Binding var stats: HistoryStore.Stats?
     @AppStorage("historyEnabled") private var enabled = false
     @AppStorage("historyAudio") private var audio = false
     @AppStorage("historySync") private var sync = false
-    @State private var stats: HistoryStore.Stats?
     @State private var confirmWipe = false
 
     var body: some View {
         Section {
             Toggle("Keep usage history", isOn: $enabled)
-                .onChange(of: enabled) { history.loadLexicon() }  // #206: built when on, emptied when off
+                .onChange(of: enabled) {
+                    history.loadLexicon()  // #206: built when on, emptied when off
+                    Task { stats = await historyStats(history) }
+                }
             Toggle("Also save audio", isOn: $audio).disabled(!enabled)
             LabeledContent("Stored") {
                 HStack {
@@ -938,12 +940,11 @@ private struct HistorySection: View {
                 }
             }
         } header: {
-            Text("Recording")
+            Text("Usage history")
         } footer: {
-            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model and to spell the names you've used before right. Nothing leaves the Mac unless you sync it (see Sync).")
+            Text("Keeps transcripts, the context sent to the model, its replies, and your undos and corrections on this Mac, to train a better model and to spell the names you've used before right. Nothing leaves the Mac unless you sync it below.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .task { stats = await historyStats(history) }
         .confirmationDialog("Delete all usage history and saved audio?", isPresented: $confirmWipe, titleVisibility: .visible) {
             if sync && enabled {
                 Button("This Mac", role: .destructive) { wipe(allMacs: false) }
@@ -964,7 +965,7 @@ private struct HistorySection: View {
     }
 }
 
-/// The Sync tab: iCloud Drive sync of history (#76) and of saved vocabulary (#129), each on its own.
+/// The Sync tab: usage history (#224), then iCloud Drive sync of history (#76) and of saved vocabulary (#129), each on its own.
 private struct SyncSettings: View {
     let history: HistoryStore
     let vocabulary: VocabularyStore
@@ -978,6 +979,7 @@ private struct SyncSettings: View {
 
     var body: some View {
         Form {
+            HistorySection(history: history, stats: $stats)
             Section {
                 // Off offers to delete this Mac's synced copy.
                 Toggle("Sync vocabulary via iCloud", isOn: Binding(get: { vocabularySync }, set: { on in
@@ -989,10 +991,12 @@ private struct SyncSettings: View {
                     if on { confirmSync = true } else { sync = false; confirmUnsync = true }
                 })).disabled(!historyEnabled)
                 if !historyEnabled {
-                    Text("Turn on usage history in Context to sync it.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Turn on Keep usage history above to sync it.").font(.footnote).foregroundStyle(.secondary)
                 } else if sync {
                     LabeledContent("History synced", value: stats.map(syncStatus) ?? "…")
                 }
+            } header: {
+                Text("iCloud sync")
             } footer: {
                 Text("Saved vocabulary syncs to PopTalk/vocabulary in your iCloud Drive, and history, but not audio, to PopTalk/history; each merges in your other Macs'. Terms learned from screen stay on this Mac. Synced files are end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud).")
                     .font(.footnote).foregroundStyle(.secondary)
