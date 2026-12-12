@@ -361,17 +361,16 @@ struct SettingsView: View {
     }
 
     private var vocabulary: some View {
+        // #225: the same layout whatever is populated (header, message line and learned section always there).
         VStack(alignment: .leading) {
-            if !terms.isEmpty {
-                HStack {
-                    Text("Term")
-                    Spacer()
-                    Text("Uses").frame(width: Self.usesWidth, alignment: .trailing)
-                    Text("Last used").frame(width: Self.lastUsedWidth, alignment: .leading)
-                    Color.clear.frame(width: 44, height: 1)  // over the edit and delete buttons
-                }
-                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
+            HStack {
+                Text("Term")
+                Spacer()
+                Text("Uses").frame(width: Self.usesWidth, alignment: .trailing)
+                Text("Last used").frame(width: Self.lastUsedWidth, alignment: .leading)
+                Color.clear.frame(width: 44, height: 1)  // over the edit and delete buttons
             }
+            .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
             List {
                 ForEach(terms, id: \.text) { t in
                     let use = usage?.terms[t.text.lowercased()]
@@ -400,12 +399,13 @@ struct SettingsView: View {
             HStack {
                 Button("Add Term…") { editing = TermDraft() }
                 Button("Import FluidVoice Vocabulary", action: importFluidVoice)
-                if let vocabMessage { Text(vocabMessage).font(.footnote).foregroundStyle(.secondary) }
             }
-            if !learnedTerms.isEmpty { learnedSection }
+            Text(vocabMessage ?? " ").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                .help(vocabMessage ?? "")
+            learnedSection
         }
         .padding()
-        .frame(width: SettingsView.width, height: learnedTerms.isEmpty ? 400 : 560)
+        .frame(width: SettingsView.width, height: 560)
         .sheet(item: $editing) { TermSheet(draft: $0, save: save) }
     }
 
@@ -418,7 +418,7 @@ struct SettingsView: View {
             HStack {
                 Text("Learned from screen").font(.headline)
                 Spacer()
-                Button("Forget All") { learned.forgetAll(); learnedTerms = [] }
+                Button("Forget All") { learned.forgetAll(); learnedTerms = [] }.disabled(learnedTerms.isEmpty)
             }
             .padding(.top, 8)
             List(learnedTerms, id: \.text) { t in
@@ -436,10 +436,9 @@ struct SettingsView: View {
                 }
             }
             .frame(height: 140)
-            if !rememberScreenTerms {
-                Text("Not used: \"Remember screen terms that fix dictations\" is off in Context.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            .overlay { if learnedTerms.isEmpty { Text("Nothing learned yet").foregroundStyle(.secondary) } }
+            Text("Not used: \"Remember screen terms that fix dictations\" is off in Context.")  // line kept when hidden
+                .font(.footnote).foregroundStyle(.secondary).opacity(rememberScreenTerms ? 0 : 1)
         }
     }
 
