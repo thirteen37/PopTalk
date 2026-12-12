@@ -1,0 +1,64 @@
+{
+  "items": 370,
+  "byCategory": {
+    "e-change-absent": 53,
+    "e-change-in-passage": 53,
+    "e-change-sound": 62,
+    "e-change-sound-absent": 62,
+    "e-cut-absent": 70,
+    "e-cut-in-passage": 70
+  },
+  "contaminationRejected": {},
+  "skipped": {
+    "v14": {
+      "e-change-absent": {
+        "toTeacher": 59,
+        "teacherAgreed": 55,
+        "kept": 53
+      },
+      "e-change-in-passage": {
+        "toTeacher": 59,
+        "teacherAgreed": 54,
+        "kept": 53
+      },
+      "e-change-sound": {
+        "toTeacher": 65,
+        "teacherAgreed": 62,
+        "kept": 62
+      },
+      "e-change-sound-absent": {
+        "toTeacher": 65,
+        "teacherAgreed": 63,
+        "kept": 62
+      },
+      "e-cut-absent": {
+        "toTeacher": 74,
+        "teacherAgreed": 70,
+        "kept": 70
+      },
+      "e-cut-in-passage": {
+        "toTeacher": 74,
+        "teacherAgreed": 72,
+        "kept": 70
+      }
+    },
+    "v14writer": {
+      "change": {
+        "written": 60,
+        "brief: not close": 1
+      },
+      "cut": {
+        "written": 80,
+        "blocked name": 2,
+        "brief: absent": 2,
+        "contaminated": 2
+      },
+      "sound": {
+        "written": 100,
+        "blocked name": 5,
+        "brief: not loose": 26,
+        "brief: present": 4
+      }
+    }
+  }
+}
