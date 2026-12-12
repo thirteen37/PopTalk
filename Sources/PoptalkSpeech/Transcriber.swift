@@ -213,7 +213,7 @@ public actor Transcriber {
         })
         let session = try await VocabularyBoostingSession(
             vocabulary: vocab, ctcModels: ctcModels,
-            thresholds: .init(cbw: cbw, minSimilarity: minSimilarity))
+            thresholds: .init(cbw: cbw, minSimilarity: min(minSimilarity, Pipeline.boostCandidateSimilarity)))
         let output = await session.rescore(
             text: result.text, tokenTimings: result.timings, audioSamples: samples)
         let rescoreSeconds = Date().timeIntervalSince(start)

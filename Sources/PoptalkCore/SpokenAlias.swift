@@ -28,6 +28,11 @@ extension Pipeline {
     /// correctly heard words.
     public static let boostCbw: Float = 1
     public static let boostMinSimilarity: Float = 0.7
+    /// The rescorer's own gate (plain edit distance) for proposing a term on a span, below `boostMinSimilarity`:
+    /// `applyBoosts` (consonant skeleton too) still decides at that. At 0.7 a model name heard as an "-er" word
+    /// ("velter" for "Velta", 0.67) was never proposed though the CTC scores favoured it by far (#228). 0.6 broke
+    /// no word on the real-voice, cloned and noisy s-* sets and fixed 1–2 more terms on three of them.
+    public static let boostCandidateSimilarity: Float = 0.6
 
     /// `spokenAlias`, plus a phrase's fused form ("Q3 OKRs" → "q3okrs"). FluidAudio leaves alone a span that
     /// equals a term or alias, so a fused recognition isn't cut down to a shorter term ("Q3OKRs" → "OKRs", #30).
