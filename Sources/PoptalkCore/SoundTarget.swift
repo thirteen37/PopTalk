@@ -97,19 +97,34 @@ extension Pipeline {
 
     /// Every whole-word match of `x` in `selection`, any case, replaced by `y`, the rest kept byte for byte; nil
     /// when there's none. `followCase`: a match opening a sentence opens it with `y` capitalized ("Their going" →
-    /// "They're going"; "some I scream" → "some ice cream").
+    /// "They're going"; "some I scream" → "some ice cream"). #220: and a `y` with no capitals of its own takes the
+    /// match's: word by word when the word counts match, or a one-word `y` capitalized when all the match's words are
+    /// ("by Dalvena" → "by Dalvenna", "from Marrow Venko" → "from Marovenko"). Otherwise `y` as said ("the Quorbit" →
+    /// "the core bit"). A capital that only opens a sentence isn't a name's.
     static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false) -> String? {
         let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
                                             options: .caseInsensitive)
         let ns = selection as NSString
         let matches = word.matches(in: selection, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return nil }
-        let upper = y.prefix(1).uppercased() + y.dropFirst()
+        func capped<S: StringProtocol>(_ s: S) -> String { s.prefix(1).uppercased() + s.dropFirst() }
         func opens(_ r: NSRange) -> Bool {
             ns.substring(to: r.location).trimmingCharacters(in: .whitespacesAndNewlines).last.map { ".!?".contains($0) } ?? true
         }
+        func cased(_ r: NSRange) -> String {
+            guard followCase else { return y }
+            // Not name capitals: "I" ("some I scream", "I'll"), or a word's only because it opens a sentence.
+            let caps = ns.substring(with: r).split(separator: " ").enumerated().map { i, w in
+                w.first?.isUppercase == true && w.prefix(while: \.isLetter) != "I" && !(i == 0 && opens(r))
+            }
+            let yw = y.split(separator: " ", omittingEmptySubsequences: false)
+            let follow = { (i: Int) in caps.count == yw.count ? caps[i] : yw.count == 1 && !caps.contains(false) }
+            let out = y.contains(where: \.isUppercase) ? y
+                : yw.indices.map { follow($0) ? capped(yw[$0]) : String(yw[$0]) }.joined(separator: " ")
+            return opens(r) ? capped(out) : out
+        }
         return matches.reversed().reduce(ns) { out, m in
-            out.replacingCharacters(in: m.range, with: followCase && opens(m.range) ? upper : y) as NSString
+            out.replacingCharacters(in: m.range, with: cased(m.range)) as NSString
         } as String
     }
 

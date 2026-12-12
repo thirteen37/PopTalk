@@ -73,6 +73,37 @@ func changeFindsALooseSoundAlike(_ said: String, _ selection: String, _ expected
     #expect(await run(said, over: selection).outcome == .replaceSelection(expected, label: "Corrected"))
 }
 
+// #220: with `followCase`, Y said lowercase takes the matched span's capitals: word by word when the counts match,
+// every word when the span's are all capitalized; Y with capitals of its own, or over a lowercase span, as said.
+@Test(arguments: [
+    ("Dalvena", "dalvenna", "The survey was run by Dalvena last spring.", "The survey was run by Dalvenna last spring."),
+    ("Tom Sonet", "tam sonnet", "Ask Tom Sonet about the schedule.", "Ask Tam Sonnet about the schedule."),
+    ("Marrow Venko", "marovenko", "The parcel is from Marrow Venko today.", "The parcel is from Marovenko today."),
+    ("Ash street", "oak street", "The shop on Ash street is closed.", "The shop on Oak street is closed."),
+    ("sink", "sync", "We need to sink the folder.", "We need to sync the folder."),
+    ("I scream", "ice cream", "We got some I scream.", "We got some ice cream."),
+    ("I'll", "aisle", "Take the I'll seat.", "Take the aisle seat."),
+    ("Ipone", "iPhone", "She lost her Ipone again.", "She lost her iPhone again."),
+    ("Sequel", "SQL", "The report runs on Sequel queries.", "The report runs on SQL queries."),
+    ("Their", "they're", "Their going home. Ask them.", "They're going home. Ask them."),
+    // A capital that only opens a sentence is no name's, and a one-word span doesn't capitalize a two-word Y.
+    ("Shipped", "ship it", "Shipped to the east depot first.", "Ship it to the east depot first."),
+    ("Quorbit", "core bit", "Swap the Quorbit before drilling.", "Swap the core bit before drilling."),
+])
+func replacingWordFollowsTheSpansCapitals(_ x: String, _ y: String, _ selection: String, _ expected: String) {
+    #expect(Pipeline.replacingWord(x, with: y, in: selection, followCase: true) == expected)
+}
+
+// #220: a mid-sentence name with Y said lowercase keeps its capital when found by sound. `spliceChange`'s X is
+// literal, so its Y goes in as said: "Kestrel should be kestrel" lowercases it.
+@Test func changeOfANameSaidLowercaseKeepsItsCapital() {
+    let selection = "The survey was run by Dalvena last spring."
+    #expect(Pipeline.changeBySound("change dalvenna to dalvenna", selection: selection)
+        == "The survey was run by Dalvenna last spring.")
+    #expect(Pipeline.spliceChange("kestrel", utterance: "Kestrel should be kestrel", selection: "We walked past the old Kestrel mill at dusk.")
+        == "We walked past the old kestrel mill at dusk.")
+}
+
 // #218: a run that is no dictionary word (the recognizer's try at a name) needs only half the lead over a dictionary
 // word ("mightiest" scores 0.67 against "mode typist", "motypus" 0.8).
 @Test func aNameLikeRunNeedsHalfTheLeadOverADictionaryWord() async {
