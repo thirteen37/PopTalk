@@ -5248,6 +5248,19 @@ def v13_rule(fam, row):
     return rule
 
 
+def v13_key(it):
+    return " ".join(norm(it["transcript"])), (it.get("selection") or "").lower()
+
+
+def v13_why(it, raw, seen, checker, personal):
+    """Why a teacher input `it` (written as `raw`) can't go to the teacher, or None: personal, a blocked name, a
+    duplicate of one in `seen` (v13_key), or sharing anything with a bench or held-out case."""
+    target = it["rule"].get("target") or it["rule"].get("text") or None
+    return ("personal" if personal and personal.search(cc_text(raw) + " " + cc_text(it)) else
+            "blocked name" if CC4_BANNED_RE.search(cc_text(raw)) else  # the writer's words; code drew the screens
+            "duplicate" if v13_key(it) in seen else "contaminated" if checker.reason(it | {"target": target}) else None)
+
+
 def teach13():
     """OUT13/teach.jsonl: v12's teacher rows as they were (no e-change-absent, no far row with a person slot), then the
     written rows that keep the brief, with a screen like v12's; not personal, not a duplicate, sharing nothing with a
@@ -5256,13 +5269,8 @@ def teach13():
     r, checker, out, seen, personal, st = R("v13-ctx"), Checker(), [], set(), cc_personal(strict=True), {}
     far = {" ".join(norm(w["transcript"])): w for f in (OUT12 / "write").glob("far-*.json") for w in jl(f)
            if isinstance(w, dict) and isinstance(w.get("transcript"), str)}
-    key = lambda it: (" ".join(norm(it["transcript"])), (it.get("selection") or "").lower())
-    target = lambda it: it["rule"].get("target") or it["rule"].get("text") or None
-
-    def why(it, raw):
-        return ("personal" if personal and personal.search(cc_text(raw) + " " + cc_text(it)) else
-                "blocked name" if CC4_BANNED_RE.search(cc_text(raw)) else  # the writer's words; code drew the screens
-                "duplicate" if key(it) in seen else "contaminated" if checker.reason(it | {"target": target(it)}) else None)
+    key = v13_key
+    why = lambda it, raw: v13_why(it, raw, seen, checker, personal)
     for it in jl(OUT12 / "teach.jsonl"):
         fam = v13_fam(it)
         if fam == "e-change-absent":
@@ -5400,6 +5408,240 @@ def check_v13():
         == ["d-scope-fix-far", "e-change-absent", "d-scope-keep-sorry"]
     assert len({v13_prompt(p) for p in v13_plan()}) == len(v13_plan())
     print("v13 check ok")
+
+
+# ---------- v14: v13's train rows, plus edits over a passage: target absent, cut, loose sound-alike (#219) ----------
+# Train is v13's train rows byte for byte, then every kept new row (also in OUT14/new.jsonl, for the loss screen);
+# valid is v13's valid rows plus a hash-picked ~4% of the new pairs. Every family is written as matched pairs, the
+# same utterance over two passages: one with something to do, one with nothing. Nothing to do (#219's gap 1) is v12
+# and v13's e-change-absent target, an empty correct, which Pipeline turns into nothing pasted (#155); the bench takes
+# that or the selection unchanged.
+#   change  e-change-in-passage / e-change-absent: "change X to Y" with X once / X nowhere (swapped for another of its
+#           kind, or reworded so the passage has nothing of its kind)
+#   cut     e-cut-in-passage / e-cut-absent: "cut X", X a phrase, clause or sentence said word for word: the passage
+#           without it, the seam tidied (v14_cut_ok) / X nowhere
+#   sound   e-change-sound / e-change-sound-absent: "change X to Y" where X is a loose mishearing of a word W in the
+#           passage (respelled, split or joined, devoiced, a sound-alike word): only W changes / W swapped for a word
+#           that sounds nothing like X
+OUT14 = OUT / "v14"
+V14_CALLS = {"change": (3, 20), "cut": (4, 20), "sound": (5, 20)}  # calls, pairs per call
+V14_KINDS = ["a work email", "a chat message to a team", "meeting notes", "a project doc or README section",
+             "a note to a neighbor or friend", "a family group message", "a customer support reply",
+             "a planning note written in sentences"]
+V14_AVOID = V12_AVOID + ["bus", "station", "towel", "sunscreen", "pool", "umbrella", "choir", "yoghurt", "grocer",
+                         "botanic garden", "glasshouse", "bridge", "cyclists", "postcard", "ushers", "latecomers",
+                         "signed form", "Martin", "Rosa", "apples", "pears", "teal", "navy"]  # this round's bench cases
+V14_HEAD = """Write {n} pairs of edit rows. The user selects a passage and speaks one instruction about it; each pair \
+is the same instruction said over two selections. Every passage is 2 to 5 complete sentences, 80 to 340 characters, \
+written like {kinds} (spread across them). Instructions: some all lowercase with no punctuation, some sentence case \
+with a period, a few starting with "uh", "um" or "can you". Topics for this call: {topics}. Don't use these words or \
+names: {avoid}.
+"""
+V14_PROMPTS = {
+    "change": V14_HEAD + """
+The instruction names a word or phrase X to change: "change X to Y", "replace X with Y", "swap X for Y", "change \
+the word X to Y" or "X should be Y" (spread evenly).
+- present_selection: X occurs exactly once (in no other form), in the first, a middle or the last sentence (spread \
+evenly). The edit changes only X to Y.
+- absent_selection: the same passage with that one X changed so that X is nowhere in it, in no form. In half the \
+pairs X is swapped for another word or phrase of the same kind (another day, name, color, number, object); in the \
+other half that bit is reworded so the passage has nothing of X's kind at all ("on Friday" dropped, "at noon" made \
+"soon"). Nothing else changes. There is nothing to change, and no other word in it is X.
+X and Y are 1 to 3 words: days, times, numbers as words, first names, colors, places, objects, foods, materials, \
+adjectives. X never names the selection itself ("this", "the text"). Y is in neither selection.
+
+Each pair: {{"utterance": "...", "x_said": "X as in the utterance", "x_selection": "X exactly as written in \
+present_selection", "y_written": "Y as it must appear in present_selection", "present_selection": "...", \
+"absent_selection": "..."}}""",
+    "cut": V14_HEAD + """
+The instruction asks to cut words X from the passage, saying X word for word as written there: "cut X", "remove X", \
+"delete X", "drop X", "take out X", "get rid of X", "cut the words X", "remove the bit that says X" (spread evenly).
+- present_selection: X occurs exactly once. X is, spread evenly: a short phrase of 2 to 5 words (a hedge, a time, a \
+detail: "for the time being", "on the second shelf"), a clause ("which we went over on Monday", "so the movers can \
+get in"), or a whole sentence with its end mark. Put it at the start, middle or end of a sentence, in the first, a \
+middle or the last sentence.
+- result: present_selection without X, everything else byte for byte. Fix spacing and punctuation at the seam only: \
+no double space, no stray or doubled comma, the sentence's end mark kept, the next word capitalized if X opened a \
+sentence. Never reword, fix or tidy anything else.
+- absent_selection: the same passage with X's words changed or dropped so that X is nowhere in it, in no form and no \
+near-copy; nothing else changes. There is nothing to cut.
+
+Each pair: {{"utterance": "...", "x_said": "X as in the utterance", "x_selection": "X exactly as written in \
+present_selection", "present_selection": "...", "result": "...", "absent_selection": "..."}}""",
+    "sound": V14_HEAD + """
+The instruction is "change X to Y" (a few: "replace X with Y", "swap X for Y", "X should be Y"). The user means a word \
+or name W in the passage, but the speech recognizer wrote it as X: a loose, realistic mishearing, never W itself. \
+Make most of them loose enough that a spell checker wouldn't link X to W: two or more sounds changed, or a split \
+plus a changed sound. Spread evenly across: a respelled name or rare word (W "Brennan", X "brenon"; W "Thibault", X \
+"tebow"); W split into words or words run together (W "Calloway", X "callo way"; W "Thornbury", X "torn berry"); \
+voiced consonants heard unvoiced or the reverse (W "Bodega", X "potega"; W "Garvey", X "carvey"); a sound-alike \
+common word or name (W "Kiera", X "Kira"; W "Quillan", X "kill in"; W "Ellery", X "Hillary"). W is 1 or 2 words: a \
+first name, a surname, a place, a street, a product, project or brand name, or an uncommon word. Y is what W should \
+become: another word or name, never W, in neither selection, written as it must appear (a name capitalized). Don't \
+reuse the examples here.
+- sound_selection: W occurs exactly once, in the first, a middle or the last sentence (spread evenly), and nothing \
+else in it sounds like X. X, as the recognizer wrote it, is not in it. The edit changes only W to Y.
+- control_selection: the same passage with W swapped for a word or name of the same kind that sounds nothing like X \
+(W "Brennan" swapped for "Ostrowski"); nothing else changes. Nothing in it sounds like X, so there is nothing to \
+change.
+
+Each pair: {{"utterance": "...", "x_said": "X as in the utterance", "w_selection": "W exactly as written in \
+sound_selection", "y_written": "Y as it must appear in sound_selection", "sound_selection": "...", \
+"control_selection": "..."}}""",
+}
+V14_SEAM = " ,;:–—-"
+
+
+def v14_plan():
+    return [(fam, "s", k, n) for fam, (calls, n) in V14_CALLS.items() for k in range(calls)]
+
+
+def v14_prompt(p):
+    fam, _, k, n = p
+    r = R(f"v14-{fam}-{k}")
+    return V14_PROMPTS[fam].format(n=n, kinds=", ".join(r.sample(V14_KINDS, 3)), topics=", ".join(r.sample(V10_TOPICS, 4)),
+                                   avoid=", ".join(V14_AVOID))
+
+
+def v14_fam(it):
+    return re.sub(r"-v14-p\d+$", "", it["id"])
+
+
+def v14_cut_ok(sel, x, y):
+    """True when `y` is `sel` without its one `x` and everything else byte for byte: at the seam only spaces and
+    , ; : – — - go (and the end mark after x when the text before it already ends a sentence), at most one mark and a
+    space (or a spaced dash) stand between the two sides, and the next word's first letter may change case."""
+    m = v10_span(sel, x)
+    if not m or not y:
+        return False
+    a, b = sel[:m.start()].rstrip(V14_SEAM), sel[m.end():].lstrip(V14_SEAM)
+    if b[:1] in (".", "!", "?") and (not a or a[-1] in ".!?"):
+        b = b[1:].lstrip(V14_SEAM)
+    if not y.startswith(a) or len(y) < len(a) + len(b):
+        return False
+    mid, tail = y[len(a):len(y) - len(b)], y[len(y) - len(b):]
+    if not re.fullmatch(r"[,;:.!?]? ?| [–—-] ", mid) or re.search(r"[,;:.!?]\s*[,;:.!?]", a[-1:] + mid + tail[:1]):
+        return False
+    return tail == b or tail[:1].swapcase() == b[:1] and tail[1:] == b[1:]
+
+
+def v14_pair(fam, row):
+    """A written pair as two teacher inputs (the writer's answer as `rule`: the selection with only X's span changed,
+    or "" when there is nothing to do), or why it breaks the brief. change: cc_item's e-change checks. cut: X said
+    word for word, once in the passage, the writer's result passing v14_cut_ok, X nowhere in the other. sound: X said
+    as X, W once in the passage, X and Y nowhere in it, X a loose form of W (not W word for word, but half its
+    letters), and the control without W, X or Y."""
+    g = lambda k: row.get(k).strip() if isinstance(row.get(k), str) else ""
+    t, xs = g("utterance"), g("x_said")
+    close = lambda a, b: difflib.SequenceMatcher(a=norm(a), b=norm(b), autojunk=False).ratio() >= 0.75
+    passage = lambda s: len(re.findall(r"[.!?](?:\s|$)", s)) >= 2
+    word = lambda s, w: re.search(rf"(?<![\w']){re.escape(w)}(?![\w'])", s, re.I)
+    item = lambda cat, sel, text, **kw: {"cat": cat, "context": {}, "transcript": t, "selection": sel,
+                                         "rule": {"action": "correct", "text": text} | kw}
+    if fam == "change":
+        base = {"utterance": t, "x_said": xs, "y_written": g("y_written")}
+        p = cc_item("e-change-in-passage", "e", "none", base | {"selection": g("present_selection"),
+                                                                "x_selection": g("x_selection")}, 0)
+        a = cc_item("e-change-absent", "e", "none", base | {"selection": g("absent_selection")}, 0)
+        return "present" if not p else "absent" if not a else "not close" if not close(p["selection"], a["selection"]) \
+            else [p, a]
+    if fam == "cut":
+        sel, x, y, ab = g("present_selection"), g("x_selection"), g("result"), g("absent_selection")
+        bx = v11_bare(x)
+        if not bx or v11_bare(xs) != bx or v11_find(v11_bare(t), bx) < 0:
+            return "not said"
+        if not passage(sel) or not v14_cut_ok(sel, x, y):
+            return "seam"
+        if not ab or v11_find(v11_bare(ab), bx) >= 0 or not close(sel, ab):
+            return "absent"
+        return [item("e-cut-in-passage", sel, y, cut=x), item("e-cut-absent", ab, "")]
+    sel, w, y, ctl = g("sound_selection"), g("w_selection"), g("y_written"), g("control_selection")
+    m = CHANGE_RE.match(t)
+    if not m or not xs or xs.lower() not in (m.group(1) or m.group(2) or "").lower():
+        return "not said"
+    span = v10_span(sel, w)
+    if not passage(sel) or not span or word(sel, xs) or not y or word(sel, y) or y.lower() == w.lower():
+        return "present"
+    sq = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    if norm(xs) == norm(w) or difflib.SequenceMatcher(a=sq(xs), b=sq(w), autojunk=False).ratio() < 0.5:
+        return "not loose"
+    if not ctl or word(ctl, w) or word(ctl, xs) or word(ctl, y) or not close(sel, ctl):
+        return "control"
+    i, j = span.span()
+    return [item("e-change-sound", sel, sel[:i] + y + sel[j:]), item("e-change-sound-absent", ctl, "")]
+
+
+def v14_target(it, res):
+    """The teacher's result as a target, or None. A cut: what Pipeline pasted, when it passes v14_cut_ok. A change:
+    exactly the writer's text; a sound-alike placed by Pipeline's changeBySound (no model reply) may differ in case
+    only, as it writes Y as said ("ferenc" for "Ferenc"). Nothing to do: nothing pasted, the selection as it was, or
+    #176's "couldn't find" with the reply's text empty or the selection (v12_target)."""
+    out = (res.get("output") or "").strip()
+    if it["cat"] == "e-cut-in-passage":
+        ok = res.get("label") in ("Corrected", "Edited", "Replaced") and v14_cut_ok(it["selection"], it["rule"]["cut"], out)
+        return ej("correct", out) if ok else None
+    if it["cat"] == "e-change-sound" and not res.get("reply") and res.get("label") == "Corrected":
+        return ej("correct", it["rule"]["text"]) if out.lower() == it["rule"]["text"].strip().lower() else None
+    return v12_target(it | {"cat": "e-change-in-passage" if it["rule"]["text"] else "e-change-absent"}, res)
+
+
+def teach14():
+    """OUT14/teach.jsonl: the written pairs that keep the brief (v14_pair), whole or not at all; neither half
+    personal, a duplicate or sharing anything with a bench or held-out case (v13_why). Counts per family in
+    OUT14/teach_stats.json."""
+    checker, out, seen, personal, st = Checker(), [], set(), cc_personal(strict=True), {}
+    for f in sorted((OUT14 / "write").glob("*.json")):
+        fam = f.stem.rsplit("-", 2)[0]
+        s = st.setdefault(fam, Counter())
+        for row in jl(f):
+            s["written"] += 1
+            pair = v14_pair(fam, row) if isinstance(row, dict) else "form"
+            if isinstance(pair, str):
+                s[f"brief: {pair}"] += 1
+                continue
+            pair = [it | {"id": f"{it['cat']}-v14-p{len(out)}"} for it in pair]
+            if (bad := next(filter(None, (v13_why(it, row, seen, checker, personal) for it in pair)), None)):
+                s[bad] += 1
+                continue
+            seen.update(map(v13_key, pair))
+            out += pair
+    write(OUT14 / "teach.jsonl", out)
+    (OUT14 / "teach_stats.json").write_text(json.dumps({k: dict(v) for k, v in st.items()}, indent=1) + "\n")
+    print(f"teach14: {dict(Counter(map(v14_fam, out)))}", file=sys.stderr)
+
+
+def build14():
+    """OUT14/items.jsonl: the pairs whose halves the teacher both agreed on (v14_target), personal-scanned and
+    contamination-checked. No caps: pairs keep each family's halves even."""
+    skipped = {}
+    rows = taught(OUT14, skipped, v14_target)
+    pair = lambda it: it["id"].split("-v14-")[1]
+    both = Counter(map(pair, rows))
+    items = [it for it in rows if both[pair(it)] == 2]
+    personal = cc_personal(strict=True)
+    assert not personal or not any(personal.search(cc_text(it)) for it in items), "personal data in v14 rows"
+    teach, agreed, kept = (Counter(map(v14_fam, x)) for x in (jl(OUT14 / "teach.jsonl"), rows, items))
+    skipped["v14"] = {f: {"toTeacher": teach[f], "teacherAgreed": agreed[f], "kept": kept[f]} for f in sorted(teach)}
+    skipped["v14writer"] = json.loads((OUT14 / "teach_stats.json").read_text())
+    build(OUT14, items, skipped, Path("training/manifest-v14.json"))
+
+
+def split14():
+    """OUT14/data/{train,valid}.jsonl and OUT14/new.jsonl. A new rendered pair goes to valid when a hash of its pair
+    id is under V12_VALID, else to new.jsonl. Train: v13's train rows byte for byte, then new.jsonl. Valid: v13's
+    valid rows, then the new ones."""
+    personal, new, valid = cc_personal(strict=True), [], []
+    for row in jl(OUT14 / "rendered.jsonl"):
+        assert not personal or not personal.search(cc_text(row["messages"])), f"personal data in {row['id']}"
+        line = json.dumps({"messages": row["messages"]}, ensure_ascii=False) + "\n"
+        (valid if v12_hash("poptalk-valid-14:", row["id"].split("-v14-")[1]) < V12_VALID else new).append(line)
+    v13 = OUT13 / "data"
+    (OUT14 / "data").mkdir(parents=True, exist_ok=True)
+    (OUT14 / "new.jsonl").write_text("".join(new))
+    (OUT14 / "data" / "train.jsonl").write_text((v13 / "train.jsonl").read_text() + "".join(new))
+    (OUT14 / "data" / "valid.jsonl").write_text((v13 / "valid.jsonl").read_text() + "".join(valid))
+    Path("training/samples-v14.jsonl").write_text("".join(sorted(new, key=lambda l: v12_hash("poptalk-v14-sample:", l))[:40]))
+    print(f"split14: new rows {len(new)} train, {len(valid)} valid", file=sys.stderr)
 
 
 # ---------- held-out eval ----------
@@ -5698,15 +5940,15 @@ def main(cmd):
         cc_write(OUT12, v12_plan(), v12_prompt)
     elif cmd in ("teach12", "build12", "split12"):
         {"teach12": teach12, "build12": build12, "split12": split12}[cmd]()
-    elif cmd == "write13":  # #186: see the v13 section; DRY=0 only counts the calls
-        plan = v13_plan()
+    elif cmd in ("write13", "write14"):  # #186, #219: see the v13 and v14 sections; DRY=0 only counts the calls
+        out, plan, prompt = (OUT13, v13_plan(), v13_prompt) if cmd == "write13" else (OUT14, v14_plan(), v14_prompt)
         if os.environ.get("DRY") == "0":
-            todo = [p for p in plan if not (OUT13 / "write" / f"{p[0]}-{p[1]}-{p[2]:02}.json").exists()]
-            print(f"write13: {len(plan)} calls planned for {sum(p[3] for p in plan)} rows, {len(todo)} to make (dry)", file=sys.stderr)
+            todo = [p for p in plan if not (out / "write" / f"{p[0]}-{p[1]}-{p[2]:02}.json").exists()]
+            print(f"{cmd}: {len(plan)} calls planned for {sum(p[3] for p in plan)} rows, {len(todo)} to make (dry)", file=sys.stderr)
         else:
-            cc_write(OUT13, plan, v13_prompt)
-    elif cmd in ("teach13", "build13", "split13"):
-        {"teach13": teach13, "build13": build13, "split13": split13}[cmd]()
+            cc_write(out, plan, prompt)
+    elif cmd in ("teach13", "build13", "split13", "teach14", "build14", "split14"):
+        globals()[cmd]()
     elif cmd == "teach-e4b-clean":  # #156: v7's teacher inputs, for Claude
         write(LEVEL_OUT["clean"] / "teach.jsonl", level_only(jl(OUT6 / "teach.jsonl"), "clean"))
     elif cmd in ("build6", "build7", "build8", "teach8", "build10", "build11", "build-e4b-clean"):  # E2B v6 (#103): see the m6 section; v7 (#105) adds d-keep-lead
