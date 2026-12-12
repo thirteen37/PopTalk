@@ -349,7 +349,7 @@ A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-proce
 
 | Option | Notes |
 | --- | --- |
-| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v9`, applied unfused on the base, for both of PopTalk's jobs. v9 (#216) is v8's data with LoRA on 22 layers instead of 16, the average of three training runs; it fixes more dictations than v8 (look-alike terms, self-corrections that replace part of what was said, spoken formatting) and ties on edits. v8 (#186) and v7 are still bundled as custom model ids (`adapters/gemma-4-e2b-poptalk-v8`, `-v7`) |
+| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v10`, applied unfused on the base, for both of PopTalk's jobs. v10 (#219) is v9's data plus edits inside longer passages (a word that isn't in the selection, cutting a phrase, a loose sound-alike), the average of three training runs; it gets more edits right than v9 (77 vs 73 of 83) and ties on dictation. v9 (#216) put LoRA on 22 layers instead of 16 and fixed more dictations than v8. v9, v8 (#186) and v7 are still bundled as custom model ids (`adapters/gemma-4-e2b-poptalk-v9`, `-v8`, `-v7`) |
 | Base Gemma 4 E4B | With prompts tuned for it |
 | A custom model id | A local LoRA adapter folder (as `training/` makes), applied on its base at load |
 
@@ -427,9 +427,9 @@ The format model is picked in Settings → Advanced → Format model:
 
 `adapters/gemma-4-e2b-poptalk-format2` is a LoRA adapter for base E2B, trained to lay out a cleaned-up dictation in whatever style prompt it is given (`ModelSettings.formatFineTune`).
 
-**Training.** Its rows come from the Claude teacher (`training/make_data_format.zsh`). Claude writes styles (invented ones, edited built-ins and the shipped three) with dictations for them, and answers each through the app's own `Pipeline.format`. Only replies that pass the word check and the style's checks are kept. format2 (#193) adds styles that state a lowercase start and ordinal words that stay words, and drops rows that break either (6,118 rows). It has v9's shape (rank 16, the last 22 layers, the same 7 projections, `training/lora-format2-l22.yaml`), so it fits v9's layers exactly. format1 (16 layers, v7's and v8's shape) is still bundled; a saved format1 setting reads as format2.
+**Training.** Its rows come from the Claude teacher (`training/make_data_format.zsh`). Claude writes styles (invented ones, edited built-ins and the shipped three) with dictations for them, and answers each through the app's own `Pipeline.format`. Only replies that pass the word check and the style's checks are kept. format2 (#193) adds styles that state a lowercase start and ordinal words that stay words, and drops rows that break either (6,118 rows). It has v9's and v10's shape (rank 16, the last 22 layers, the same 7 projections, `training/lora-format2-l22.yaml`), so it fits their layers exactly. format1 (16 layers, v7's and v8's shape) is still bundled; a saved format1 setting reads as format2.
 
-**How it runs.** Never fused, and not a second model. For each format call, `MLXProvider.formatComplete(adapter:)` points v9's LoRA layers at the format adapter's weights (`update(parameters:)`, no module replaced) and back after, inside the call's exclusive hold on the model, so cleanup never sees them.
+**How it runs.** Never fused, and not a second model. For each format call, `MLXProvider.formatComplete(adapter:)` points the cleanup fine-tune's LoRA layers at the format adapter's weights (`update(parameters:)`, no module replaced) and back after, inside the call's exclusive hold on the model, so cleanup never sees them.
 
 - Both adapters stay resident: about 68 MB more, with formatting on.
 - The swap itself takes no measurable time. Cleanup output after a format call is byte for byte what it was (`PoptalkBench --format-swap-check`).

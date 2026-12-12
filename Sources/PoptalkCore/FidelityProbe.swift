@@ -17,8 +17,10 @@ extension Pipeline {
     /// name pairs (claude3) 1.00/0.52; E2B claude2 with balanced swaps 1.00/0.55;
     /// E2B on claude4 (real-use-shaped dictation rows) fit 0.97/0.53; v8, the v13 seed soup (#186), 1.00/0.55.
     /// v9 (#216) is the exception: its fpr5 (+0.50, fit 0.97/0.60) rejected 15 of 1,181 real dictations against v8's 5,
-    /// 11 of them replies v8 gave too; -3 rejects 5, as v8 does.
-    static let fidelityProbeThresholds = ["gemma-4-e2b-poptalk-v9": -3.0, "gemma-4-e2b-poptalk-v8": -0.14,
+    /// 11 of them replies v8 gave too; -3 rejects 5, as v8 does. v10 (#219) likewise: fpr5 -1.25 (held-out 0.98/0.67)
+    /// rejected 16 of 1,226 against v9's 6; -5 rejects 6.
+    static let fidelityProbeThresholds = ["gemma-4-e2b-poptalk-v10": -5.0, "gemma-4-e2b-poptalk-v9": -3.0,
+                                          "gemma-4-e2b-poptalk-v8": -0.14,
                                           "gemma-4-e4b-poptalk-clean": -5.02, "gemma-4-e4b-poptalk-clean-8bit": -6.49,
                                           "gemma-4-e4b-poptalk-clean-claude": -3.52,
                                           "gemma-4-e4b-poptalk-clean-claude2": -4.95,

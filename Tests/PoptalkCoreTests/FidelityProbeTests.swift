@@ -101,7 +101,9 @@ private func dictate(_ said: String, reply: String, score: Double?, probe: Bool 
 // #156: the probe's threshold is fitted per adapter (fidelity_probe.py "fpr5"); unlisted models get v7's.
 @Test func fidelityThresholdIsPerAdapter() {
     #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e2b-poptalk-v7") == Pipeline.fidelityProbeThreshold)
-    #expect(Pipeline.fidelityProbeThreshold(ModelSettings.fineTune) == -3.0)
+    #expect(ModelSettings.fineTune == "adapters/gemma-4-e2b-poptalk-v10")
+    #expect(Pipeline.fidelityProbeThreshold(ModelSettings.fineTune) == -5.0)
+    #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e2b-poptalk-v9") == -3.0)
     #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e4b-poptalk-clean") == -5.02)
     #expect(Pipeline.fidelityProbeThreshold("/abs/path/adapters/gemma-4-e4b-poptalk-clean/") == -5.02)
     #expect(Pipeline.fidelityProbeThreshold("adapters/gemma-4-e4b-poptalk-clean-8bit") == -6.49)

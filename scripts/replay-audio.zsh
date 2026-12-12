@@ -12,7 +12,7 @@
 set -euo pipefail
 umask 077
 zparseopts -D -E -F -- -model:=model -pick+:=pick -margin:=margin -scorer:=scorer -limit:=limit || exit 1
-model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v9}
+model=${model[-1]:-adapters/gemma-4-e2b-poptalk-v10}
 hist=${POPTALK_HISTORY:-$HOME/Library/Application Support/Poptalk/history}  # the override: an invented history, to try this out
 [[ -r $hist/history.jsonl ]] || { print -u2 "No history at $hist"; exit 1 }
 cd "${0:A:h:h}"
