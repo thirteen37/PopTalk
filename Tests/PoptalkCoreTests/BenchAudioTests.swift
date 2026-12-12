@@ -30,6 +30,12 @@ private let cases = try! BenchCase.load(jsonl: """
     #expect(BenchCase.toRecord(cases, dir: "real", redo: true, exists: have.contains).map(\.id) == ["s-a", "s-b", "s-d"])
 }
 
+@Test func audioDirTagsResultFiles() {
+    #expect(BenchCase.audioTag(dir: "bench/audio-real") == "-real")
+    #expect(BenchCase.audioTag(dir: "bench/audio-kokoro-cafe10/") == "-kokoro-cafe10")
+    #expect(BenchCase.audioTag(dir: "/tmp/takes") == "-takes")
+}
+
 @Test func decodesVocabularyAndWrittenReference() {
     #expect(cases[3].vocabulary == ["Saoirse"])
     #expect(cases[3].written == "One more.")

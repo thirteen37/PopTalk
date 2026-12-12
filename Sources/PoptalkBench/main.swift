@@ -1326,7 +1326,8 @@ if skipGate {
         + skipped.map { "\($0.id)\($0.runs.allSatisfy(\.passed) ? "" : " ✗")" }.joined(separator: ", "))
 }
 
-let model = (provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : "default") + (audioCases.isEmpty ? "" : audioDir == nil ? "-audio" : "-real")
+let audioTag: String = audioCases.isEmpty ? "" : audioDir.map(BenchCase.audioTag) ?? "-audio"
+let model = (provider == "mlx" ? cleanupModel + (editModel == cleanupModel ? "" : "+" + editModel) : "default") + audioTag
     + (guardsOff.isEmpty ? "" : guardsOff.isSuperset(of: guardGroups["repairs"]! + guardGroups["rejects"]!) ? "-model" : "-guards")
     + (levels ? "-levels" : "") + (formatOn ? "-format" : "") + (audioCases.isEmpty || pickModels.isEmpty ? "" : "-pick")
 // Real-voice results hold what the user said, ad-libs included: gitignored, commit counts only (#99).

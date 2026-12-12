@@ -7,7 +7,6 @@ xcuserdata/
 .superpowers/
 build/
 .claude/worktrees/
-bench/audio-cache/
 # Personal recordings for `audio` cases stay local until decided otherwise (#23).
 bench/audio/
 # Fine-tuning (#21): bulk data, audio, adapters and fused weights stay local.
@@ -15,6 +14,8 @@ training/out/
 training/.venv/
 __pycache__/
 training/out/
-# Real-voice speech bench (#99): the user's recordings, and results that hold what they said. Commit counts only.
-bench/audio-real/
+# Speech bench audio (#99, #226): the user's recordings, the clone of their voice, synthetic and noisy variants
+# (bench/audio-real, -clone*, -kokoro*, -say*, ...), and results that hold what was said. Commit counts only.
+# A fixture meant for the repo needs its own `!bench/audio-<name>/` line.
+bench/audio-*/
 bench/results-real/

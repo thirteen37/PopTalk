@@ -25,3 +25,24 @@ For each case it shows the screen context or vocabulary the case has, then the l
 Recognition uses the app's default speech model, Best of v2, v3 and Ultra (`best`, #172: v2 picked among the three as the app does; v2 alone with `--provider raw` or `--hold`); add `--speech-model v2` (or another id from Settings → Models) to compare. Cases with a recording use it and the rest use the synthesized voice. The result JSON records the speech model in `provider.speechModel`, each case's `audio` source (`real`, `file` or `speak`) and the count in `provider.realAudio`, and the speech table prints real and synthetic rows separately. Results go to `bench/results-real/`. `training/bench.zsh <model> --audio-dir bench/audio-real` passes the flag to every set; only the speech set uses it.
 
 Real-voice results and `PoptalkBench --compare` output contain what you said, ad-libs included. Commit or post only counts (WER, term recall, pass counts), never the result files or transcripts.
+
+## Synthetic voices and noise (#226)
+
+`training/tts_bench.py` writes other audio for the same cases, as `bench/audio-<source>/<case id>.wav` (16 kHz mono), so `--audio-dir` takes it like the recordings. Run it from the repo root outside the sandbox; files already there are skipped unless `--redo`, and `--limit N` or `--filter` takes fewer cases.
+
+```sh
+training/tts_bench.py kokoro                        # Kokoro-82M, eight US and UK voices, one per case by its id
+training/tts_bench.py clone                         # Chatterbox Turbo cloning your voice from bench/audio-real
+training/tts_bench.py say                           # the cases' own `say` voices, the current baseline, as files
+training/tts_bench.py kokoro --noise cafe --snr 10  # also bench/audio-kokoro-cafe10/
+```
+
+`--noise` takes `office`, `cafe`, `living`, `street` or `kitchen` (DEMAND recordings, CC BY 4.0, about 100 MB each), `babble` (six Kokoro voices talking over each other) or `mix` (one of those six per case). It mixes into the source's files at `--snr` dB, generating them first if missing; source `real` adds noise to your recordings. Noise is cached in `training/out/noise/`. The clone uses other cases' takes as its reference, never the case's own, and needs no transcript of them.
+
+Bench a source as the recordings, with its dir:
+
+```sh
+.build/release/PoptalkBench --provider mlx --cleanup-model adapters/gemma-4-e2b-poptalk-v9 --runs 1 --filter 's-*' --audio-dir bench/audio-kokoro-cafe10
+```
+
+Each case from the dir is labelled `real` in the result JSON, whatever made it; `provider.audioDir` names the dir, and the result file is tagged with its name (`-kokoro-cafe10`, `-real`). Results go to `bench/results-real/`. Every `bench/audio-*/` dir is gitignored: the clone and noisy copies of your recordings are your voice, and the same rules apply to them as to the recordings.
