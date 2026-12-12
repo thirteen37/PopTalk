@@ -22,11 +22,22 @@ public enum LivePreview {
 
     /// What the recording footer says about raw (#131): the cue once Shift is seen; otherwise a "⇧ hold for raw" hint
     /// until `rawHintLimit` raw dictations (`rawHintKey`), and never while degraded, which is raw already.
+    /// `always`: "Always show key hints" (`alwaysHintsKey`, #223), which ignores the limit.
     public enum RawCue: Equatable { case none, hint, cue }
     public static let rawHintKey = "rawHintUses"
+    /// Re-says counted for the "⌘ say it again" keycap (#223), which stops at `rawHintLimit` too.
+    public static let resayHintKey = "resayHintUses"
+    /// "Always show key hints" (#223), default off: the ⇧ and ⌘ keycaps show whenever they apply, past their limits.
+    public static let alwaysHintsKey = "alwaysShowKeyHints"
     public static let rawHintLimit = 3
-    public static func rawCue(shifted: Bool, uses: Int, degraded: Bool) -> RawCue {
-        shifted ? .cue : !degraded && uses < rawHintLimit ? .hint : .none
+    public static func rawCue(shifted: Bool, uses: Int, degraded: Bool, always: Bool) -> RawCue {
+        shifted ? .cue : !degraded && (always || uses < rawHintLimit) ? .hint : .none
+    }
+    /// The "⌘ say it again" keycap (#223): while the hold has a target (`Resay.target`) and Command isn't down (the
+    /// note says "Saying it again" then), until `rawHintLimit` re-says (`resayHintKey`) unless `always`. Degraded
+    /// mode re-says too, raw, so it shows there.
+    public static func resayHint(target: Bool, commanded: Bool, uses: Int, always: Bool) -> Bool {
+        target && !commanded && (always || uses < rawHintLimit)
     }
 
     /// Edits preview only from this many words: shorter ones ("make this", "translate") are mostly unfinished and

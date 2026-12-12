@@ -45,6 +45,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | Match sound-alike terms (experimental) | Off | | Shown under the casing fix, with it on. See [sound-alike terms](matching-terms.md#sound-alike-terms-experimental). |
 | Show speech model details | Off | | Shown with Best of and MLX. When the recognizers heard different words, the outcome adds a row per place they differ, marks the one picked, and stays up 1.5 times as long (#172). |
 | Skip cleanup for clean dictations (experimental) | Off | | Inserts a dictation with no fillers or corrections as heard, without the model. See [skip-cleanup gate](how-it-works.md#skip-cleanup-gate-experimental). |
+| Always show key hints | Off | | Keeps the "⇧ hold for raw" and "⌘ say it again" keycaps in the recording footer past their three uses (#223). |
 
 ## Apps
 

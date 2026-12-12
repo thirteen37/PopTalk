@@ -89,31 +89,43 @@ final class Overlay {
 
     /// The "⇧ hold for raw" keycap in the recording footer (#131).
     private var rawHint = false
+    /// The "⌘ say it again" keycap (#223), once the hold's target is known (`showResayHint`).
+    private var resayHint = false
 
     /// `raw` (#131): the Shift hint or cue, if any.
     func showRecording(note: String? = nil, raw: LivePreview.RawCue = .none) {
         self.note = raw == .cue ? LivePreview.rawNote(note) : note
-        rawHint = raw == .hint
+        (rawHint, resayHint) = (raw == .hint, false)
         preview = nil
         fieldRead = false  // a new press
         sparkles = .init()
-        show(Self.recordingHUD(preview: nil, note: self.note, hint: rawHint, strip: statusStrip()), for: nil)
+        redraw()
     }
     /// Shift seen mid-hold (#131): the cue replaces the hint from now on, redrawn now rather than at the next partial.
     func showRaw() {
         (note, rawHint) = (LivePreview.rawNote(note), false)
-        if let preview { showPreview(preview) } else { show(Self.recordingHUD(preview: nil, note: note, strip: statusStrip()), for: nil) }
+        redraw()
     }
-    /// A Command re-say (#221): `s` replaces the note (under the raw cue, if up), redrawn now.
+    /// A Command re-say (#221): `s` replaces the note (under the raw cue, if up) and the ⌘ keycap, redrawn now.
     func showNote(_ s: String) {
         note = note?.hasPrefix(LivePreview.rawNote(nil)) == true ? LivePreview.rawNote(s) : s
-        if let preview { showPreview(preview) } else { show(Self.recordingHUD(preview: nil, note: note, hint: rawHint, strip: statusStrip()), for: nil) }
+        resayHint = false
+        redraw()
+    }
+    /// The hold's target is known (#223, `LivePreview.resayHint`): the ⌘ keycap, redrawn now.
+    func showResayHint() {
+        resayHint = true
+        redraw()
+    }
+    private func redraw() {
+        if let preview { showPreview(preview) }
+        else { show(Self.recordingHUD(preview: nil, note: note, hint: rawHint, resay: resayHint, strip: statusStrip()), for: nil) }
     }
     /// Provisional live transcript; long text keeps its tail so the latest words stay visible. `cleaned` (#43): the
     /// latest speculative result, run on `input`; stale (greyed) once the transcript has moved on from it.
     func showPreview(_ text: String, cleaned: LivePreview.Shown? = nil, input: String? = nil) {
         preview = text
-        var h = Self.recordingHUD(preview: text, cleaned: cleaned, input: input, note: note, hint: rawHint, strip: statusStrip())
+        var h = Self.recordingHUD(preview: text, cleaned: cleaned, input: input, note: note, hint: rawHint, resay: resayHint, strip: statusStrip())
         h.sparkles = sparkles.sweeping(h.mainMarks, in: h.main, now: CACurrentMediaTime())
         show(h, for: nil)
     }
@@ -238,9 +250,10 @@ final class Overlay {
     /// the cleanup changed underlined, then any words heard since; what came before the sentence being spoken is
     /// grey. An edit: the instruction small on top, the planned change below ("Correct →"), old words struck through.
     static func recordingHUD(preview: String?, cleaned: LivePreview.Shown? = nil, input: String? = nil, note: String?,
-                             hint: Bool = false, strip: [StatusBadge]) -> HUD {
+                             hint: Bool = false, resay: Bool = false, strip: [StatusBadge]) -> HUD {
         var h = HUD(glyph: .levels, tint: .systemRed, note: note, strip: strip)
         if hint { h.keys = [("⇧", "hold for raw")] }
+        if resay { h.keys.append(("⌘", "say it again")) }  // #223
         if let preview, let cleaned, let act = cleaned.act {
             (h.heard, h.heardTail) = (PreviewText.tail(preview, limit: previewLimit), true)
             (h.act, h.actTint, h.editMarks) = (act, .systemIndigo, true)
