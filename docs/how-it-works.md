@@ -221,7 +221,7 @@ With Settings → Context → "Learn how I write from my typing" on (off by defa
 
 ## Terminals
 
-In a terminal, ⌘Z isn't a text undo, so undo removes the dictated text with backspaces. It only works if you haven't typed since, and not for dictations containing a line break.
+In a terminal, ⌘Z isn't a text undo, so undo removes the dictated text with backspaces. It only works if you haven't typed since, and not for dictations containing a line break. Editing the last insert, or undoing an edit, backspaces only from the first character that changes and pastes the rest, so a new final word costs a few keys, not the whole line.
 
 PopTalk treats these as terminals:
 
