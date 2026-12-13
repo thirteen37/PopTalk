@@ -161,7 +161,7 @@ private let todoist = "Todoist — Projects: Inbox, Meal Prep, Work. Today: Buy 
 @Test func literallyBypassesLLM() async {
     let calls = Calls()
     let r = await pipeline(reply: "x", calls: calls).run(req("Literally: make it shorter", selection: "Heading"))
-    #expect(r.outcome == .replaceSelection("make it shorter", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("Make it shorter", label: "Replaced"))
     #expect(calls.models.isEmpty)
 }
 
@@ -185,6 +185,35 @@ func replaceThisWithBypassesLLM(utterance: String, selection: String, expected: 
     let r = await pipeline(reply: "x", calls: calls).run(req(utterance, selection: selection))
     #expect(r.outcome == .replaceSelection(expected, label: "Replaced"))
     #expect(calls.models.isEmpty)
+}
+
+// #230: a replacement takes the selection's leading case; names (capitalized mid-utterance or on screen), "I" and
+// acronyms keep theirs.
+@Test(arguments: [
+    ("literally a", "The", "A"),
+    ("replace this with a", "The", "A"),
+    ("replace this with Oslo", "there", "Oslo"),
+    ("replace this with I think", "we think", "I think"),
+    ("replace this with NASA", "the agency", "NASA"),
+    ("replace this with the agency", "NASA", "the agency"),  // an acronym's capital is no sentence start
+    ("literally 3 apples", "two apples", "3 apples"),
+])
+func replacementMatchesSelectionCase(utterance: String, selection: String, expected: String) async {
+    let r = await pipeline(reply: "x").run(req(utterance, selection: selection))
+    #expect(r.outcome == .replaceSelection(expected, label: "Replaced"))
+}
+
+@Test func modelReplaceMatchesSelectionCase() async {
+    let reply = #"{"action":"replace","text":"Speedy","vocabulary":null,"remember":false}"#
+    let r = await pipeline(reply: reply).run(Request(transcript: "Speedy", selection: "quick",
+                                                     context: ScreenSnapshot(text: "the quick fox")))
+    #expect(r.outcome == .replaceSelection("speedy", label: "Replaced"))
+    let name = #"{"action":"replace","text":"Oslo","vocabulary":null,"remember":false}"#
+    let kept = await pipeline(reply: name).run(Request(transcript: "Oslo", selection: "there",
+                                                       context: ScreenSnapshot(text: "we flew there and to Oslo")))
+    #expect(kept.outcome == .replaceSelection("Oslo", label: "Replaced"))
+    let opening = #"{"action":"replace","text":"a","vocabulary":null,"remember":false}"#
+    #expect(await pipeline(reply: opening).run(req("a", selection: "The")).outcome == .replaceSelection("A", label: "Replaced"))
 }
 
 @Test(arguments: ["replace the commas with semicolons", "change the tone to formal", "change this to Wednesday",
@@ -237,9 +266,9 @@ func replaceEditsStillReachModel(utterance: String) async {
 @Test func insertWithoutAskReplaces() async {
     let reply = #"{"action":"insertAfter","text":" Debounce period.","vocabulary":null,"remember":false}"#
     let r = await pipeline(reply: reply).run(req("Debounce period.", selection: "time limit"))
-    #expect(r.outcome == .replaceSelection("Debounce period.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("debounce period.", label: "Replaced"))
     let before = #"{"action":"insertBefore","text":"Note: ","vocabulary":null,"remember":false}"#
-    #expect(await pipeline(reply: before).run(req("Note.", selection: "x")).outcome == .replaceSelection("Note:", label: "Replaced"))
+    #expect(await pipeline(reply: before).run(req("Note.", selection: "x")).outcome == .replaceSelection("note:", label: "Replaced"))
 }
 
 @Test func insertCuesKeepInsert() {
@@ -301,7 +330,7 @@ func replaceEditsStillReachModel(utterance: String) async {
 @Test func modelActionIsTheParsedActionBeforeGuards() async {
     let reply = #"{"action":"insertAfter","text":" Debounce period.","vocabulary":null,"remember":false}"#
     let r = await pipeline(reply: reply).run(req("Debounce period.", selection: "time limit"))
-    #expect(r.outcome == .replaceSelection("Debounce period.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("debounce period.", label: "Replaced"))
     #expect(r.modelAction == "insertAfter")
     let blank = #"{"action":"replace","text":"  ","vocabulary":null,"remember":false}"#
     #expect(await pipeline(reply: blank).run(req("x", selection: "y")).modelAction == "replace")
@@ -662,10 +691,11 @@ func changeOfAWordThereOnceSplicesWithoutTheModel(_ said: String, _ selection: S
 
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
-    for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200"] {
+    for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200",
+              "5GB", "10min", "1.5x", "May 5", "at 5", "room 4", "Mon 21", "21 Dec", "five o'clock"] {
         #expect(Pipeline.isNumberPhrase(t), "\(t)")
     }
-    for t in ["E4B", "Parakeet v3", "v3", "M3 Max", "Todoist", "May 5", "Q3 Notes"] {
+    for t in ["E4B", "Parakeet v3", "v3", "M3 Max", "Todoist", "Q3 Notes", "Gemma 4", "1Password"] {
         #expect(!Pipeline.isNumberPhrase(t), "\(t)")
     }
     let store = VocabularyStore(url: tmp())

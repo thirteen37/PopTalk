@@ -298,11 +298,12 @@ public struct Pipeline: Sendable {
         }
 
         let ns = transcript as NSString
+        let cased = { (s: String) in Self.matchingCase(s, of: selection, names: transcript + "\n" + r.context.text) }
         let literal = Self.literally.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length))
         mark("literally", literal != nil)
         if let m = literal {
             let text = ns.substring(from: m.range.length)
-            return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(text, label: "Replaced"))
+            return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(cased(text), label: "Replaced"))
         }
         // #50: a trailing spelling ("… A J A Y") is a correction to that word; before #53, which would paste the letters.
         let spelled = Self.spelledWord(transcript, selection: selection)
@@ -322,7 +323,7 @@ public struct Pipeline: Sendable {
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
             if !Self.isBlank(text) {
                 mark("replaceWith", true)
-                return PipelineResult(outcome: .replaceSelection(text, label: "Replaced"))
+                return PipelineResult(outcome: .replaceSelection(cased(text), label: "Replaced"))
             }
         }
         mark("replaceWith", false)
@@ -401,7 +402,7 @@ public struct Pipeline: Sendable {
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
         }
         let outcome: Outcome = switch action {
-        case .replace: .replaceSelection(edit.text.trimmingCharacters(in: .whitespaces), label: "Replaced")
+        case .replace: .replaceSelection(cased(edit.text.trimmingCharacters(in: .whitespaces)), label: "Replaced")
         case .correct: .replaceSelection(edit.text, label: "Corrected")
         case .edit: .replaceSelection(edit.text, label: "Edited")
         // Models sometimes repeat the selection in an insert; drop it so it isn't duplicated.
@@ -893,6 +894,16 @@ extension Pipeline {
         let keep = word.isEmpty || word == "I" || word.hasPrefix("I'") || word.hasPrefix("I’")
             || word.dropFirst().contains(where: \.isUppercase) || named()
         return keep ? String(s) : s.prefix(1).lowercased() + s.dropFirst()
+    }
+
+    /// #230: `s` replacing `selection`, its first letter in the selection's case: after a lowercase selection, its first
+    /// word lowercased as `lowercasingFirstWord` allows (names checked in `names`); after a capital the selection's own
+    /// first word would lose there (a sentence start, not "I", an acronym or a name), capitalized. As is otherwise.
+    static func matchingCase(_ s: String, of selection: String, names: String) -> String {
+        let sel = selection.drop(while: \.isWhitespace)
+        guard let first = sel.first, first.isLetter else { return s }
+        if first.isLowercase { return lowercasingFirstWord(s[...], unlessNamedIn: names) }
+        return lowercasingFirstWord(sel, unlessNamedIn: names) == sel ? s : s.prefix(1).uppercased() + s.dropFirst()
     }
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
