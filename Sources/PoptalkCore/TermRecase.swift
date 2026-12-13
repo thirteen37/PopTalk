@@ -101,14 +101,18 @@ extension Pipeline {
     /// Every word of `term` is a dictionary word (`isCommonWord`): "Inbox", "Meal Prep", "Pull Requests".
     static func isDictionaryPhrase(_ term: String) -> Bool { term.split(separator: " ").allSatisfy { isCommonWord(String($0)) } }
 
-    /// Only a number, time or amount ("425", "4:25", "6 PM", "3rd", "twenty-two", "$40"): never vocabulary. A name with a
-    /// digit in it ("E4B", "Parakeet v3") isn't one.
+    /// A number, time or amount, alone or with a short unit or dictionary words ("425", "4:25", "6 PM", "3rd",
+    /// "twenty-two", "$40", "5GB", "1.5x", "May 5", "room 4"): never vocabulary. A name with a digit in it ("E4B",
+    /// "Parakeet v3", "Gemma 4", "1Password") isn't one.
     public static func isNumberPhrase(_ term: String) -> Bool {
-        let tokens = term.lowercased().split { !$0.isLetter && !$0.isNumber }
-        return !tokens.isEmpty && tokens.allSatisfy { t in
-            t.wholeMatch(of: /\d+(st|nd|rd|th|am|pm|s|k)?/) != nil || ["am", "pm"].contains(t) || isNumberWord(t)
-        }
+        let tokens = term.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let numeric = { (t: String) in t.wholeMatch(of: /\d+[a-z]{0,3}/) != nil || isNumberWord(t) }
+        return tokens.contains(where: numeric) && tokens.allSatisfy { numeric($0) || dateAbbreviations.contains($0) || isCommonWord($0) }
     }
+
+    /// Weekdays and months as written in a date ("Mon 21", "Sept 3"), which the spell checker doesn't all know.
+    private static let dateAbbreviations: Set<String> = ["mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat",
+        "sun", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"]
 
     nonisolated(unsafe) private static var common: [String: Bool] = [:]
     private static let commonLock = NSLock()
