@@ -515,7 +515,7 @@ extension Pipeline {
     private static let think = try! NSRegularExpression(pattern: #"<think>[\s\S]*?</think>|</?transcript>"#)
 
     /// Not all caps ("ER", "UM" are acronyms) nor "err" (a verb); "er", "errr", "erm" are sounds (#135).
-    private static let hesitation = try! NSRegularExpression(
+    static let hesitation = try! NSRegularExpression(
         pattern: #"(?<![\w-])(?-i:(?![A-Z]{2,}(?![\w-])))(?:u+m+|u+h+|e+(?:r|rrr+|r+m+)|h+m+)(?![\w-])[,.!?]?"#,
         options: .caseInsensitive)
 

@@ -143,24 +143,40 @@ extension Pipeline {
         pattern: #"^(?:(?:the|its|a|an|all|in)\s+)*(?:(?:upper|lower|title|sentence)\s?case|caps|capitals?|capital letters|bold|italics?|plural|singular|(?:past|present|future) tense|digits|numerals?|numbers?|words|shorter|longer|something\b.*)$"#,
         options: .caseInsensitive)
 
-    /// #233: X and Y of a "change X to Y" that swaps words: nil when Y is X (#218), a spelling (#188) or `describes`
-    /// the change, or X opens with an article Y lacks ("the date" to "Friday" means the date's value).
+    /// Words in a Y that tell how to write it rather than being it ("with a capital B", "one word", "the word …").
+    /// ponytail: a short list from replayed misses; extend it if replays show other instructions spliced in.
+    private static let howToWrite = try! NSRegularExpression(
+        pattern: #"\b(?:capitals?|caps|uppercase|lowercase|space|spelled|spelling|one word|two words|the word|with a)\b"#)
+
+    /// #233: X and Y of a "change X to Y" that swaps words: nil when Y is X (#218) or `describes` the change, when X
+    /// opens with an article Y lacks ("the date" to "Friday" means the date's value), or when Y has a letter other
+    /// than "a" or "I" (a spelling, #188, even after the word: "Bar B A R", "B-O-O-X"), a hesitation, or `howToWrite`
+    /// words. Those went to the model before #233 and still do.
     static func literalChange(_ utterance: String) -> (x: String, y: String)? {
         guard let (x, y) = changeParts(utterance), !y.isEmpty, x.caseInsensitiveCompare(y) != .orderedSame else { return nil }
         let (xw, yw) = (SpeechMetrics.words(x), SpeechMetrics.words(y))
         let article = { (w: [String]) in ["the", "a", "an"].contains(w.first ?? "") }
-        guard !yw.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
+        let all = NSRange(location: 0, length: (y as NSString).length), said = yw.joined(separator: " ")
+        guard !yw.contains(where: { $0.count == 1 && $0 != "a" && $0 != "i" }),
               !article(xw) || article(yw),
-              describes.firstMatch(in: y, range: NSRange(location: 0, length: (y as NSString).length)) == nil
+              describes.firstMatch(in: y, range: all) == nil,
+              hesitation.firstMatch(in: y, range: all) == nil,
+              howToWrite.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) == nil
         else { return nil }
         return (x, y)
     }
 
     /// #233: a `literalChange` whose X is in the selection exactly once, as whole words, any case: the selection with
     /// Y in its place, cased as `replacingWord(followCase:)` does. The model can change the wrong word, and the guards
-    /// pass it with Y in the reply.
+    /// pass it with Y in the reply. Nil, for the model, when Y would double the word next to X ("to" to "get" over
+    /// "To get there").
     static func changeAsSaid(_ utterance: String, selection: String) -> String? {
-        guard let (x, y) = literalChange(utterance), occurrences(of: x, in: selection) == 1 else { return nil }
+        guard let (x, y) = literalChange(utterance), occurrences(of: x, in: selection) == 1,
+              let r = wholeWord(x).firstMatch(in: selection, range: NSRange(location: 0, length: (selection as NSString).length))?.range
+        else { return nil }
+        let (ns, yw) = (selection as NSString, SpeechMetrics.words(y))
+        guard SpeechMetrics.words(ns.substring(to: r.location)).last != yw.first,
+              SpeechMetrics.words(ns.substring(from: NSMaxRange(r))).first != yw.last else { return nil }
         return replacingWord(x, with: y, in: selection, followCase: true)
     }
 

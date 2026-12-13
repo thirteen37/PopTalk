@@ -689,6 +689,33 @@ func changeOfAWordThereOnceSplicesWithoutTheModel(_ said: String, _ selection: S
     #expect(calls.models == ["big"])
 }
 
+// #233: a Y with a spelling, an instruction or a hesitation in it isn't the new words: the model's, as before #233.
+@Test(arguments: [
+    "change foo to Bar B A R", "change foo to Jinja, J I N J A", "change foo to K A I space L E E",
+    "change foo to B-O-O-X", "change foo to Boox or caps", "change foo to bar one word", "change foo to bar two words",
+    "change foo to bar with a capital B", "change foo to bar in caps", "change foo to the word bar",
+    "change foo to the word uh bar", "change foo to um bar", "change foo to bar uppercase", "change foo to Bar spelled",
+    "change foo to bar, the spelling is fine", "change foo to Bar capital",
+])
+func changeToASpellingOrInstructionIsNoLiteralChange(_ said: String) {
+    #expect(Pipeline.literalChange(said) == nil, "\(said)")
+    #expect(Pipeline.changeAsSaid(said, selection: "We moved foo to the new rack.") == nil, "\(said)")
+}
+
+// #233: "a" and "I" are words, not letters.
+@Test(arguments: [("change one to a pair", "Bring one blanket.", "Bring a pair blanket."),
+                  ("change me to I", "Then me and the dog left.", "Then I and the dog left.")])
+func changeToAOrIIsStillLiteral(_ said: String, _ selection: String, _ expected: String) {
+    #expect(Pipeline.changeAsSaid(said, selection: selection) == expected)
+}
+
+// #233: a splice that would double the word next to X ("To get" with "to" changed to "get") is the model's.
+@Test(arguments: [("change to to get", "To get there, take the ferry."),
+                  ("change final to the final", "Send the final draft today.")])
+func changeThatDoublesANeighbourIsLeftToTheModel(_ said: String, _ selection: String) {
+    #expect(Pipeline.changeAsSaid(said, selection: selection) == nil)
+}
+
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
     for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200",
