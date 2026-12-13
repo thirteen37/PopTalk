@@ -102,10 +102,8 @@ extension Pipeline {
     /// ("by Dalvena" → "by Dalvenna", "from Marrow Venko" → "from Marovenko"). Otherwise `y` as said ("the Quorbit" →
     /// "the core bit"). A capital that only opens a sentence isn't a name's.
     static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false) -> String? {
-        let word = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
-                                            options: .caseInsensitive)
         let ns = selection as NSString
-        let matches = word.matches(in: selection, range: NSRange(location: 0, length: ns.length))
+        let matches = wholeWord(x).matches(in: selection, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return nil }
         func capped<S: StringProtocol>(_ s: S) -> String { s.prefix(1).uppercased() + s.dropFirst() }
         func opens(_ r: NSRange) -> Bool {
@@ -121,11 +119,57 @@ extension Pipeline {
             let follow = { (i: Int) in caps.count == yw.count ? caps[i] : yw.count == 1 && !caps.contains(false) }
             let out = y.contains(where: \.isUppercase) ? y
                 : yw.indices.map { follow($0) ? capped(yw[$0]) : String(yw[$0]) }.joined(separator: " ")
-            return opens(r) ? capped(out) : out
+            // #233: a match left lowercase at a sentence's opening (a selection that starts mid-sentence) stays so.
+            return opens(r) && ns.substring(with: r).first?.isUppercase == true ? capped(out) : out
         }
         return matches.reversed().reduce(ns) { out, m in
             out.replacingCharacters(in: m.range, with: cased(m.range)) as NSString
         } as String
+    }
+
+    /// `x` as whole words, any case.
+    static func wholeWord(_ x: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: x) + #"(?![\p{L}\p{N}])"#,
+                                 options: .caseInsensitive)
+    }
+
+    static func occurrences(of x: String, in s: String) -> Int {
+        wholeWord(x).numberOfMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length))
+    }
+
+    /// A Y that says how to change X rather than what to put there ("uppercase", "the past tense").
+    /// ponytail: a word list; extend it if replays show other descriptions spliced in literally.
+    private static let describes = try! NSRegularExpression(
+        pattern: #"^(?:(?:the|its|a|an|all|in)\s+)*(?:(?:upper|lower|title|sentence)\s?case|caps|capitals?|capital letters|bold|italics?|plural|singular|(?:past|present|future) tense|digits|numerals?|numbers?|words|shorter|longer|something\b.*)$"#,
+        options: .caseInsensitive)
+
+    /// #233: X and Y of a "change X to Y" that swaps words: nil when Y is X (#218), a spelling (#188) or `describes`
+    /// the change, or X opens with an article Y lacks ("the date" to "Friday" means the date's value).
+    static func literalChange(_ utterance: String) -> (x: String, y: String)? {
+        guard let (x, y) = changeParts(utterance), !y.isEmpty, x.caseInsensitiveCompare(y) != .orderedSame else { return nil }
+        let (xw, yw) = (SpeechMetrics.words(x), SpeechMetrics.words(y))
+        let article = { (w: [String]) in ["the", "a", "an"].contains(w.first ?? "") }
+        guard !yw.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
+              !article(xw) || article(yw),
+              describes.firstMatch(in: y, range: NSRange(location: 0, length: (y as NSString).length)) == nil
+        else { return nil }
+        return (x, y)
+    }
+
+    /// #233: a `literalChange` whose X is in the selection exactly once, as whole words, any case: the selection with
+    /// Y in its place, cased as `replacingWord(followCase:)` does. The model can change the wrong word, and the guards
+    /// pass it with Y in the reply.
+    static func changeAsSaid(_ utterance: String, selection: String) -> String? {
+        guard let (x, y) = literalChange(utterance), occurrences(of: x, in: selection) == 1 else { return nil }
+        return replacingWord(x, with: y, in: selection, followCase: true)
+    }
+
+    /// #233: a `literalChange` of an X the selection has more than once, the reply still having every X and other
+    /// words changed: the model changed a word next to X. Not when Y holds X ("draft" to "final draft").
+    static func keepsEveryX(_ reply: String, utterance: String, selection: String) -> Bool {
+        guard let (x, y) = literalChange(utterance), occurrences(of: x, in: y) == 0 else { return false }
+        let n = occurrences(of: x, in: selection)
+        return n > 1 && occurrences(of: x, in: reply) == n && SpeechMetrics.words(reply) != SpeechMetrics.words(selection)
     }
 
     /// #176: "change X to Y" whose X isn't a word of the selection to change (absent, or only already spelled Y),

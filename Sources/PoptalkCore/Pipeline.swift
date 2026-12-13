@@ -326,6 +326,12 @@ public struct Pipeline: Sendable {
             }
         }
         mark("replaceWith", false)
+        // #233: "change X to Y" with X there once, as said: no model, which can change the word next to X instead.
+        let asSaid = Self.changeAsSaid(transcript, selection: selection)
+        mark("changeAsSaid", asSaid != nil)
+        if let text = asSaid {
+            return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
+        }
         // #176: "change X to Y" with X misheard as Y, or as a word the selection lacks: the span that sounds like it.
         let bySound = Self.changeBySound(transcript, selection: selection)
         mark("changeBySound", bySound != nil)
@@ -376,6 +382,10 @@ public struct Pipeline: Sendable {
                   !(changes && text.trimmingCharacters(in: .whitespacesAndNewlines) == selection.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 return PipelineResult(outcome: changes ? .error(Self.notFound) : .nothing, modelAction: edit.action.rawValue)
             }
+            // #233: X repeated, every X kept and another word changed: as a change that changed nothing.
+            let keeps = Self.keepsEveryX(text, utterance: transcript, selection: selection)
+            mark("keepsEveryX", keeps)
+            guard !keeps else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
             mark("doublesSelection", Self.doublesSelection(text, selection: selection))
             guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)

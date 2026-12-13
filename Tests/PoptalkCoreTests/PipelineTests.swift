@@ -384,12 +384,12 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
 @Test func changeSplicesAShortCorrectIntoTheSelection() async {
     let r = await pipeline(reply: edit("correct", "Thursday.")).run(req("change Tuesday to Thursday", selection: passage))
     #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Corrected"))
-    #expect(r.modelAction == "correct")
+    #expect(r.modelAction == nil)  // #233: X there once is spliced without the model
 }
 
 @Test func replaceWithSplicesAShortReplace() async {
     let r = await pipeline(reply: edit("replace", "the outline")).run(req("Replace the draft with the outline.", selection: passage))
-    #expect(r.outcome == .replaceSelection("The review is on Tuesday at noon. Bring the outline and your notes.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("The review is on Tuesday at noon. Bring the outline and your notes.", label: "Corrected"))
 }
 
 @Test func shouldBeSplicesAShortCorrect() async {
@@ -403,9 +403,10 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
     let said = "Change retried to restarted."
     // X's clause with X unchanged: the model changed nothing.
     #expect(Pipeline.spliceChange("The job is being retried from the nightly queue", utterance: said, selection: sel) == nil)
+    // #233: in the pipeline, X there once never reaches the model.
     let same = await pipeline(reply: edit("correct", "The job is being retried from the nightly queue"))
         .run(req(said, selection: sel))
-    #expect(same.outcome == .error(Pipeline.notFound))
+    #expect(same.outcome == .replaceSelection("It failed twice. The job is being restarted from the nightly queue.", label: "Corrected"))
     // With X changed: spliced once, the rest byte for byte.
     #expect(Pipeline.spliceChange("The job is being restarted from the nightly queue", utterance: said, selection: sel)
         == "It failed twice. The job is being restarted from the nightly queue.")
@@ -424,7 +425,7 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
 
 @Test func changeEchoedByTheModelSplicesY() async {
     let r = await pipeline(reply: edit("replace", "change Tuesday to Thursday")).run(req("change Tuesday to Thursday", selection: passage))
-    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("The review is on Thursday at noon. Bring the draft and your notes.", label: "Corrected"))
 }
 
 // #155: the reply is often the instruction, cleaned up; even as long as a short selection, it's never a result.
@@ -449,7 +450,7 @@ private let passage = "The review is on Tuesday at noon. Bring the draft and you
 @Test func echoedShouldBeSplicesTheUtterancesY() async {
     let r = await pipeline(reply: edit("replace", "Noon should be one."))
         .run(req("noon should be one", selection: "Lunch is at noon in the hall"))
-    #expect(r.outcome == .replaceSelection("Lunch is at one in the hall", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("Lunch is at one in the hall", label: "Corrected"))
 }
 
 @Test func fullReplyWithItsOwnShouldBeIsNotAnEcho() async {
@@ -611,6 +612,52 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
                                                  label: "Corrected"))
     #expect(passage.vocabularyOffer == VocabTerm(text: "Django", aliases: ["jango"]))
     #expect(calls.models.isEmpty)
+}
+
+// #233: "change X to Y" with X once in the selection, as whole words, is spliced without the model, which can change
+// the wrong word ("is there any rough final left?") and still pass the guards since Y is in its reply.
+@Test(arguments: [
+    ("change rough to final", "is there any rough draft left?", "is there any final draft left?"),
+    ("change is to was", "is there any rough draft left?", "was there any rough draft left?"),
+    ("change butter to olive oil", "The recipe calls for butter and flour.", "The recipe calls for olive oil and flour."),
+    ("Change third floor to fifth floor.", "Our office is on the third floor, by the lifts.", "Our office is on the fifth floor, by the lifts."),
+    ("Change the lake to the coast.", "We drove out to the lake on Saturday.", "We drove out to the coast on Saturday."),
+    ("swap theo for greta", "Theo will stamp the cards in the foyer.", "Greta will stamp the cards in the foyer."),
+    ("change dalvena to marlow", "The survey was run by Dalvena last spring.", "The survey was run by Marlow last spring."),
+    ("Eight should be nine.", "The library closes at eight on weekdays.", "The library closes at nine on weekdays."),
+])
+func changeOfAWordThereOnceSplicesWithoutTheModel(_ said: String, _ selection: String, _ expected: String) async {
+    let calls = Calls()
+    let wrong = edit("correct", "is there any rough final left?")
+    let r = await pipeline(reply: wrong, calls: calls).run(req(said, selection: selection))
+    #expect(r.outcome == .replaceSelection(expected, label: "Corrected"))
+    #expect(calls.models.isEmpty)
+}
+
+// #233: X more than once goes to the model; a reply that keeps every X and changes another word says so.
+@Test func changeOfARepeatedWordRejectsAReplyThatKeepsEveryX() async {
+    let sel = "Send the rough draft and the rough notes to Ana."
+    let wrong = await pipeline(reply: edit("correct", "Send the rough final and the rough notes to Ana."))
+        .run(req("change rough to final", selection: sel))
+    #expect(wrong.outcome == .error(Pipeline.notFound))
+    #expect(wrong.modelAction == "correct")
+    let done = await pipeline(reply: edit("correct", "Send the final draft and the rough notes to Ana."))
+        .run(req("change rough to final", selection: sel))
+    #expect(done.outcome == .replaceSelection("Send the final draft and the rough notes to Ana.", label: "Corrected"))
+    // Y holding X keeps every X when done right.
+    let folder = "Put the draft in the draft folder."
+    let held = await pipeline(reply: edit("correct", "Put the final draft in the final draft folder."))
+        .run(req("change draft to final draft", selection: folder))
+    #expect(held.outcome == .replaceSelection("Put the final draft in the final draft folder.", label: "Corrected"))
+}
+
+// #233: a Y that describes the change rather than being the new words is the model's to carry out.
+@Test func changeToADescriptionStillGoesToTheModel() async {
+    let calls = Calls()
+    let r = await pipeline(reply: edit("correct", "HELLO there, my friend"), calls: calls)
+        .run(req("change hello to uppercase", selection: "hello there, my friend"))
+    #expect(r.outcome == .replaceSelection("HELLO there, my friend", label: "Corrected"))
+    #expect(calls.models == ["big"])
 }
 
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
