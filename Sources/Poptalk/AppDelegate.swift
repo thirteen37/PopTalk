@@ -754,13 +754,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // An `AXUndo` app (#93) may not take an AX selection (Beeper's composer): undo's steps, select else backspaces.
         if last.axUndo != nil { return await takeBack(last, putting: new) }
         guard canEdit(last, raw: raw) else { return false }
-        if let n = backspaces(last) {
+        if backspaces(last) != nil {
             let typed = last.prefix + last.text  // #89: graphemes vs UTF-16 of what the backspaces delete
+            let (n, paste) = Terminal.retype(from: typed, to: new)  // #231: only from the first changed character
             Timing.log.info("""
-                retype: \(n) backspaces for \(typed.count) graphemes / \(typed.utf16.count) utf16, \
-                paste \(new.count) graphemes / \(new.utf16.count) utf16
+                retype: \(n) backspaces of \(typed.count) graphemes / \(typed.utf16.count) utf16, \
+                paste \(paste.count) of \(new.count) graphemes / \(paste.utf16.count) of \(new.utf16.count) utf16
                 """)
-            await TextIO.retype(deleting: n, then: new)
+            await TextIO.retype(deleting: n, then: paste)
             return true
         }
         guard let field = TextIO.focusedElement(), await TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
@@ -815,9 +816,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // A paste of "" leaves the selection in some editors (ProseMirror): a Backspace deletes it.
                 await TextIO.retype(deleting: previous.isEmpty ? 1 : 0, then: previous)
                 Timing.log.info("undo: deleted over AX")
-            case .backspaces(let n):
+            case .backspaces:  // all of `prefix + text`; #231: only from the first character `previous` changes
                 typing?.end(flush: false)
-                await TextIO.retype(deleting: n, then: previous)
+                let (n, paste) = Terminal.retype(from: last.prefix + last.text, to: previous)
+                await TextIO.retype(deleting: n, then: paste)
                 Timing.log.info("undo: \(n) backspaces")
             }
             return true

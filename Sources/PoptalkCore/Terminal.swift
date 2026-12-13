@@ -27,6 +27,14 @@ public enum Terminal {
         return exportsGhostty(data)
     }
 
+    /// #231: the keys that turn `old`, right before the cursor, into `new`: backspaces from the first differing
+    /// Character (one per grapheme, as `LastInsert.backspaces` counts, #89), then a paste of the rest of `new`.
+    /// Characters match by scalars, not canonical equivalence: "é" and "e\u{301}" are different keystrokes.
+    public static func retype(from old: String, to new: String) -> (backspaces: Int, paste: String) {
+        let same = zip(old, new).prefix { $0.unicodeScalars.elementsEqual($1.unicodeScalars) }.count
+        return (old.count - same, String(new.dropFirst(same)))
+    }
+
     /// An Info.plist `CFBundleDocumentTypes` entry with the Shell role for `public.unix-executable` (Ghostty, Terminal).
     public static func declaresShell(_ info: [String: Any]) -> Bool {
         (info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []).contains {

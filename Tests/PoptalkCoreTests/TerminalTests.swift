@@ -89,3 +89,21 @@ private let t0 = Date(timeIntervalSince1970: 1000)
     #expect(Terminal.isTerminal("com.apple.Terminal", profiles: p, detected: false))
     #expect(!Terminal.isTerminal("com.example.Editor", profiles: p, detected: false))
 }
+
+@Test func retypeSkipsTheCommonPrefix() {
+    func edit(_ old: String, _ new: String) -> [String] {
+        let r = Terminal.retype(from: old, to: new)
+        return ["\(r.backspaces)", r.paste]
+    }
+    #expect(edit(" the cat sat", " the cat sat.") == ["0", "."])  // pure extension
+    #expect(edit(" the cat sat.", " the cat ran.") == ["4", "ran."])  // change near the end
+    #expect(edit(" the dog ran", "the dog ran") == ["12", "the dog ran"])  // change at the start: delete it all
+    #expect(edit(" same text", " same text") == ["0", ""])  // identical: send nothing
+    #expect(edit(" one two three", " one two") == ["6", ""])  // removal only
+    #expect(edit(" hi", "") == ["3", ""])  // undo of a dictation
+    #expect(edit("", " hi") == ["0", " hi"])
+    // Graphemes (#89): one backspace per Character, never splitting one.
+    #expect(edit("go 👍🏽 now", "go 👍🏿 now") == ["5", "👍🏿 now"])  // skin tones share the first scalar
+    #expect(edit("cafe", "cafe\u{301}") == ["1", "e\u{301}"])  // a combining accent joins the last letter
+    #expect(edit("caf\u{E9}", "cafe\u{301}") == ["1", "e\u{301}"])  // canonically equal, different bytes
+}
