@@ -183,16 +183,19 @@ extension Pipeline {
         return replacingWord(x, with: y, in: selection, followCase: true)
     }
 
-    /// The instructions `writtenAs` carries out: (1) "in caps", "all caps"; (2) "one word"; (3) "with a capital F".
+    /// The instructions `writtenAs` carries out: (1) "in caps", "all caps", or "or caps" (heard for "all caps") right
+    /// after a letter; (2) "one word"; (3) "with a capital F".
     private static let writeAs = try! NSRegularExpression(
-        pattern: #"\b(?:((?:in\s+|all\s+|in\s+all\s+)caps)|(one\s+word)|with\s+a\s+capital\s+([a-z]))\b"#, options: .caseInsensitive)
+        pattern: #"\b(?:((?:in\s+|all\s+|in\s+all\s+)caps|(?<=\b\p{L}[\s,]{1,3})or\s+caps)|(one\s+word)|with\s+a\s+capital\s+([a-z]))\b"#,
+        options: .caseInsensitive)
 
     /// #234: the Y of "change X to Y" as the words to write, when it spells them after saying them ("Jinja, J I N J A",
     /// "file F I L E"), spells words with "space" between them ("K A I space L E E"), or says how to write them ("in
     /// caps", "one word", "with a capital F"; with no words left, X is the words: "change post code to one word").
     /// A spelling is single letters, hyphenated or not, each word of it 2+ letters and 3+ in all, "capital" before a
-    /// letter uppercasing it. The words said before it must spell about the same (`similarity` 0.6): the spelling
-    /// wins, cased as said when they spell the same ("file", "Jinja"), else each word capitalized ("Kai Lee"), as
+    /// letter uppercasing it; two letters heard as one token ("Fi L E") count when next to a single letter. The words
+    /// said before it must spell about the same (`similarity` 0.6), or be X said again ("change ginger to Ginger, J I N
+    /// J A": the misheard word repeated, so the spelling is all that's new). The spelling wins, cased as said when they spell the same ("file", "Jinja"), else each word capitalized ("Kai Lee"), as
     /// `spelledWord` cases a name. Then "one word" drops the spaces, caps uppercases all, and "with a capital F"
     /// lowercases all but the first F ("Fairprice"; "FairPrice" needs the model). Nil for anything else, a bare
     /// spelling included (#188 and #211 have it), so it goes where it went before.
@@ -207,11 +210,16 @@ extension Pipeline {
         let tokens = rest.split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
         // The trailing spelling, a word per group: letters, "capital" before one, "space" between groups.
         var groups: [[(c: Character, up: Bool)]] = [[]], i = tokens.count
+        let single = { (t: String) in t.count == 1 && t.first!.isLetter }
         while i > 0 {
             let t = tokens[i - 1].lowercased()
-            if t.count == 1, let c = t.first, c.isLetter {
+            // ponytail: a 2-letter token by a single letter is two letters ("Fi L E"); "to A B C" reads "to" so too,
+            // and the words-match check then turns it down. Longer merges ("Fil E") go to the model.
+            let pair = t.count == 2 && t.allSatisfy(\.isLetter)
+                && (i < tokens.count && single(tokens[i]) || i > 1 && single(tokens[i - 2]))
+            if single(t) || pair {
                 let up = i > 1 && tokens[i - 2].lowercased() == "capital"
-                groups[0].insert((c, up), at: 0)
+                groups[0].insert(contentsOf: t.enumerated().map { (c: $1, up: up && $0 == 0) }, at: 0)
                 i -= up ? 2 : 1
             } else if t == "space", !groups[0].isEmpty { groups.insert([], at: 0); i -= 1 }
             else { break }
@@ -226,7 +234,8 @@ extension Pipeline {
             out = words.isEmpty ? x : words
         } else {
             guard letters.count >= 3, groups.allSatisfy({ $0.count >= 2 }), instructed || !words.isEmpty || groups.count > 1,
-                  words.isEmpty || similarity(squashed, letters) >= 0.6 else { return nil }
+                  words.isEmpty || similarity(squashed, letters) >= 0.6 || squashed == x.lowercased().filter(\.isLetter)
+            else { return nil }
             let marked = groups.joined().contains(where: \.up)
             func cased(_ g: [(c: Character, up: Bool)]) -> String {
                 let s = String(g.map(\.c))

@@ -734,6 +734,13 @@ func changeThatDoublesANeighbourIsLeftToTheModel(_ said: String, _ selection: St
     ("change bar to bar in caps", "Meet me at the bar after work.", "Meet me at the BAR after work."),
     ("change post code to one word", "Write the post code on the form.", "Write the postcode on the form."),
     ("change tor to Tor, capital T O R", "We route it through tor for privacy.", "We route it through Tor for privacy."),
+    // As the recognizer hears them: two letters run together, X said again before its spelling, "or caps" for "all caps".
+    ("change following up to file Fi L E", "Send the following up to the team before noon.", "Send the file to the team before noon."),
+    ("change lee to K A I space Sh E E", "Please forward the invoice to lee by Friday.", "Please forward the invoice to Kai Shee by Friday."),
+    ("change ginger to Ginger, J I N J A", "Templates are rendered with ginger on the server.",
+     "Templates are rendered with Jinja on the server."),
+    ("change book to B-O-O-X or caps", "I read it on my book last night.", "I read it on my BOOX last night."),
+    ("change foo to Bo in caps", "We moved foo to the new rack.", "We moved BO to the new rack."),  // "Bo" alone: a word
 ])
 func changeToASpellingOrHowToWriteResolvesInCode(_ said: String, _ selection: String, _ expected: String) async {
     #expect(Pipeline.changeAsSpelled(said, selection: selection) == expected, "\(said)")
@@ -757,6 +764,8 @@ func changeToASpellingOrHowToWriteResolvesInCode(_ said: String, _ selection: St
     ("change foo to the word bar in caps", "We moved foo to the new rack."),
     ("change foo to bar, the spelling is B A R", "We moved foo to the new rack."),
     ("change foo to bar", "We moved foo to the new rack."),  // a plain change: #233's
+    ("change foo to bar or caps", "We moved foo to the new rack."),  // "or caps" only after a spelling
+    ("change foo to go to A B C", "We moved foo to the new rack."),  // "to" isn't letters, and "go" isn't ABC
 ])
 func changeToAnUnclearSpellingIsLeftAsBefore(_ said: String, _ selection: String) {
     #expect(Pipeline.changeAsSpelled(said, selection: selection) == nil, "\(said)")
