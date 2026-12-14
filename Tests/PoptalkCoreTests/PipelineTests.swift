@@ -716,6 +716,61 @@ func changeThatDoublesANeighbourIsLeftToTheModel(_ said: String, _ selection: St
     #expect(Pipeline.changeAsSaid(said, selection: selection) == nil)
 }
 
+// #234: a Y that spells the word after saying it, spells it with "space" between words, or says how to write it
+// resolves in code and goes in place of X, there once, without the model.
+@Test(arguments: [
+    ("change ginger to Jinja, J I N J A", "Templates are rendered with ginger on the server.",
+     "Templates are rendered with Jinja on the server."),
+    ("Change ginger to jinja J-I-N-J-A.", "Templates are rendered with ginger on the server.",
+     "Templates are rendered with jinja on the server."),  // the word as heard, its spelling confirming it
+    ("change book to B-O-O-X in caps", "I read it on my book last night.", "I read it on my BOOX last night."),
+    ("change lee to K A I space L E E", "Please forward the invoice to lee by Friday.",
+     "Please forward the invoice to Kai Lee by Friday."),
+    ("change fair price to one word fair price with a capital F", "We picked up bread at fair price on the way home.",
+     "We picked up bread at Fairprice on the way home."),
+    ("change following up to file F I L E", "Send the following up to the team before noon.",
+     "Send the file to the team before noon."),
+    ("change Following up to file F I L E", "Following up is due today.", "File is due today."),  // opens a sentence
+    ("change bar to bar in caps", "Meet me at the bar after work.", "Meet me at the BAR after work."),
+    ("change post code to one word", "Write the post code on the form.", "Write the postcode on the form."),
+    ("change tor to Tor, capital T O R", "We route it through tor for privacy.", "We route it through Tor for privacy."),
+    // As the recognizer hears them: two letters run together, X said again before its spelling, "or caps" for "all caps".
+    ("change following up to file Fi L E", "Send the following up to the team before noon.", "Send the file to the team before noon."),
+    ("change lee to K A I space Sh E E", "Please forward the invoice to lee by Friday.", "Please forward the invoice to Kai Shee by Friday."),
+    ("change ginger to Ginger, J I N J A", "Templates are rendered with ginger on the server.",
+     "Templates are rendered with Jinja on the server."),
+    ("change book to B-O-O-X or caps", "I read it on my book last night.", "I read it on my BOOX last night."),
+    ("change foo to Bo in caps", "We moved foo to the new rack.", "We moved BO to the new rack."),  // "Bo" alone: a word
+])
+func changeToASpellingOrHowToWriteResolvesInCode(_ said: String, _ selection: String, _ expected: String) async {
+    #expect(Pipeline.changeAsSpelled(said, selection: selection) == expected, "\(said)")
+    let calls = Calls()
+    let r = await pipeline(calls: calls).run(req(said, selection: selection))
+    #expect(r.outcome == .replaceSelection(expected, label: "Corrected"), "\(said)")
+    #expect(calls.models.isEmpty, "\(said)")
+}
+
+// #234: anything not cleanly one of those shapes is left as before (to the model, or #188/#211's spelled word).
+@Test(arguments: [
+    ("change ginger to Jinja, J I N J A", "The ginger tea and the ginger cake."),  // X twice
+    ("change ginger to Jinja, J I N J A", "Templates are rendered on the server."),  // X absent
+    ("change ginger to bumble, J I N J A", "Templates are rendered with ginger."),  // word and spelling disagree
+    ("change cafe to K A F K A", "The events go through cafe first."),  // a bare spelling: #188's
+    ("change lee to K space L E E", "Ask lee about it."),  // a one-letter word in a spelling: initials or a stray letter
+    ("change fair price to one word fair price with a capital Q", "We shopped at fair price."),  // no Q to capitalize
+    ("change foo to bar two words", "We moved foo to the new rack."),
+    ("change foo to um bar one word", "We moved foo to the new rack."),
+    ("change foo to bar uppercase", "We moved foo to the new rack."),
+    ("change foo to the word bar in caps", "We moved foo to the new rack."),
+    ("change foo to bar, the spelling is B A R", "We moved foo to the new rack."),
+    ("change foo to bar", "We moved foo to the new rack."),  // a plain change: #233's
+    ("change foo to bar or caps", "We moved foo to the new rack."),  // "or caps" only after a spelling
+    ("change foo to go to A B C", "We moved foo to the new rack."),  // "to" isn't letters, and "go" isn't ABC
+])
+func changeToAnUnclearSpellingIsLeftAsBefore(_ said: String, _ selection: String) {
+    #expect(Pipeline.changeAsSpelled(said, selection: selection) == nil, "\(said)")
+}
+
 // A number, a time or an amount is never offered or remembered as vocabulary; a name with a digit in it is.
 @Test func numbersAreNotVocabulary() async {
     for t in ["425", "4:25", "6pm", "6 PM", "3rd", "twenty-two", "$40", "10%", "1,200",

@@ -299,6 +299,13 @@ public struct Pipeline: Sendable {
             let text = ns.substring(from: m.range.length)
             return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(cased(text), label: "Replaced"))
         }
+        // #234: "change X to Y" with Y spelled after the word, spelled with "space", or with how to write it; before
+        // `spelledWord`, which would take only the last spelled word ("L E E" of "K A I space L E E").
+        let asSpelled = Self.changeAsSpelled(transcript, selection: selection)
+        mark("changeAsSpelled", asSpelled != nil)
+        if let text = asSpelled {
+            return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
+        }
         // #50: a trailing spelling ("… A J A Y") is a correction to that word; before #53, which would paste the letters.
         let spelled = Self.spelledWord(transcript, selection: selection)
         mark("spelledWord", spelled != nil)
