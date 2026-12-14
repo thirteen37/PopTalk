@@ -166,32 +166,6 @@ extension Pipeline {
     }
 }
 
-// #182 step 3: is a candidate phrase a command or dictation? A yes/no score on base E2B, per candidate.
-// Measured and not used: AUC 0.53 on the fit pairs (0.81 for the best of three other wordings, no recall at no false
-// yes), against `Commands.cue`'s. Only `PoptalkBench --span-pairs --score` calls it.
-extension Pipeline {
-    /// At or above this, a candidate is a command.
-    /// ponytail: not fitted. `PoptalkBench --span-pairs training/span_pairs.jsonl --score MODEL` prints the threshold
-    /// with no false yes on the invented pairs; set it from that before step 3b acts on a score.
-    public static let spanScoreThreshold = 0.0
-    /// ponytail: at most this many candidates are scored per dictation, to bound the added time.
-    static let maxSpanCandidates = 4
-
-    /// The tags the score is asked about: layout and cancel phrases the prepass left as words.
-    static func spanCandidates(_ heard: Heard) -> [Tag] {
-        Array(heard.tags.filter { !$0.executed && $0.range != nil && $0.kind != .correction }.prefix(maxSpanCandidates))
-    }
-
-    /// The question about the phrase at `span` of `text`, shown between « and ».
-    public static func spanCheck(text: String, span: Range<String.Index>) -> [ChatMessage] {
-        [ChatMessage(role: "system", content: "You check a dictation. A speaker can say a command to the dictation tool in the "
-            + "middle of the text, such as \"new line\", \"question mark\", \"quote\" or \"scratch that\", or can say the same "
-            + "words as part of the text itself. Answer yes or no."),
-         ChatMessage(role: "user", content: "<said>\(text[..<span.lowerBound])«\(text[span])»\(text[span.upperBound...])</said>\n"
-            + "Is the phrase between « and » a command to the dictation tool?")]
-    }
-}
-
 // #182 step 3: command or mention, from the words around the phrase. No model.
 extension Commands {
     public enum Cue: String, Sendable { case mention, command, unclear }
@@ -233,24 +207,8 @@ extension Commands {
     }
 }
 
-// #182 step 3: other wordings of the span question, for `PoptalkBench --span-pairs --wording`. Bench only.
 extension Command.Act {
-    /// What the command does, as the questions say it.
-    var effect: String {
-        switch self {
-        case .line: "start a new line"
-        case .paragraph: "start a new paragraph"
-        case .quoteOpen: "open a quotation"
-        case .quoteClose: "close a quotation"
-        case .parenOpen: "open a bracket"
-        case .parenClose: "close a bracket"
-        case .question: "put a \"?\""
-        case .exclamation: "put a \"!\""
-        case .period: "put a \".\""
-        case .cancel: "take back what they just said"
-        case .correction: "correct what they just said"
-        }
-    }
+    /// The text a layout command puts in.
     var mark: String {
         switch self {
         case .line: "\n"
@@ -263,32 +221,6 @@ extension Command.Act {
         case .exclamation: "! "
         case .period: ". "
         case .cancel, .correction: ""
-        }
-    }
-}
-
-extension Pipeline {
-    public static let spanWordings = ["purpose", "effect", "render"]
-
-    /// The span question in one of `spanWordings`, with the reply that means "command" and the one that means "dictation".
-    public static func spanQuestion(_ wording: String, text: String, span: Range<String.Index>, act: Command.Act)
-        -> (messages: [ChatMessage], yes: String, no: String) {
-        let phrase = text[span], before = text[..<span.lowerBound], after = text[span.upperBound...]
-        switch wording {
-        case "purpose":
-            return ([ChatMessage(role: "user", content: "<said>\(text)</said>\nIn this dictation, did the speaker say \"\(phrase)\" "
-                + "to \(act.effect), or as part of the sentence? Answer A (to \(act.effect)) or B (part of the sentence).")], "A", "B")
-        case "effect":
-            return ([ChatMessage(role: "user", content: "A dictation tool is typing what this speaker says.\n<said>\(before)«\(phrase)»\(after)</said>\n"
-                + "At «\(phrase)», does the speaker want the tool to \(act.effect) instead of typing the words \"\(phrase)\"? "
-                + "Answer yes or no.")], "yes", "no")
-        default:
-            let trim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:"))
-            let (head, tail) = (before.trimmingCharacters(in: trim), after.trimmingCharacters(in: trim))
-            let done = act == .cancel ? tail.prefix(1).uppercased() + tail.dropFirst()
-                : (head + act.mark + tail).trimmingCharacters(in: .whitespaces)
-            return ([ChatMessage(role: "user", content: "A speaker dictated this to a dictation tool:\n<said>\(text)</said>\n"
-                + "Which text does the speaker want typed?\nA: \(done)\nB: \(text)\nAnswer A or B.")], "A", "B")
         }
     }
 }
@@ -324,13 +256,9 @@ extension Pipeline {
     }
 }
 
-// #182 step 5, shadow: the selection as a target. Whether the words said over it are its new text or an instruction
-// about it, read without the edit model; the trace compares the reading with the model's action.
-public enum EditIntent: String, Sendable { case dictation, instruction, unclear }
-
+// #182 step 5 / #188: whether the words said over a selection read as an instruction about it, without the edit model.
 extension Pipeline {
-    // ponytail: a verb list and a word count, fitted on the bench's edit cases. The edit replay's targetShadow counts
-    // say how it holds on real edits; a wrong "dictation" would paste an instruction, so anything doubtful is not one.
+    // ponytail: a verb list, fitted on the bench's edit cases; a miss only lets an echoed instruction through.
     private static let instructionCue = try! NSRegularExpression(
         pattern: #"^(?:(?:please|can\s+you|could\s+you|would\s+you|just|now|and|no|okay|ok)[\s,]+)*"#
             + #"(?:fix|correct|change|make|replace|swap|rewrite|rephrase|reword|shorten|lengthen|expand|summari[sz]e|translate"#
@@ -342,14 +270,11 @@ extension Pipeline {
             + #"|\b(?:fix|correct|change|rewrite|shorten)\s+(?:it|this|that)\b"#,
         options: .caseInsensitive)
 
-    /// How an utterance over a selection reads (step 5): `.instruction` when it opens with an edit verb ("make this
-    /// …", "can you fix …"), names a change ("X should be Y", `changeParts`), spells a word, or ends in "please";
-    /// `.dictation` when it has none of those and four words or more; `.unclear` for anything shorter, which may be
-    /// a new title or a bare correction.
-    static func editIntent(_ utterance: String) -> EditIntent {
+    /// Whether an utterance over a selection reads as an instruction: it opens with an edit verb ("make this …",
+    /// "can you fix …"), names a change ("X should be Y", `changeParts`), spells a word, or ends in "please".
+    static func readsAsInstruction(_ utterance: String) -> Bool {
         let said = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        if changeParts(said) != nil
-            || instructionCue.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) != nil { return .instruction }
-        return SpeechMetrics.words(said).count >= 4 ? .dictation : .unclear
+        return changeParts(said) != nil
+            || instructionCue.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) != nil
     }
 }

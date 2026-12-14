@@ -817,60 +817,29 @@ if let i = args.firstIndex(of: "--command-count") {
     exit(0)
 }
 
-// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl [--misses] | --score MODEL [--spans adapter | --wording W] > scored.jsonl
-// Scores invented {id, text, phrase, command} rows with `Pipeline.spanCheck` on base E2B (or the adapter): each row
-// with its `score` to stdout; to stderr the AUC, the lowest threshold with no false yes, the recall there and ms per score.
+// #182 step 3: PoptalkBench --span-pairs training/span_pairs.jsonl [--misses]
+// `Commands.cue` on invented {id, text, phrase, command} rows, no model: a command is a "yes", `unclear` counted both
+// ways. --misses also prints each row the cue got wrong.
 if let path = opt("--span-pairs") {
-    struct Row: Codable { var id, text, phrase: String; var command: Bool; var score: Double? }
+    struct Row: Decodable { var id, text, phrase: String; var command: Bool }
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("can't read \(path)") }
-    // Without --score: the cue baseline (`Commands.cue`), no model. A command is a "yes"; `unclear` counted both ways.
-    guard let model = opt("--score") else {
-        var n: [String: Int] = [:]
-        for l in text.split(separator: "\n") {
-            guard let r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive),
-                  let c = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() }) else { fail("bad line in \(path)") }
-            let cue = Commands.cue(in: r.text, at: span, kind: c.kind)
-            n["\(r.command ? "command" : "mention") read as \(cue.rawValue)", default: 0] += 1
-            if args.contains("--misses"), (cue == .command) != r.command { print("\(r.id)\t\(r.command ? "command" : "mention")\t\(cue.rawValue)") }
-        }
-        func k(_ a: String, _ b: String) -> Int { n["\(a) read as \(b)"] ?? 0 }
-        func pr(_ name: String, tp: Int, fp: Int, fn: Int) {
-            print(String(format: "%@: precision %.2f (%d/%d), recall %.2f (%d/%d)", name, Double(tp) / Double(max(tp + fp, 1)), tp, tp + fp,
-                         Double(tp) / Double(max(tp + fn, 1)), tp, tp + fn))
-        }
-        for key in n.keys.sorted() { print("\(key)\t\(n[key]!)") }
-        pr("command cue only", tp: k("command", "command"), fp: k("mention", "command"), fn: k("command", "unclear") + k("command", "mention"))
-        pr("command or unclear", tp: k("command", "command") + k("command", "unclear"), fp: k("mention", "command") + k("mention", "unclear"),
-           fn: k("command", "mention"))
-        exit(0)
-    }
-    let score = opt("--spans") == "adapter" ? MLXProvider.yesNoScore : MLXProvider.baseYesNoScore
-    // --wording purpose|effect|render: another question (`Pipeline.spanQuestion`), base scorer only.
-    let wording = opt("--wording")
-    if let wording, !Pipeline.spanWordings.contains(wording) { fail("--wording takes one of: " + Pipeline.spanWordings.joined(separator: ", ")) }
-    var rows: [Row] = [], ms: [Double] = []
+    var n: [String: Int] = [:]
     for l in text.split(separator: "\n") {
-        guard var r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive) else { fail("bad line in \(path): \(l.prefix(60))") }
-        let start = Date()
-        if let wording {
-            guard let act = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() })?.act else { fail("not a table phrase: \(r.phrase)") }
-            let q = Pipeline.spanQuestion(wording, text: r.text, span: span, act: act)
-            r.score = try await MLXProvider.baseChoiceScore(model, q.messages, q.yes, q.no)
-        } else {
-            r.score = try await score(model, Pipeline.spanCheck(text: r.text, span: span))
-        }
-        if !rows.isEmpty { ms.append(Date().timeIntervalSince(start) * 1000) }  // the first one warms up
-        rows.append(r)
-        print(String(decoding: try JSONEncoder().encode(r), as: UTF8.self))
+        guard let r = try? JSONDecoder().decode(Row.self, from: Data(l.utf8)), let span = r.text.range(of: r.phrase, options: .caseInsensitive),
+              let c = Commands.table.first(where: { $0.phrase == r.phrase.lowercased() }) else { fail("bad line in \(path)") }
+        let cue = Commands.cue(in: r.text, at: span, kind: c.kind)
+        n["\(r.command ? "command" : "mention") read as \(cue.rawValue)", default: 0] += 1
+        if args.contains("--misses"), (cue == .command) != r.command { print("\(r.id)\t\(r.command ? "command" : "mention")\t\(cue.rawValue)") }
     }
-    let (yes, no) = (rows.filter(\.command).map { $0.score! }, rows.filter { !$0.command }.map { $0.score! })
-    let auc = yes.isEmpty || no.isEmpty ? 0 : Double(yes.reduce(0) { n, y in n + no.count { $0 < y } }) / Double(yes.count * no.count)
-    let top = no.max() ?? -.infinity
-    let threshold = yes.filter { $0 > top }.min()
-    ms.sort()
-    FileHandle.standardError.write(Data(String(format: "%d rows (%d commands), AUC %.3f; no false yes at %@: recall %.2f; %.0f ms per score, p90 %.0f\n",
-        rows.count, yes.count, auc, threshold.map { String(format: "%.2f", $0) } ?? "none", Double(yes.count { $0 > top }) / Double(max(yes.count, 1)),
-        ms.isEmpty ? 0 : ms.reduce(0, +) / Double(ms.count), ms.isEmpty ? 0 : ms[Int((Double(ms.count) * 0.9).rounded(.up)) - 1]).utf8))
+    func k(_ a: String, _ b: String) -> Int { n["\(a) read as \(b)"] ?? 0 }
+    func pr(_ name: String, tp: Int, fp: Int, fn: Int) {
+        print(String(format: "%@: precision %.2f (%d/%d), recall %.2f (%d/%d)", name, Double(tp) / Double(max(tp + fp, 1)), tp, tp + fp,
+                     Double(tp) / Double(max(tp + fn, 1)), tp, tp + fn))
+    }
+    for key in n.keys.sorted() { print("\(key)\t\(n[key]!)") }
+    pr("command cue only", tp: k("command", "command"), fp: k("mention", "command"), fn: k("command", "unclear") + k("command", "mention"))
+    pr("command or unclear", tp: k("command", "command") + k("command", "unclear"), fp: k("mention", "command") + k("mention", "unclear"),
+       fn: k("command", "mention"))
     exit(0)
 }
 
@@ -910,7 +879,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             case .error: ("error", "Error", "")
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
-                        fired: res.trace.filter { $0.fired || $0.name == "targetShadow" }.map { $0.name == "targetShadow" ? "targetShadow:" + ($0.note ?? "") : $0.name },
+                        fired: res.trace.filter(\.fired).map(\.name),
                         seconds: Date().timeIntervalSince(t))
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
@@ -1059,7 +1028,7 @@ if let i = args.firstIndex(of: "--replay") {
                         pickChanged: picked?.changed, pickSeconds: picked?.seconds, vadSkipped: vadSkipped,
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
-                        fired: res.trace.filter { $0.fired || $0.name == "cancelShadow" }.map { $0.name == "cancelShadow" ? "cancelShadow:" + ($0.note ?? "") : $0.name },
+                        fired: res.trace.filter(\.fired).map(\.name),
                         cues: res.trace.first { $0.name == "commandCue" }?.note, lexicon: feed == nil ? nil : res.lexicon)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }

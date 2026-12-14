@@ -287,7 +287,7 @@ In shadow, `Alignment` and the old per-repair search agreed on all 1,197 saved m
 On the invented pairs (`training/span_pairs.jsonl`, 44 rows, and 44 held out, run once), `Commands.cue`'s command verdict has precision 1.00 at recall 0.36 and 0.32.
 
 - The rules and the pairs have one author, so that is an upper bound.
-- A base-E2B yes/no score on the same pairs was near chance (AUC 0.53; the best of three other wordings 0.81, with no recall at no false yes). So nothing calls it at run time.
+- A base-E2B yes/no score on the same pairs was near chance (AUC 0.53; the best of three other wordings 0.81, with no recall at no false yes). So nothing calls it, and the scoring code is gone (#189).
 
 ### length off and the reply limit
 

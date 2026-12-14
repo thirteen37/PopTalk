@@ -283,12 +283,6 @@ public struct Pipeline: Sendable {
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
                 mark("fidelityProbe", rejectedBy == "fidelityProbe", seconds: fidelity?.seconds, note: score == nil ? "failed" : nil)
             }
-            // #182 step 4, shadow: what the model did with a cancel phrase the prepass left as words ("never mind").
-            let cancels = heard.tags.filter { $0.kind == .cancel && !$0.executed }.compactMap(\.range).map { transcript[$0].lowercased() }
-            if !cancels.isEmpty {
-                let dropped = !cancels.contains { cleaned.lowercased().contains($0) }
-                mark("cancelShadow", dropped, note: dropped ? "dropped" : "kept")
-            }
             let (text, run) = await layout(rejectedBy == nil ? cleaned : transcript, model: rejectedBy == nil)
             var res = result(.insert(fit(text), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
             res.rejectedBy = rejectedBy
@@ -359,9 +353,6 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .error("Didn't understand the model's reply"))
         }
         mark("editModel", true, seconds: Date().timeIntervalSince(called), note: edit.action.rawValue)
-        // #182 step 5, shadow: would the words have been read as new text for the selection without the model?
-        let intent = Self.editIntent(transcript)
-        mark("targetShadow", intent == .dictation, note: "\(intent.rawValue):\(edit.action.rawValue)")
         edit.text = Self.unescape(edit.text)  // #145: the selection went in escaped
 
         // A bare phrase over a selection replaces it; models sometimes pick insert anyway.
@@ -679,14 +670,14 @@ extension Pipeline {
     }
 
     /// #188: the reply is the instruction itself, word for word ("Remove roughly" over a passage), so the edit
-    /// wasn't done. Only for an utterance `editIntent` reads as an instruction whose first word (the edit verb, or
+    /// wasn't done. Only for an utterance that `readsAsInstruction` whose first word (the edit verb, or
     /// "please") the selection lacks and that names a word of 4+ letters the selection has: new text that opens
     /// with an edit verb names nothing there, and a re-dictation of the selection has its first word.
     /// ponytail: a word match; an echo reworded or with a word added passes. Score similarity if history shows those.
     static func echoesInstruction(_ reply: String, utterance: String, selection: String) -> Bool {
         let said = SpeechMetrics.words(utterance), shown = Set(SpeechMetrics.words(selection))
         guard SpeechMetrics.words(reply) == said, let first = said.first, !shown.contains(first),
-              editIntent(utterance) == .instruction else { return false }
+              readsAsInstruction(utterance) else { return false }
         return said.dropFirst().contains { $0.count > 3 && shown.contains($0) }
     }
 

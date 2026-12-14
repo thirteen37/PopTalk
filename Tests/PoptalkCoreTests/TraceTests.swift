@@ -55,7 +55,7 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
     let insert = await run("see you soon", reply: #"{"action":"insertAfter","text":" See you soon.","vocabulary":null,"remember":false}"#, selection: "Bye.")
     #expect(insert.outcome == .replaceSelection("See you soon.", label: "Replaced"))
     #expect(fired(insert) == ["editModel", "asksToInsert"])
-    #expect(insert.trace.map(\.name) == ["stripHesitations", "literally", "spelledWord", "replaceWith", "changeAsSaid", "changeBySound", "editModel", "targetShadow",
+    #expect(insert.trace.map(\.name) == ["stripHesitations", "literally", "spelledWord", "replaceWith", "changeAsSaid", "changeBySound", "editModel",
                                           "asksToInsert", "blankReplacement", "spliceChange", "keepsEveryX", "doublesSelection", "echoesInstruction", "bareReplace"])
     let change = await run("change Tuesday to Thursday", reply: #"{"action":"correct","text":"Thursday","vocabulary":null,"remember":false}"#,
                            selection: "Let's meet on Tuesday at the usual place.")

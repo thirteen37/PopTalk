@@ -310,7 +310,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `blankReplacement` | A blank replacement does nothing | |
 | `spliceChange` | Puts a "change X to Y" reply into the selection: every whole-word X replaced, the rest kept. A short reply that repeats the words next to X ("on Thursday", X's whole clause) goes in without them. A change that names no word there, or changes nothing, says so. A Y spelled out ("to K A F K A") goes in place of X as the word, cased as `spelledWord` cases it ("Kafka"), whatever the reply did. | #155, #176, #188, #222 |
 | `doublesSelection` | A reply that is the selection plus a near-copy of it does nothing | #163 |
-| `echoesInstruction` | A reply that is the instruction word for word ("Remove roughly" over a passage) does nothing. Only when `editIntent` reads an instruction, the selection lacks its first word and has another of 4+ letters, so new text that opens with an edit verb still goes in. | #188 |
+| `echoesInstruction` | A reply that is the instruction word for word ("Remove roughly" over a passage) does nothing. Only when `readsAsInstruction` holds for the utterance (it opens with an edit verb, names a change, spells a word or ends in "please"), the selection lacks its first word and has another of 4+ letters, so new text that opens with an edit verb still goes in. | #188 |
 | `bareReplace` | A bare correction (one or two words, or "it should be …") that the model answered as a `replace` made mostly of the utterance's own words: goes in place of the run that sounds like it, as `bareCorrection` does (0.95, 0.2 lead). With no such run, the model's replace stands. | #185 |
 | `insertDedupe` | An insert that repeats the selection has it removed | |
 
@@ -327,7 +327,7 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
 | The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
 | The edit rules | `literally`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe` |
-| Shadow records and tags | `commandCue`, `commandTags`, `cancelShadow`, `targetShadow` |
+| Records and tags | `commandCue`, `commandTags` |
 
 - `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text.
 - The opt-in history stores it per request (after a `bestOfPick` record when the pick ran).
@@ -352,31 +352,13 @@ The spoken commands and cues are one table, `Commands.table` (`Commands.swift`):
 | Unclear | Otherwise |
 
 - The trace's `commandCue` keeps the verdict per layout phrase said, and the replay prints a table of them.
-- `PoptalkBench --span-pairs FILE --misses` prints it on invented pairs.
-- Nothing calls a model yes/no score at run time; `PoptalkBench --span-pairs --score` still can.
+- `PoptalkBench --span-pairs FILE [--misses]` prints its precision and recall on invented pairs, and with `--misses` the rows it got wrong.
 
 ### Cancels left to the model
 
-"never mind", "forget that" and "forget it" stay words in the prepass, and the cleanup model decides, as before (#182 step 4, shadow). Said to the reader ("Never mind, I found it") they are the message, and code that took one for a command would delete a sentence.
+"never mind", "forget that" and "forget it" stay words in the prepass, and the cleanup model decides, as before (#182 step 4). Said to the reader ("Never mind, I found it") they are the message, and code that took one for a command would delete a sentence.
 
-Two records show how that goes on real use:
-
-- `commandCue` now has a verdict for cancel phrases too.
-- `cancelShadow` says whether the reply kept or dropped a cancel phrase the prepass left (`cancelShadow:kept` / `cancelShadow:dropped` in the replay's fired table).
-
-### The selection as a target
-
-Words said over a selection are either its new text or an instruction about it; today only the edit model tells them apart (#182 step 5, shadow). `Pipeline.editIntent` reads the utterance without the model:
-
-| Reading | When the utterance |
-| --- | --- |
-| `instruction` | Opens with an edit verb ("make this …", "can you fix …"), names a change ("X should be Y"), spells a word or ends in "please" |
-| `dictation` | Has none of those and four words or more |
-| `unclear` | Is shorter (a new title or a bare correction) |
-
-- After the edit model answers, the trace records `targetShadow` with the reading and the model's action (`dictation:replace`, `instruction:edit`, ...).
-- `scripts/replay.zsh --edits` counts each pair. Nothing acts on it yet.
-- Step 5b would send a `dictation` reading through the dictation stages instead of the edit model. So the count that matters is `dictation:` with any action but `replace`: an instruction that would be pasted over the selection.
+`commandCue` has a verdict for cancel phrases too.
 
 ## Tools
 
