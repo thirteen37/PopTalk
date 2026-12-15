@@ -35,14 +35,16 @@ jq -c 'select(.skipped | not)' $dir/all.jsonl > $dir/in.jsonl
 out() { jq -nc --arg id $1 --arg l $2 --arg o $3 --argjson r $4 --argjson s $5 --arg g "${6:-}" --arg f "${7:-}" \
   '{id: $id, label: $l, output: $o, reply: $r, seconds: $s, rejectedBy: (if $g == "" then null else $g end),
     repaired: ($f | split(",") | map(select(. != "")))}' }
-{ out 1 'Dictated (raw)' 'hello there' '"x"' 1 dropsCorrection; out 5 'Dictated (raw)' 'scratch that buy eggs' null 3 } > $dir/a.jsonl
-{ out 1 'Dictated (raw)' $'- Hello\n- there' '"x"' 2 dropsContent stripChatter,restoreMarks; out 5 Dictated 'Buy eggs.' '"x"' 4 '' openingCue,opener } > $dir/b.jsonl
+{ out 1 'Dictated (raw)' 'hello there' '"x"' 1 dropsCorrection; out 5 'Dictated (raw)' 'scratch that buy eggs' null 3
+  out 6 'Dictated (raw)' 'call me' '"Call Acme."' 1 swapsScreenTerm } > $dir/a.jsonl
+{ out 1 'Dictated (raw)' $'- Hello\n- there' '"x"' 2 dropsContent stripChatter,restoreMarks
+  out 5 Dictated 'Buy eggs.' '"x"' 4 '' openingCue,opener,restoreSpoken } > $dir/b.jsonl
 diff =(zsh ./replay.zsh counts --subset 'scratch that' $dir/in.jsonl $dir/a.jsonl $dir/b.jsonl | awk '{$1=$1; print}') - <<'EOF'
-config set n raw len content correct protect echo notext chatter marks cue opener timeout stray empty diff raw+ raw- mean p50 p90
-a.jsonl all 2 1 0 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 2 1 3
-a.jsonl subset 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 3 3 3
-b.jsonl all 2 1 0 1 0 0 0 0 1 1 1 1 0 1 0 2 0 1 3 2 4
-b.jsonl subset 1 0 0 0 0 0 0 0 0 0 1 1 0 0 0 1 0 1 4 4 4
+config set n raw len content correct protect echo notext swap chatter marks cue opener spoken timeout stray empty diff raw+ raw- mean p50 p90
+a.jsonl all 3 2 0 0 1 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1.67 1 3
+a.jsonl subset 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 3 3 3
+b.jsonl all 2 1 0 1 0 0 0 0 0 1 1 1 1 1 0 1 0 2 0 1 3 2 4
+b.jsonl subset 1 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 1 0 1 4 4 4
 EOF
 
 # The fidelity table (#75 step 2): only for outputs with probe scores; timeouts (no reply) don't count.
@@ -130,7 +132,7 @@ d.jsonl chat 1 0 0 0 0 0 0
 d.jsonl email 3 3 1 1 1 1200 3500
 d.jsonl prompt 1 0 0 0 0 0 0
 EOF
-[[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on, off, base or e4b" ]]
+[[ $(zsh ./replay.zsh --format maybe 2>&1) == "--format takes on, off, base, e4b or an adapter dir" ]]
 
 # --keep (#210): a new 0700 run folder per run, only the newest 3 kept.
 mkdir -p $dir/replays/20200101-00000{1,2,3,4}
