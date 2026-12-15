@@ -18,7 +18,10 @@ trap 'rm -rf -- $stage' EXIT
 cp -R $app $stage/
 ln -s /Applications $stage/Applications
 rm -f -- $dmg
-hdiutil create -volname PopTalk -srcfolder $stage -fs APFS -format UDZO -ov $dmg
+# Explicit size: hdiutil's own -srcfolder estimate ran out of room on the CI runner once the app passed ~450 MB.
+df -h $stage build | tail -n +2
+hdiutil create -volname PopTalk -srcfolder $stage -size $(( $(du -sm $stage | cut -f1) * 5 / 4 + 64 ))m \
+  -fs APFS -format UDZO -ov $dmg
 [[ -n $identity ]] && codesign --force --sign "$identity" --timestamp $dmg
 
 if [[ -n ${NOTARY_KEY_ID:-} && -n ${NOTARY_ISSUER_ID:-} && -n ${NOTARY_KEY:-} ]]; then
