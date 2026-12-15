@@ -84,11 +84,11 @@ private func tempDir(_ files: [String: String]) -> URL {
     #expect(ModelSettings.selection(d).cleanupModel == ModelSettings.fineTune)
 }
 
-// Fine-tunes no longer bundled (v2-v4 until #101, v6 until #123) move to the default, every launch; other ids, base E2B and a local
-// adapter folder included, stay.
+// Fine-tunes no longer bundled (v2-v4 until #101, v6 until #123, v7 and v8 until 0.4.0) move to the default, every launch; other
+// ids, base E2B and a local adapter folder included, stay.
 @Test func migrationMapsOldFineTunesToDefault() {
     for old in ["adapters/gemma-4-e2b-poptalk-v2", "adapters/gemma-4-e2b-poptalk-v3", "adapters/gemma-4-e2b-poptalk-v4",
-                "adapters/gemma-4-e2b-poptalk-v6"] {
+                "adapters/gemma-4-e2b-poptalk-v6", "adapters/gemma-4-e2b-poptalk-v7", "adapters/gemma-4-e2b-poptalk-v8"] {
         let d = suite(["mlxCleanupModel": old, "mlxEditModel": old])
         ModelSettings.migrate(d)
         ModelSettings.migrate(d)

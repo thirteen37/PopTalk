@@ -3,8 +3,8 @@ import Foundation
 /// Which MLX models the app uses (in-process MLX is the only language-model provider, #204), in UserDefaults.
 public enum ModelSettings {
     public static let e2b = "mlx-community/gemma-4-e2b-it-4bit"
-    /// The E2B v10 fine-tune (#219: v9's rows plus passage-edit pairs, 22 layers; v9 from #216, v8 from #186 and v7
-    /// from #123, still bundled), the default for dictation and edits: a LoRA adapter applied unfused on `e2b` at load,
+    /// The E2B v10 fine-tune (#219: v9's rows plus passage-edit pairs, 22 layers; v9 from #216 still bundled, v8 from
+    /// #186 and v7 from #123 dropped after 0.4.0), the default for dictation and edits: a LoRA adapter applied unfused on `e2b` at load,
     /// trained on `Prompts.dictationSystem` / `editSystem`. Relative: see `adapter(_:roots:)`.
     public static let fineTune = "adapters/gemma-4-e2b-poptalk-v10"
     public static let e4b = "mlx-community/gemma-4-e4b-it-4bit"
@@ -13,8 +13,8 @@ public enum ModelSettings {
     /// The format fine-tune (#170), the default format model: a LoRA adapter on `e2b` shaped like `fineTune`'s, swapped
     /// in for the cleanup model's own adapter for each format call (`MLXProvider.formatComplete(adapter:)`).
     public static let formatFineTune = "adapters/gemma-4-e2b-poptalk-format2"
-    /// format1 (16 layers, v7's and v8's shape), saved by the picker before format2: read as `formatFineTune`, since
-    /// v9's and v10's 22 layers can't take it.
+    /// format1 (16 layers, v7's and v8's shape; no longer bundled), saved by the picker before format2: read as
+    /// `formatFineTune`, since v9's and v10's 22 layers can't take it.
     static let oldFormatFineTune = "adapters/gemma-4-e2b-poptalk-format1"
 
     /// `e2b` or `e4b` for that model at any MLX quant (`-4bit`, `-8bit`, `-bf16`, and the QAT builds
@@ -69,8 +69,8 @@ public enum ModelSettings {
 
     /// Set once E4B saved as #101's default has moved to the fine-tune, so an E4B picked later stays.
     static let movedToFineTune = "mlxMovedToFineTuneV6"
-    /// Fine-tunes no longer bundled (v2-v4 until #101, v6 until #123): they fall back to the default.
-    static let oldFineTunes = ["v2", "v3", "v4", "v6"].map { "adapters/gemma-4-e2b-poptalk-\($0)" }
+    /// Fine-tunes no longer bundled (v2-v4 until #101, v6 until #123, v7 and v8 until 0.4.0): they fall back to the default.
+    static let oldFineTunes = ["v2", "v3", "v4", "v6", "v7", "v8"].map { "adapters/gemma-4-e2b-poptalk-\($0)" }
 
     /// #204: MLX is the only provider; the LM Studio and Apple settings (`removedKeys`) go, so a saved LM Studio or
     /// Apple provider runs the saved or default MLX models. #103: the fine-tune is the default again; old bundled fine-tunes fall back to it, and E4B (#101's default)

@@ -350,7 +350,7 @@ A PopTalk fine-tune of Gemma 4 E2B cleans up dictations and runs edits, in-proce
 
 | Option | Notes |
 | --- | --- |
-| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v10`, applied unfused on the base, for both of PopTalk's jobs. v10 (#219) is v9's data plus edits inside longer passages (a word that isn't in the selection, cutting a phrase, a loose sound-alike), the average of three training runs; it gets more edits right than v9 (77 vs 73 of 83) and ties on dictation. v9 (#216) put LoRA on 22 layers instead of 16 and fixed more dictations than v8. v9, v8 (#186) and v7 are still bundled as custom model ids (`adapters/gemma-4-e2b-poptalk-v9`, `-v8`, `-v7`) |
+| E2B fine-tune (default) | A LoRA adapter, `adapters/gemma-4-e2b-poptalk-v10`, applied unfused on the base, for both of PopTalk's jobs. v10 (#219) is v9's data plus edits inside longer passages (a word that isn't in the selection, cutting a phrase, a loose sound-alike), the average of three training runs; it gets more edits right than v9 (77 vs 73 of 83) and ties on dictation. v9 (#216) put LoRA on 22 layers instead of 16 and fixed more dictations than v8. v9 is still bundled as a custom model id (`adapters/gemma-4-e2b-poptalk-v9`); v8 (#186) and v7 are no longer bundled, and a saved one falls back to v10 |
 | Base Gemma 4 E4B | With prompts tuned for it |
 | A custom model id | A local LoRA adapter folder (as `training/` makes), applied on its base at load |
 
