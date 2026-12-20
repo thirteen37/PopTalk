@@ -65,7 +65,7 @@ Hold Command (either one) at any point in a hold, even before ⌥, to replace th
 
 ### Edit the last insert
 
-Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back. Hold Command too to replace it with a fresh take instead ([Say it again](#say-it-again-with-command)).
+Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back, and that text becomes the last insert again, so another tap, then hold edits it anew (#236). Hold Command too to replace it with a fresh take instead ([Say it again](#say-it-again-with-command)).
 
 It needs the insert untouched: its field focused with the same text and not a password field, or, in a terminal, nothing typed since. Otherwise the overlay says "Nothing to edit" and nothing is inserted.
 

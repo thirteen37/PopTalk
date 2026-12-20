@@ -535,7 +535,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
         let focused = cleanup == nil ? TextIO.focusedElement() : nil
         let corrects = focused.flatMap { lastInsert?.corrected(by: request.selection, in: $0) }
-        // The previous take, or one undone since (#95): an undo clears lastInsert. Never both.
+        // The previous take, or one undone since (#95): an undo clears lastInsert, or (an edit's, #236) puts the
+        // pre-edit insert back there and leaves undone nil. Never both.
         let repeats = focused.flatMap { f in (lastInsert ?? undone)?.redictated(raw: raw, selection: request.selection, in: f) }
         let earlier = repeats != nil ? (lastInsert ?? undone)?.rawTranscript : nil
         undone = nil
@@ -665,7 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
         lastInsert = now
         let undo: (() async -> Bool)? = undoable(now) ? { [weak self] in
-            await self?.undo(now, previous: last.prefix + last.text, id: id) ?? false
+            await self?.undo(now, previous: last.prefix + last.text, id: id, restore: last) ?? false
         } : nil
         return showOutcome(result, label: label, heard: transcript, text: edited, before: core, edit: true, undo: undo, id: id)
     }
@@ -779,7 +780,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// replaced, "" for a dictation). ⌘Z, except in a terminal (#79): `replaceLast`, and in an `AXUndo` app (#93): `takeBack`; either returns false
     /// (having said so, nothing changed) once that isn't safe. Every undo goes through here.
     /// `unlearn`: the screen and learned terms the dictation wrote (`written`), forgotten with it (#130).
-    private func undo(_ inserted: LastInsert<AXUIElement>?, previous: String = "", id: UUID, unlearn: [String] = []) async -> Bool {
+    /// `restore`: an edit's pre-edit insert (#236), the last insert again once undone, so a tap-then-hold can edit it anew.
+    private func undo(_ inserted: LastInsert<AXUIElement>?, previous: String = "", id: UUID, unlearn: [String] = [],
+                      restore: LastInsert<AXUIElement>? = nil) async -> Bool {
+        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())  // before the undo's own keystrokes, as in editInsert
         let path = inserted?.terminal != nil ? "terminal backspaces" : inserted?.axUndo != nil ? "AX takeBack" : "⌘Z"
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-"
         Timing.log.info("undo: \(path, privacy: .public), app \(app, privacy: .public)")
@@ -793,6 +797,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastInsert = nil
         undone = inserted
         undone?.deletedAt = Date()
+        if let r = restore, let field = TextIO.focusedElement() ?? inserted?.target {
+            var back = LastInsert(target: field, text: r.text, requestID: r.requestID, prefix: r.prefix,
+                                  terminal: terminal, axUndo: axUndo, rawTranscript: r.rawTranscript)
+            back.written = r.written
+            if terminal == nil {
+                // ⌘Z isn't waited on like a paste: give the app up to 300 ms to show the pre-edit text.
+                var value = TextIO.value(of: field), waits = 0
+                while value != nil, value == inserted?.fieldValue, waits < 15 {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    (value, waits) = (TextIO.value(of: field), waits + 1)
+                }
+                back.fieldValue = value
+            }
+            (lastInsert, undone) = (back, nil)  // its own take again, so a redictation matches that, not the edit
+        }
         Timing.log.info("undo: forgot \(self.learned.forget(unlearn)) learned terms")
         stats.update { $0.undone(id) }
         history.append(HistoryEvent(.undo, id: id))
