@@ -1271,7 +1271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let meter = MicMeter()
             let view = SetupView(status: status, meter: meter, retry: { [weak self] in self?.loadTranscriber(); self?.prepareModels() },
                                  close: { [weak self] in self?.setupWindow?.close() })
-            let w = SetupWindow(contentViewController: NSHostingController(rootView: view))
+            let w = SetupWindow(contentViewController: NSHostingController(rootView: view.tint(Brand.accentColor)))
             w.title = "PopTalk Setup"
             w.styleMask.remove(.resizable)
             w.isReleasedWhenClosed = false
@@ -1301,7 +1301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }
-                let host = NSHostingController(rootView: view)
+                let host = NSHostingController(rootView: view.tint(Brand.accentColor))
                 host.sizingOptions = .preferredContentSize  // window tracks the content's fitting size
                 let item = NSTabViewItem(viewController: host)
                 item.label = t.title
