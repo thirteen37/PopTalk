@@ -174,12 +174,14 @@ struct SettingsView: View {
                     "AppleFnUsageType" as CFString, "com.apple.HIToolbox" as CFString) as? Int) {
                     Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                 }
-                Text("""
-                    Hold \(triggerKey.name) to talk. With text selected, what you say edits the selection. Tap to accept \
-                    an offer, double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold \(triggerKey.shiftName) \
-                    too for a raw dictation, or \(triggerKey.commandName) to say it again: what you say replaces the \
-                    selection or that insert.
-                    """)
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {  // #251: one per line
+                    ForEach(TriggerGesture.allCases, id: \.self) { g in
+                        GridRow {
+                            Text(triggerKey.keys(g))
+                            Text(triggerKey.does(g)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             Section("Microphone") {
                 Picker("Input", selection: $inputDeviceUID) {

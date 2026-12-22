@@ -96,3 +96,34 @@ public enum TriggerKey: String, CaseIterable, Sendable {
         }
     }
 }
+
+/// The trigger key's gestures, in Settings → General's list (#251); Setup's practice steps start from the same keys.
+public enum TriggerGesture: CaseIterable, Sendable { case hold, tapThenHold, doubleTap, tap, raw, resay, handsFree }
+
+extension TriggerKey {
+    /// What to press, as an action: "Double-tap right ⌥".
+    public func keys(_ g: TriggerGesture) -> String {
+        switch g {
+        case .hold: "Hold \(name)"
+        case .tapThenHold: "Tap \(name), then hold"
+        case .doubleTap: "Double-tap \(name)"
+        case .tap: "Tap \(name)"
+        case .raw: "Hold \(shiftName) too"
+        case .resay: "Hold \(commandName) too"
+        case .handsFree: "Hold \(name), press Space"
+        }
+    }
+
+    /// What it does.
+    public func does(_ g: TriggerGesture) -> String {
+        switch g {
+        case .hold: "Dictate; with text selected, edit it"
+        case .tapThenHold: "Edit what was just inserted"
+        case .doubleTap: "Undo"
+        case .tap: "Accept an offer, or cancel a recording"
+        case .raw: "Insert exactly as heard"
+        case .resay: "Say it again, replacing the selection or last insert"
+        case .handsFree: "Hands-free: tap \(name) to finish, Esc to cancel"
+        }
+    }
+}

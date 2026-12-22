@@ -64,3 +64,12 @@ private let lAlt: UInt64 = 0x20, rAlt: UInt64 = 0x40
     #expect(TriggerKey.fnWarning(usage: 1)?.contains("input source") == true)
     #expect(TriggerKey.fnWarning(usage: nil) != nil)  // never set: the system default acts
 }
+
+// Settings → General's gesture list and Setup's practice steps name the chosen key (#251).
+@Test func triggerGesturesNameTheKey() {
+    let fn = TriggerKey.fn
+    for g in TriggerGesture.allCases where ![.raw, .resay].contains(g) { #expect(fn.keys(g).contains("Fn")) }
+    #expect(TriggerKey.rightShift.keys(.raw) == "Hold left ⇧ too")
+    #expect(TriggerKey.rightCommand.keys(.resay) == "Hold left ⌘ too")
+    #expect(TriggerKey.leftOption.does(.handsFree).contains("tap left ⌥ to finish"))
+}
