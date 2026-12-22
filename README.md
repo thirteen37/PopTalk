@@ -36,7 +36,7 @@ These are 50 invented dictations, most of them using screen context or vocabular
 
 1. Download the DMG from [GitHub Releases](https://github.com/thirteen37/Poptalk/releases). It's notarized by Apple.
 2. Open it and drag PopTalk to Applications, then launch it from there.
-3. Grant Microphone, Accessibility (to read and insert text) and Screen Recording (only used for the OCR fallback). The menu-bar icon shows what's missing.
+3. A setup window walks you through the rest: grant Microphone, Accessibility (to read and insert text) and Screen Recording (only used for the OCR fallback), watch the models download, check your microphone's level, and try each gesture in a practice field, which ticks them off as you go. Skip it if you like; it's in the menu bar as "Setup…". The menu-bar icon shows any permission still missing.
 
 Models download on first use. The default language model's base, Gemma 4 E2B, is about 3.3 GB; PopTalk strips it to a 2.5 GB text-only copy in `~/Library/Application Support/Poptalk/models` and deletes the download. A model already in your Hugging Face cache is copied from there instead.
 
