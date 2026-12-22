@@ -67,6 +67,7 @@ extension SettingsTab {
         case .models: "cpu"
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
+        case .rewrites: "wand.and.stars"
         case .stats: "chart.bar"
         case .sync: "icloud"
         case .advanced: "slider.horizontal.3"
@@ -76,8 +77,8 @@ extension SettingsTab {
 
 /// One Settings tab; `AppDelegate` hosts one per toolbar tab.
 struct SettingsView: View {
-    /// All 9 toolbar tabs show from 565 (8 at 560, #202; 8 tabs from 510, #168); the rest is margin.
-    static let width: CGFloat = 580
+    /// All 10 toolbar tabs show from 625 (9 at 620, #252; 9 tabs from 565, #202; 8 from 510, #168); the rest is margin.
+    static let width: CGFloat = 640
     /// Content height cap for the form tabs: plus title bar and toolbar, fits a 1280×800 screen.
     static let maxHeight: CGFloat = 600
     let tab: SettingsTab
@@ -138,6 +139,7 @@ struct SettingsView: View {
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
+            case .rewrites: RewritesView()
             case .stats:
                 ScrollView {
                     StatsView(stats: usage ?? stats.value, saved: terms.map(\.text)) { stats.update { $0.reset(at: Date()) }; usage = stats.value }
@@ -185,7 +187,6 @@ struct SettingsView: View {
                     ForEach(devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
                 }
             }
-            RewritesSection()  // #240
             Section {
                 Toggle("Live cleanup preview", isOn: $liveCleanup)
                 Text("Shows the cleanup or edit while you talk, so release can insert it at once.")

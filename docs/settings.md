@@ -8,7 +8,6 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | --- | --- | --- |
 | Trigger key | Right ⌥ | The key every gesture runs from ([the hotkey](how-it-works.md#the-hotkey)): right ⌥, left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe. With right ⇧, raw is left ⇧; with right ⌘, say it again is left ⌘. With Fn it warns while System Settings › Keyboard › "Press 🌐 key to" isn't Do Nothing, since each tap would also run that. |
 | Input device | System default | The microphone PopTalk records from. Also in the menu bar's Input submenu. A chosen mic that isn't connected falls back to the system default. |
-| Rewrites | 5 instructions | "Edit Rewrites…": the saved instructions the menu bar's Rewrite Selection runs ([rewrites](how-it-works.md#saved-rewrites)). Edit one in place, drag to reorder, delete, add, or restore the defaults: "Make it more formal", "Make it shorter", "Turn into bullet points", "Fix grammar and spelling", "Translate to English". Stored on this Mac only, not synced. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
 | Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
 | Lower other audio while recording | Off | Turns the system output volume down to a quarter while you talk (after the longest tap, so taps leave it alone) and back when the recording stops, unless you changed it meanwhile ([lowering other audio](how-it-works.md#lowering-other-audio)). Lowers, doesn't pause, and lowers a call too. |
@@ -88,13 +87,17 @@ Two panes, Terms and Snippets. Terms are your saved terms. Add, edit (double-cli
 - Below, "Learned from screen" lists [remembered screen terms](matching-terms.md#learned-screen-terms), up to 200, newest first: move one to your vocabulary, delete it, or forget all.
 - Snippets, the tab's second pane: [spoken shortcuts](how-it-works.md#snippets). Each has a trigger and a text (several lines allowed); add, edit (double-click or the pencil) or delete them. An empty trigger, or one another snippet has (ignoring case and punctuation), shows a warning and can't be saved. Stored in `snippets.json` next to `vocabulary.json`, on this Mac only.
 
+## Rewrites
+
+The saved instructions the menu bar's Rewrite Selection runs ([rewrites](how-it-works.md#saved-rewrites)), five to start: "Make it more formal", "Make it shorter", "Turn into bullet points", "Fix grammar and spelling", "Translate to English". Edit one in place, drag to reorder, delete, add, or restore the defaults. Saved as you type. Stored on this Mac only, not synced. The menu bar's "Edit Rewrites…" opens this tab (#252).
+
 ## Stats
 
 How PopTalk has been doing on this Mac, as counts only (#202). Counted whether or not usage history is on; on first launch of the version that added it, it starts from this Mac's history, if any.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/settings-stats-dark.png">
-  <img src="images/settings-stats-light.png" width="580" alt="The Stats tab, with sample numbers: five figures across the top, a bar chart of words a day, and Corrections and Vocabulary side by side.">
+  <img src="images/settings-stats-light.png" width="640" alt="The Stats tab, with sample numbers: five figures across the top, a bar chart of words a day, and Corrections and Vocabulary side by side.">
 </picture>
 
 | Figure | What it counts |
@@ -136,7 +139,7 @@ Not settings, but in the same place:
 | Don't Read the Screen in ‹app› | Turns the screen sources off for the frontmost app ([Apps](#apps)). |
 | Paste Last Result (⌃⌘V) | Pastes the last result again where the cursor is, through the same paste as a dictation, which puts your clipboard back after. ⌃⌘V works from any app. |
 | Input | The connected microphones, the one recording checked; the same setting as General → Input device. "No sound from ‹mic›" points here ([mic problems](how-it-works.md#mic-problems)). |
-| Rewrite Selection | Runs a saved instruction on the selection in the app the menu opened over, as if you'd held right ⌥ over it and said it ([rewrites](how-it-works.md#saved-rewrites)). "Edit Rewrites…" opens Settings → General. |
+| Rewrite Selection | Runs a saved instruction on the selection in the app the menu opened over, as if you'd held right ⌥ over it and said it ([rewrites](how-it-works.md#saved-rewrites)). "Edit Rewrites…" opens Settings → Rewrites. |
 | Recent | The last 10 results, dictations and edits, newest first. Clicking one copies it, marked so clipboard managers don't record it. Kept in memory only, with history on or off, and cleared when PopTalk quits. Results that went into a password field or manager, or while secure input was on, are left out. |
 
 ## For A/B runs
