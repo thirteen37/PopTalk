@@ -218,3 +218,114 @@ private func run(_ events: [Event], _ gesture: HotkeyGesture = HotkeyGesture()) 
     #expect(g.release(at: t0 + 5) == .editHold)
     #expect(g.commanded)
 }
+
+// #238: hands-free. Space while the key is down locks recording on; releasing keeps it going; the next press of the
+// key, a tap or a hold, finishes at its release. Esc (`unlock`) cancels.
+@Test func spaceLocksAndTheNextPressFinishes() {
+    var g = HotkeyGesture()
+    g.press(at: t0)
+    let (lock, again) = (g.space(), g.space())
+    #expect(lock && !again && g.locked)
+    #expect(g.release(at: t0 + 2) == .handsFree)
+    #expect(g.locked)
+    let afterTap = g.press(at: t0 + 60)  // never an edit's second press
+    #expect(!afterTap)
+    #expect(g.release(at: t0 + 60.1) == .finish)
+    #expect(!g.locked)
+    var h = HotkeyGesture()  // a hold finishes too
+    h.press(at: t0); h.space(); _ = h.release(at: t0 + 1)
+    h.press(at: t0 + 5)
+    #expect(h.release(at: t0 + 7) == .finish)
+}
+
+@Test func spaceInTheTapWindowStillLocks() {
+    var g = HotkeyGesture()
+    g.press(at: t0)
+    g.space()
+    #expect(g.release(at: t0 + 0.1) == .handsFree)  // a tap's length, not a tap
+}
+
+@Test func spaceLocksATapThenHold() {
+    var g = HotkeyGesture()
+    g.press(at: t0)
+    #expect(g.release(at: t0 + 0.1) == .tap)
+    let edit = g.press(at: t0 + 0.3)
+    g.space()
+    let held = g.release(at: t0 + 2)
+    #expect(edit && held == .handsFree)
+    g.press(at: t0 + 10)
+    #expect(g.release(at: t0 + 10.1) == .finish)
+}
+
+@Test func otherKeysDontCancelWhileLocked() {
+    var g = HotkeyGesture()
+    g.press(at: t0)
+    g.space()
+    let held = g.otherKey()
+    #expect(g.release(at: t0 + 1) == .handsFree)
+    let up = g.otherKey()
+    g.press(at: t0 + 5)
+    let finishing = g.otherKey()
+    #expect(!held && !up && !finishing)
+    #expect(g.release(at: t0 + 5.1) == .finish)
+}
+
+@Test func unlockCancelsHandsFree() {
+    var g = HotkeyGesture()
+    let idle = g.unlock()
+    g.press(at: t0); g.space(); _ = g.release(at: t0 + 1)
+    let (first, again) = (g.unlock(), g.unlock())
+    #expect(!idle && first && !again && !g.locked)
+    g.press(at: t0 + 5)  // a plain tap again
+    #expect(g.release(at: t0 + 5.1) == .tap)
+    // Esc while holding the key to finish: that press does nothing.
+    var h = HotkeyGesture()
+    h.press(at: t0); h.space(); _ = h.release(at: t0 + 1)
+    h.press(at: t0 + 5)
+    let esc = h.unlock()
+    #expect(esc)
+    #expect(h.release(at: t0 + 5.1) == nil)
+}
+
+// The Space is kept from the app while the key is down (a lock, or held while locked); once a hold is cancelled, or
+// with the key up, Space is just another key.
+@Test func grabsSpaceOnlyWithTheKeyDown() {
+    var g = HotkeyGesture()
+    #expect(!g.grabsSpace)
+    g.press(at: t0)
+    #expect(g.grabsSpace)
+    g.space()
+    #expect(g.grabsSpace)
+    _ = g.release(at: t0 + 1)
+    #expect(!g.grabsSpace && g.locked)
+    g.press(at: t0 + 5)
+    #expect(g.grabsSpace)
+    var h = HotkeyGesture()
+    h.press(at: t0)
+    _ = h.otherKey()  // ⌥E: cancelled
+    let space = h.space()
+    #expect(!h.grabsSpace && !space)
+    #expect(h.release(at: t0 + 1) == nil)
+}
+
+@Test func shiftAndCommandLastUntilTheFinish() {
+    var g = HotkeyGesture()
+    g.press(at: t0)
+    g.modifiers(shift: true)
+    g.space()
+    _ = g.release(at: t0 + 1)
+    g.press(at: t0 + 5)
+    g.modifiers(command: true)  // during the finishing press
+    #expect(g.release(at: t0 + 5.1) == .finish)
+    #expect(g.shifted && g.commanded)
+}
+
+@Test func finishingTapStartsNoDoubleTap() {
+    var g = HotkeyGesture()
+    g.press(at: t0); g.space(); _ = g.release(at: t0 + 1)
+    g.press(at: t0 + 5)
+    _ = g.release(at: t0 + 5.1)
+    let second = g.press(at: t0 + 5.3)
+    let tap = g.release(at: t0 + 5.4)
+    #expect(!second && tap == .tap)
+}

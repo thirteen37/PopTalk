@@ -40,6 +40,10 @@ public enum LivePreview {
         target && !commanded && (always || uses < rawHintLimit)
     }
 
+    /// Seconds between live previews of a recording `seconds` long (#238): each re-transcribes all of it, so a long
+    /// hands-free one previews less often (2 s at 2 minutes, 10 s at 10), keeping the total work linear.
+    public static func interval(seconds: Double) -> Double { max(0.5, seconds / 60) }
+
     /// Edits preview only from this many words: shorter ones ("make this", "translate") are mostly unfinished and
     /// plan the wrong action, while short complete ones ("make it formal", "fix the typo") have three.
     public static let minEditWords = 3

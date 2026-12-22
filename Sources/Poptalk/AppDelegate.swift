@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onCommand = { [weak self] in self?.commanded() }
+        hotkey.onLock = { [weak self] in self?.lockedOn() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
@@ -262,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var editLast = false
     private var editTarget: LastInsert<AXUIElement>?
     static let nothingToEdit = "Nothing to edit"
+    /// Hands-free (#238): the warning and the stop at `GestureTiming.handsFreeLimit`.
+    private var handsFreeTimers: [DispatchWorkItem] = []
 
     /// Sets the marker at once; clears it a run-loop turn later, so release's recording → busy handoff
     /// (two synchronous assignments) never leaves it briefly absent.
@@ -323,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           uses: UserDefaults.standard.integer(forKey: LivePreview.rawHintKey),
                                                           degraded: { if case .raw = mode { true } else { false } }(),
                                                           always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey)))
+            if hotkey.locked { overlay.showHandsFree() }  // Space came within the tap threshold (#238)
             // #244: with the HUD, past the tap threshold (taps stay silent); after capture and the HUD, as it takes main ~20 ms
             Sounds.play(.start)
             // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
@@ -347,6 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func cancelled() {
+        endHandsFree()
         guard recording else { return }
         recording = false
         _ = recorder.stop()
@@ -392,7 +397,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Space during the hold (#238): recording stays on after the release, until a press of the key finishes it
+    /// (`released`), Esc cancels it, or `GestureTiming.handsFreeLimit` passes (finished, with a warning before).
+    private func lockedOn() {
+        guard recording else { hotkey.unlock(); return }  // busy, or nothing to record: the Space is just dropped
+        Timing.log.info("hotkey: hands-free")
+        if contextTask != nil { overlay.showHandsFree(); Sounds.play(.start) }  // else the delayed start shows it
+        let limit = GestureTiming.handsFreeLimit, warning = GestureTiming.handsFreeWarning
+        let warn = DispatchWorkItem { [weak self] in
+            self?.overlay.showHandsFree("Hands-free · stops in \(Int(warning)) s"); Sounds.play(.start)
+        }
+        let stop = DispatchWorkItem { [weak self] in self?.released() }
+        handsFreeTimers = [warn, stop]
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit - warning, execute: warn)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: stop)
+    }
+
+    private func endHandsFree() {
+        hotkey.unlock()
+        handsFreeTimers.forEach { $0.cancel() }
+        handsFreeTimers = []
+    }
+
     private func released() {
+        endHandsFree()
         guard recording else { return }
         // Released right at `GestureTiming.tap`, before the delayed start ran: run it now and stop the scheduled copy. It may
         // stop the recording itself (nothing to edit, #110).
@@ -864,10 +892,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let (ctx, sel, prefill) = (contextTask, selectionTask, prefillTask)
         previewTask = Task {
             var fixed: LiveInput?
+            var heard = 0.0  // seconds, at the last tick
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .seconds(LivePreview.interval(seconds: heard)))  // #238: less often when long
                 let tick = ContinuousClock.now
                 let samples = recorder.snapshot()
+                heard = Double(samples.count) / 16_000
                 guard !Task.isCancelled, AudioGate.hasSpeech(samples) else { continue }
                 // After the hold's prefill, so speculative runs start from its entry (#139).
                 if live, fixed == nil, let ctx { await prefill?.value; fixed = await liveInput(ctx, sel) }
