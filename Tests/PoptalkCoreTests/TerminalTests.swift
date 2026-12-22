@@ -107,3 +107,39 @@ private let t0 = Date(timeIntervalSince1970: 1000)
     #expect(edit("cafe", "cafe\u{301}") == ["1", "e\u{301}"])  // a combining accent joins the last letter
     #expect(edit("caf\u{E9}", "cafe\u{301}") == ["1", "e\u{301}"])  // canonically equal, different bytes
 }
+
+@Test func selectionCountsOnlyOnTheCursorRow() {
+    let row = "~/src % git commit -m 'fix the bug'"
+    #expect(Terminal.afterSelection("bug", in: row, at: nil) == "'")  // the typed text from the selection to the cursor
+    #expect(Terminal.afterSelection("bug", in: row, at: 31) == "'")  // AX's offset agrees
+    #expect(Terminal.afterSelection("'fix the bug'", in: row + "\n", at: nil) == "")  // the row's own line break
+    #expect(Terminal.afterSelection("bug", in: row, at: 4) == nil)  // same text, but AX put the highlight elsewhere
+    #expect(Terminal.afterSelection("status", in: row, at: nil) == nil)  // scrollback: not on the row
+    #expect(Terminal.afterSelection("t", in: row, at: nil) == nil)  // more than once: which one?
+    #expect(Terminal.afterSelection("aa", in: "% aaa", at: nil) == nil)  // overlapping counts twice
+    #expect(Terminal.afterSelection("bug'\n$ ls", in: row, at: nil) == nil)  // spans lines
+    #expect(Terminal.afterSelection("", in: row, at: nil) == nil)
+    // The cursor sits at the end of the typed text: before a right prompt or a TUI's border, past one typed space.
+    #expect(Terminal.afterSelection("git", in: "% git status         main ✓", at: nil) == " status")
+    #expect(Terminal.afterSelection("git", in: "│ > git status      │", at: nil) == " status")
+    #expect(Terminal.afterSelection("git", in: "% git status ", at: nil) == " status ")
+}
+
+@Test func lineEditTouchesOnlyTheChangedSpan() {
+    func keys(_ old: String, after: String, _ new: String) -> [String] {
+        guard let e = Terminal.lineEdit(from: old, after: after, to: new) else { return ["nil"] }
+        return ["\(e.left)", "\(e.backspaces)", e.paste, "\(e.after)"]
+    }
+    #expect(keys("bug", after: "'", "issue") == ["1", "3", "issue", "1"])  // ← past the quote, ⌫ 3, paste, → 1
+    #expect(keys("the bug", after: "", "the issue") == ["0", "3", "issue", "0"])  // common prefix kept
+    #expect(keys("main branch", after: " -v", "dev branch") == ["10", "4", "dev", "3"])  // common suffix kept
+    #expect(keys("colour", after: "", "color") == ["1", "1", "", "0"])  // a deletion only
+    #expect(keys("same", after: " x", "same") == ["0", "0", "", "2"])  // no change: no keys
+    #expect(keys("foo", after: "", "foo\nbar") == ["nil"])  // a line break could run the command
+    #expect(keys("go 👍🏽", after: " now", "go 👍🏿") == ["4", "1", "👍🏿", "4"])  // one key per Character
+}
+
+@Test func terminalStampKeepsItsDistanceFromTheCursor() {
+    #expect(TerminalStamp(app: 1, keyDowns: 2).after == 0)
+    #expect(TerminalStamp(app: 1, keyDowns: 2, after: 5).after == 5)
+}
