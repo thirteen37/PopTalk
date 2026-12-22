@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import PoptalkCore
 import PoptalkMLX
 import PoptalkSpeech
@@ -104,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey.onCommand = { [weak self] in self?.commanded() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
+        PasteLastKey.install { [weak self] in self?.pasteLast() }
         installHotkeyWhenTrusted()  // also checks permissions
         if let tab = status.value.launchTab { openSettings(at: tab) }
     }
@@ -631,6 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }  // for a tap-then-hold edit (#110)
         now.written = written(raw, result, inserted: s)
         lastInsert = now
+        remember(s)
         watchTyping(field, pasted: raw.prefix + s, transcript: raw.request.transcript, id: now.requestID, written: now.written)
         overlay.showOutcome("Cleaned up", undo: undoable(now) ? { [weak self] in
             await self?.undo(now, previous: raw.prefix + last.text, id: id) ?? false
@@ -665,6 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         now.written = last.written  // for a further edit
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
         lastInsert = now
+        remember(text)
         let undo: (() async -> Bool)? = undoable(now) ? { [weak self] in
             await self?.undo(now, previous: last.prefix + last.text, id: id, restore: last) ?? false
         } : nil
@@ -989,6 +993,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastInsert: LastInsert<AXUIElement>?
     /// The take last undone, until the next dictation: a repeat of it is a redictation (#95).
     private var undone: LastInsert<AXUIElement>?
+    /// The menu's Recent list and Paste Last Result (#241). In memory only, history on or off: gone at quit.
+    private var recent = RecentResults()
+
+    /// Adds a result to `recent`, unless it went into a password field or manager, or secure input is on.
+    private func remember(_ text: String) {
+        guard !ScreenContext.isSensitive(), !IsSecureEventInputEnabled() else { return }
+        recent.add(text)
+    }
 
     /// Opt-in usage history (#38); writes nothing unless enabled in Settings.
     /// With "historySync" on too, also syncs through iCloud Drive (#76).
@@ -1079,6 +1091,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .error(let msg): overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
         case .insert(let s, _), .replaceSelection(let s, _), .insertBefore(let s), .insertAfter(let s): text = s
         }
+        remember(text)
         // Focus moved while we worked: don't paste into the wrong app; leave the result on the clipboard.
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
             NSPasteboard.general.clearContents()
@@ -1184,8 +1197,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = id
             item.state = AppProfiles.screenOff(id, in: AppProfiles.load(.standard)) ? .on : .off
         }
+        // #241: no action, so greyed out, until there's a result.
+        let paste = menu.addItem(withTitle: "Paste Last Result", action: recent.items.isEmpty ? nil : #selector(pasteLast),
+                                 keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.control, .command]
+        paste.target = self
+        let list = menu.addItem(withTitle: "Recent", action: nil, keyEquivalent: "")
+        if !recent.items.isEmpty {
+            list.submenu = NSMenu()
+            for text in recent.items {
+                let item = list.submenu!.addItem(withTitle: RecentResults.menuTitle(text), action: #selector(copyRecent(_:)),
+                                                 keyEquivalent: "")
+                item.target = self
+                item.representedObject = text
+                item.toolTip = "Copy to the clipboard"
+            }
+        }
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    /// ⌃⌘V or the menu (#241): pastes the last result where the cursor is, through the normal paste and clipboard guard.
+    @objc private func pasteLast() {
+        guard !busy, !recording, let text = recent.last else { return }
+        busy = true  // a second paste inside this one's clipboard guard would leave the result on the clipboard
+        Task {
+            await TextIO.pasteWhenKeysUp(text)
+            busy = false
+        }
+    }
+
+    /// A Recent item: copies its text, marked so clipboard managers don't record or show it.
+    @objc private func copyRecent(_ item: NSMenuItem) {
+        guard let text = item.representedObject as? String else { return }
+        ClipboardGuard.setTemporary(text)
     }
 
     /// Creates or updates the app's profile (Settings → Apps); unchecking turns its screen sources back on.

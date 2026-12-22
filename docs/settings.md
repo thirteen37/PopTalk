@@ -111,6 +111,16 @@ Below it, iCloud Drive sync. Each toggle is off by default, and turning one off 
 
 PopTalk doesn't encrypt these files itself. They're end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud); without it, Apple holds the keys. On this Mac, FileVault protects them against a stolen disk, but other apps running as you can read them (#201).
 
+## Menu bar
+
+Not settings, but in the same place:
+
+| Item | What it does |
+| --- | --- |
+| Don't Read the Screen in ‹app› | Turns the screen sources off for the frontmost app ([Apps](#apps)). |
+| Paste Last Result (⌃⌘V) | Pastes the last result again where the cursor is, through the same paste as a dictation, which puts your clipboard back after. ⌃⌘V works from any app. |
+| Recent | The last 10 results, dictations and edits, newest first. Clicking one copies it, marked so clipboard managers don't record it. Kept in memory only, with history on or off, and cleared when PopTalk quits. Results that went into a password field or manager, or while secure input was on, are left out. |
+
 ## For A/B runs
 
 | Environment variable | Effect |
