@@ -321,6 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           uses: UserDefaults.standard.integer(forKey: LivePreview.rawHintKey),
                                                           degraded: { if case .raw = mode { true } else { false } }(),
                                                           always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey)))
+            // #244: with the HUD, past the tap threshold (taps stay silent); after capture and the HUD, as it takes main ~20 ms
+            Sounds.play(.start)
             // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
             if let sel = selectionTask {
                 let last = editTarget?.text
@@ -409,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let system = SystemSample.now()
         let (ctx, sel, prefill) = (contextTask, selectionTask, prefillTask)
         (contextTask, selectionTask, prefillTask) = (nil, nil, nil)
-        guard AudioGate.hasSpeech(samples) else { overlay.hide(); return }
+        guard AudioGate.hasSpeech(samples) else { overlay.hide(); Sounds.play(.problem); return }
         guard let transcriber else {
             overlay.showError(transcriberError.map { "Speech model failed to load (retrying): \($0)" } ?? "Speech model still loading…")
             return
@@ -677,11 +679,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let retrySelection = "hold to try again", retryLast = "tap, then hold to try again"
     static let noTerminalUndo = "no undo after a line break in a terminal"
 
-    /// A `.nothing` outcome: silent when nothing was said, but an edit whose reply the pipeline rejected (an echo of
+    /// A `.nothing` outcome: no HUD (only the problem sound, #244) when nothing was said, but an edit whose reply the pipeline rejected (an echo of
     /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175), as an error quoting
     /// what was heard (#184).
     private func nothing(_ result: PipelineResult, heard: String, retry: String?) {
-        if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) } else { overlay.hide() }
+        if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) }
+        else { overlay.hide(); Sounds.play(.problem) }
     }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for

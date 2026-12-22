@@ -16,7 +16,8 @@ enum Settings {
             d.removeObject(forKey: "vocabularySync")
         }
         d.register(defaults: ModelSettings.defaults)
-        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault, AudioGate.skipSilentKey: true])
+        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault, AudioGate.skipSilentKey: true,
+                            Sounds.key: true])
         ModelSettings.migrate(.standard)
     }
 
@@ -103,6 +104,7 @@ struct SettingsView: View {
     @State private var editingStyles = false
     @AppStorage(LivePreview.key) private var liveCleanup = true
     @AppStorage(LivePreview.alwaysHintsKey) private var alwaysHints = false
+    @AppStorage(Sounds.key) private var playSounds = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
@@ -162,6 +164,9 @@ struct SettingsView: View {
             Section {
                 Toggle("Live cleanup preview", isOn: $liveCleanup)
                 Text("Shows the cleanup or edit while you talk, so release can insert it at once.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Play sounds", isOn: $playSounds)
+                Text("A quiet sound when recording starts, when the result is in, and on an error or when nothing was heard.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Reset Overlay Position") { UserDefaults.standard.removeObject(forKey: OverlayPlacement.anchorsKey) }
                     .help("Drag the overlay to move it on a display; right-click it to reset that display. This resets all.")
