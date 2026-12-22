@@ -179,6 +179,12 @@ enum TextIO {
         if !s.isEmpty { await paste(s) }
     }
 
+    /// Paste Last Result (#241): the normal paste, once ⌃⌘ from its shortcut are up, so the app sees ⌘V, not ⌃⌘V.
+    static func pasteWhenKeysUp(_ s: String) async {
+        await modifiersUp()
+        await paste(s)
+    }
+
     private static func paste(_ s: String) async {
         let pb = NSPasteboard.general
         await ClipboardGuard.withPreserved(pb) {

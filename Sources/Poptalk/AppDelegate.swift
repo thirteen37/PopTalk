@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import PoptalkCore
 import PoptalkMLX
 import PoptalkSpeech
@@ -104,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey.onCommand = { [weak self] in self?.commanded() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
+        PasteLastKey.install { [weak self] in self?.pasteLast() }
         installHotkeyWhenTrusted()  // also checks permissions
         if FirstRun.shouldShow(.standard) { showSetup() } else if let tab = status.value.launchTab { openSettings(at: tab) }
     }
@@ -321,6 +323,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           uses: UserDefaults.standard.integer(forKey: LivePreview.rawHintKey),
                                                           degraded: { if case .raw = mode { true } else { false } }(),
                                                           always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey)))
+            // #244: with the HUD, past the tap threshold (taps stay silent); after capture and the HUD, as it takes main ~20 ms
+            Sounds.play(.start)
             // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
             if let sel = selectionTask {
                 let last = editTarget?.text
@@ -409,7 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let system = SystemSample.now()
         let (ctx, sel, prefill) = (contextTask, selectionTask, prefillTask)
         (contextTask, selectionTask, prefillTask) = (nil, nil, nil)
-        guard AudioGate.hasSpeech(samples) else { overlay.hide(); return }
+        guard AudioGate.hasSpeech(samples) else { overlay.hide(); Sounds.play(.problem); return }
         guard let transcriber else {
             overlay.showError(transcriberError.map { "Speech model failed to load (retrying): \($0)" } ?? "Speech model still loading…")
             return
@@ -631,6 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }  // for a tap-then-hold edit (#110)
         now.written = written(raw, result, inserted: s)
         lastInsert = now
+        remember(s)
         watchTyping(field, pasted: raw.prefix + s, transcript: raw.request.transcript, id: now.requestID, written: now.written)
         overlay.showOutcome("Cleaned up", undo: undoable(now) ? { [weak self] in
             await self?.undo(now, previous: raw.prefix + last.text, id: id) ?? false
@@ -665,6 +670,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         now.written = last.written  // for a further edit
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
         lastInsert = now
+        remember(text)
         let undo: (() async -> Bool)? = undoable(now) ? { [weak self] in
             await self?.undo(now, previous: last.prefix + last.text, id: id, restore: last) ?? false
         } : nil
@@ -677,11 +683,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let retrySelection = "hold to try again", retryLast = "tap, then hold to try again"
     static let noTerminalUndo = "no undo after a line break in a terminal"
 
-    /// A `.nothing` outcome: silent when nothing was said, but an edit whose reply the pipeline rejected (an echo of
+    /// A `.nothing` outcome: no HUD (only the problem sound, #244) when nothing was said, but an edit whose reply the pipeline rejected (an echo of
     /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175), as an error quoting
     /// what was heard (#184).
     private func nothing(_ result: PipelineResult, heard: String, retry: String?) {
-        if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) } else { overlay.hide() }
+        if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) }
+        else { overlay.hide(); Sounds.play(.problem) }
     }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
@@ -989,6 +996,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastInsert: LastInsert<AXUIElement>?
     /// The take last undone, until the next dictation: a repeat of it is a redictation (#95).
     private var undone: LastInsert<AXUIElement>?
+    /// The menu's Recent list and Paste Last Result (#241). In memory only, history on or off: gone at quit.
+    private var recent = RecentResults()
+
+    /// Adds a result to `recent`, unless it went into a password field or manager, or secure input is on.
+    private func remember(_ text: String) {
+        guard !ScreenContext.isSensitive(), !IsSecureEventInputEnabled() else { return }
+        recent.add(text)
+    }
 
     /// Opt-in usage history (#38); writes nothing unless enabled in Settings.
     /// With "historySync" on too, also syncs through iCloud Drive (#76).
@@ -1079,6 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .error(let msg): overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
         case .insert(let s, _), .replaceSelection(let s, _), .insertBefore(let s), .insertAfter(let s): text = s
         }
+        remember(text)
         // Focus moved while we worked: don't paste into the wrong app; leave the result on the clipboard.
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
             NSPasteboard.general.clearContents()
@@ -1184,9 +1200,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = id
             item.state = AppProfiles.screenOff(id, in: AppProfiles.load(.standard)) ? .on : .off
         }
+        // #241: no action, so greyed out, until there's a result.
+        let paste = menu.addItem(withTitle: "Paste Last Result", action: recent.items.isEmpty ? nil : #selector(pasteLast),
+                                 keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.control, .command]
+        paste.target = self
+        let list = menu.addItem(withTitle: "Recent", action: nil, keyEquivalent: "")
+        if !recent.items.isEmpty {
+            list.submenu = NSMenu()
+            for text in recent.items {
+                let item = list.submenu!.addItem(withTitle: RecentResults.menuTitle(text), action: #selector(copyRecent(_:)),
+                                                 keyEquivalent: "")
+                item.target = self
+                item.representedObject = text
+                item.toolTip = "Copy to the clipboard"
+            }
+        }
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    /// ⌃⌘V or the menu (#241): pastes the last result where the cursor is, through the normal paste and clipboard guard.
+    @objc private func pasteLast() {
+        guard !busy, !recording, let text = recent.last else { return }
+        busy = true  // a second paste inside this one's clipboard guard would leave the result on the clipboard
+        Task {
+            await TextIO.pasteWhenKeysUp(text)
+            busy = false
+        }
+    }
+
+    /// A Recent item: copies its text, marked so clipboard managers don't record or show it.
+    @objc private func copyRecent(_ item: NSMenuItem) {
+        guard let text = item.representedObject as? String else { return }
+        ClipboardGuard.setTemporary(text)
     }
 
     /// Creates or updates the app's profile (Settings → Apps); unchecking turns its screen sources back on.

@@ -30,6 +30,12 @@ The timings, with their defaults. The first two change in Settings → Advanced 
 
 Hold right ⌥, talk, and release. A tap under 300 ms cancels, and so does pressing another key while ⌥ is down (⌥E and the like).
 
+### Sounds
+
+With Settings → General → "Play sounds" on (the default), PopTalk plays quiet macOS system sounds (#244): Tink when the recording bubble shows, Pop with the result, Basso on an error or when nothing was heard. Undo and adding a word to your vocabulary make no sound.
+
+The mic opens at the key press, before the 300 ms that tell a hold from a tap (#209), so Tink plays into a recording that is already running: through speakers, the mic hears it. It is left in rather than cut out, because cutting it would also cut what you started saying at the press. On the 50 real-voice bench clips with Tink mixed in at 0.3 s, as loud as the speech, the raw word error rate stayed at 15.2%; Parakeet hears Tink alone as nothing, and the voice check doesn't take it for a voice, so a hold with only Tink in it still inserts nothing. Pop and Basso play only after the mic has stopped. Playing a sound takes about 20 ms of the main thread (60–90 ms the first time), after the mic is already running.
+
 ### Undo
 
 Two taps undo the showing result. The undo runs on the second release, so ⌥ is up before any backspaces go out.

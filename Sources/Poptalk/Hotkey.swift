@@ -1,6 +1,29 @@
 import AppKit
+import Carbon
 import CoreGraphics
 import PoptalkCore
+
+/// ⌃⌘V anywhere pastes the last result (#241), the chord Wispr Flow uses. A Carbon hot key: the keystroke is consumed
+/// (the app never sees it) and it needs no permission. It has no right ⌥ in it, so `Hotkey`'s gestures never see it.
+/// ponytail: fixed chord; make it a setting if it clashes with an app's own ⌃⌘V (Word's Paste Special).
+@MainActor
+enum PasteLastKey {
+    private static var action: () -> Void = {}
+
+    static func install(_ action: @escaping () -> Void) {
+        Self.action = action
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            MainActor.assumeIsolated { PasteLastKey.action() }
+            return noErr
+        }, 1, &spec, nil, nil)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | controlKey),
+                                         EventHotKeyID(signature: 0x5054_4C56, id: 1),  // "PTLV"
+                                         GetApplicationEventTarget(), 0, &ref)
+        if status != noErr { Timing.log.error("paste-last shortcut ⌃⌘V not registered: \(status, privacy: .public)") }
+    }
+}
 
 /// Hold-to-talk on Right Option (keycode 61) via a CGEventTap. Events always pass through.
 /// A hold where another key is pressed (⌥+e etc.) is cancelled; a tap (under `GestureTiming.tap`) calls `onTap`, which cancels too,

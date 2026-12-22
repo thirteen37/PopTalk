@@ -137,6 +137,7 @@ final class Overlay {
     /// `heard` and `retry` (#184): an edit that did nothing quotes the instruction as heard and how to try again.
     func showError(_ msg: String, heard: String? = nil, retry: String? = nil) {
         show(Self.errorHUD(msg, heard: heard, retry: retry), for: heard == nil ? 3 : 4)
+        Sounds.play(.problem)
     }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
 
@@ -204,6 +205,7 @@ final class Overlay {
                                    note: note, undo: undo != nil, vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds)
         card.timerStart = CACurrentMediaTime()
         show(card, for: seconds)
+        Sounds.play(.done)
         // After the read time, the pill for the rest of the window (#205); longer with a diff or transcripts to read.
         let diff = edit && !(before ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let read = OutcomeKeys.readTime(window: seconds, detailed: diff || !groups.isEmpty) {

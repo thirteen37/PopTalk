@@ -8,6 +8,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | --- | --- | --- |
 | Input device | | The microphone PopTalk records from. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
+| Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
 | Reset overlay position | | Forgets where you [dragged the overlay](how-it-works.md#position-and-status-icons). |
 | Launch at login | | |
 | Version | | Shows the installed version. |
@@ -121,6 +122,16 @@ Below it, iCloud Drive sync. Each toggle is off by default, and turning one off 
 | Usage history, when it's on | `PopTalk/history`, audio excluded | Merges your Macs' history. |
 
 PopTalk doesn't encrypt these files itself. They're end-to-end encrypted only with Advanced Data Protection on (System Settings › Apple Account › iCloud); without it, Apple holds the keys. On this Mac, FileVault protects them against a stolen disk, but other apps running as you can read them (#201).
+
+## Menu bar
+
+Not settings, but in the same place:
+
+| Item | What it does |
+| --- | --- |
+| Don't Read the Screen in ‹app› | Turns the screen sources off for the frontmost app ([Apps](#apps)). |
+| Paste Last Result (⌃⌘V) | Pastes the last result again where the cursor is, through the same paste as a dictation, which puts your clipboard back after. ⌃⌘V works from any app. |
+| Recent | The last 10 results, dictations and edits, newest first. Clicking one copies it, marked so clipboard managers don't record it. Kept in memory only, with history on or off, and cleared when PopTalk quits. Results that went into a password field or manager, or while secure input was on, are left out. |
 
 ## For A/B runs
 
