@@ -7,7 +7,7 @@ How each guard's threshold was picked, and what the guards buy and cost on the d
 | What | When and where |
 | --- | --- |
 | Bench and replay | 2026-11-28, main b187f08 (#149). Results: [`bench/results/guards-149/`](../bench/results/guards-149/) |
-| Model | The default: the E2B v7 LoRA `adapters/gemma-4-e2b-poptalk-v7` on base Gemma 4 E2B, MLX |
+| Model | The E2B v7 LoRA `adapters/gemma-4-e2b-poptalk-v7` on base Gemma 4 E2B, MLX: the default when this was measured (v10 since #219) |
 | Machine | An M-series Mac (Mac17,9) |
 | String-code timings ([What they cost](#what-they-cost)) | 2026-11-26 on d545fb6. They don't depend on the model. |
 | v6 numbers | The `replyLimit` and skip-gate history numbers are v6's, and are marked where they appear. v6's bench runs are in [`bench/results/guards-117/`](../bench/results/guards-117/). |
