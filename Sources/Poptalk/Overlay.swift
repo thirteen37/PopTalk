@@ -271,8 +271,9 @@ final class Overlay {
     static func recordingHUD(preview: String?, cleaned: LivePreview.Shown? = nil, input: String? = nil, note: String?,
                              hint: Bool = false, resay: Bool = false, handsFree: String? = nil, strip: [StatusBadge]) -> HUD {
         var h = HUD(glyph: .levels, tint: .systemRed, note: note, strip: strip)
-        if hint { h.keys = [("⇧", "hold for raw")] }
-        if resay { h.keys.append(("⌘", "say it again")) }  // #223
+        let key = TriggerKey.current(.standard)  // #251: left ⇧ or ⌘ when the trigger is the right one
+        if hint { h.keys = [(key.shiftName, "hold for raw")] }
+        if resay { h.keys.append((key.commandName, "say it again")) }  // #223
         if let handsFree {  // #238: in place of the hold's hints
             h.note = [handsFree, note].compactMap { $0 }.joined(separator: " · ")
             h.keys = [(triggerCap, "tap to finish"), ("esc", "cancel")]

@@ -4,11 +4,12 @@ import SwiftUI
 /// Settings → General → Rewrites (#240): the saved instructions the menu bar's Rewrite Selection runs.
 struct RewritesSection: View {
     @State private var editing = false
+    @AppStorage(TriggerKey.key) private var triggerKey = TriggerKey.rightOption  // #251: follows the picker above
 
     var body: some View {
         Section {
             HStack {
-                Text("Run a saved instruction on the selection from the menu bar's Rewrite Selection, as if you held \(TriggerKey.current(.standard).name) over it and said it.")
+                Text("Run a saved instruction on the selection from the menu bar's Rewrite Selection, as if you held \(triggerKey.name) over it and said it.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 Button("Edit Rewrites…") { editing = true }

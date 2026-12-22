@@ -51,8 +51,9 @@ private let lAlt: UInt64 = 0x20, rAlt: UInt64 = 0x40
     #expect(TriggerKey.rightCommand.command(command | rCmd | lCmd))
     #expect(TriggerKey.rightCommand.shift(shift | rShift))  // the other modifier, either side
     #expect(TriggerKey.rightShift.command(command | rCmd))
-    #expect(TriggerKey.rightShift.clashNote != nil && TriggerKey.rightCommand.clashNote != nil)
-    #expect(TriggerKey.rightOption.clashNote == nil)
+    // Hints name the side that works (#251).
+    #expect(TriggerKey.rightShift.shiftName == "left ⇧" && TriggerKey.rightOption.shiftName == "⇧")
+    #expect(TriggerKey.rightCommand.commandName == "left ⌘" && TriggerKey.rightShift.commandName == "⌘")
 }
 
 // A lone Fn press runs System Settings › Keyboard › "Press 🌐 key to" (AppleFnUsageType), which PopTalk doesn't stop.

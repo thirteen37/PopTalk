@@ -76,14 +76,9 @@ public enum TriggerKey: String, CaseIterable, Sendable {
     /// Command to say it again (#221): either side, but left ⌘ only when right ⌘ is the trigger.
     public func command(_ flags: UInt64) -> Bool { self == .rightCommand ? flags & 0x08 != 0 : flags & 0x10_0000 != 0 }
 
-    /// Settings' note when the trigger is also a gesture modifier.
-    public var clashNote: String? {
-        switch self {
-        case .rightShift: "Hold left ⇧ for a raw dictation."
-        case .rightCommand: "Hold left ⌘ to say it again."
-        default: nil
-        }
-    }
+    /// The raw and re-say keys as hints name them (#251): the left one when the trigger is the right.
+    public var shiftName: String { self == .rightShift ? "left ⇧" : "⇧" }
+    public var commandName: String { self == .rightCommand ? "left ⌘" : "⌘" }
 
     /// Settings' warning for Fn: a lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to"
     /// (`AppleFnUsageType` in com.apple.HIToolbox: 0 Do Nothing, 1 Change Input Source, 2 Show Emoji & Symbols,

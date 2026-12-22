@@ -174,8 +174,9 @@ struct SettingsView: View {
                 }
                 Text("""
                     Hold \(triggerKey.name) to talk. With text selected, what you say edits the selection. Tap to accept \
-                    an offer, double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold ⌘ too to \
-                    say it again: what you say replaces the selection or that insert. \(triggerKey.clashNote ?? "")
+                    an offer, double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold \(triggerKey.shiftName) \
+                    too for a raw dictation, or \(triggerKey.commandName) to say it again: what you say replaces the \
+                    selection or that insert.
                     """)
             }
             Section("Microphone") {
@@ -348,7 +349,7 @@ struct SettingsView: View {
                 Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Always show key hints", isOn: $alwaysHints)
-                Text("Keeps the \"⇧ hold for raw\" and \"⌘ say it again\" keycaps while recording, which otherwise go after you've used each three times.")
+                Text("Keeps the \"\(triggerKey.shiftName) hold for raw\" and \"\(triggerKey.commandName) say it again\" keycaps while recording, which otherwise go after you've used each three times.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -556,6 +557,7 @@ private struct TermSheet: View {
 /// Snippets (#239): a dictation that is only a trigger inserts the text as is. On this Mac only.
 private struct SnippetsView: View {
     let store: SnippetStore
+    @AppStorage(TriggerKey.key) private var triggerKey = TriggerKey.rightOption
     @State private var list: [Snippet] = []
     @State private var editing: SnippetDraft?
     @State private var message: String?
@@ -581,7 +583,7 @@ private struct SnippetsView: View {
             }
             .overlay { if list.isEmpty { Text("No snippets").foregroundStyle(.secondary) } }
             Button("Add Snippet…") { editing = SnippetDraft() }
-            Text(message ?? "Say a trigger on its own and PopTalk inserts the text as saved, without cleanup. Hold ⇧ to dictate the words instead.")
+            Text(message ?? "Say a trigger on its own and PopTalk inserts the text as saved, without cleanup. Hold \(triggerKey.shiftName) to dictate the words instead.")
                 .font(.footnote).foregroundStyle(message == nil ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { list = store.snippets }
