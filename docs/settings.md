@@ -64,6 +64,17 @@ A profile for an app, a website, or an app and a website changes these for that 
 
 Shows the live status of each permission.
 
+## Setup
+
+Not a Settings tab: a window of its own (#243), shown at launch until you finish or skip it once, and any time from the menu bar's "Setup…". An install from before it counts as set up. Its four steps:
+
+| Step | What it does |
+| --- | --- |
+| Permissions | Microphone, Accessibility and Screen Recording (optional), each with its live status and a button to its System Settings pane. Input Monitoring shows too when the hotkey still doesn't work with Accessibility granted. |
+| Models | The speech and language models' download and load status. They start downloading at launch, whether or not the window is open. |
+| Microphone | The input device (the same setting as General) and a live level meter. The mic runs only while this step shows. |
+| Try it | A practice field and a checklist that ticks as you dictate, undo, edit a selection by voice, edit the last insert (tap, then hold) and dictate raw (⇧) in it. PopTalk writes to this field directly rather than over Accessibility, and reads none of its own windows as screen context. |
+
 ## Vocabulary
 
 Your saved terms. Add, edit (double-click or the pencil) or delete them, each with optional "heard as" forms the recognizer should map to it.

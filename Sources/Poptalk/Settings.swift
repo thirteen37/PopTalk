@@ -8,6 +8,7 @@ import SwiftUI
 enum Settings {
     static func register() {
         let d = UserDefaults.standard
+        FirstRun.register(d, newInstall: d.object(forKey: vocabularySyncKey) == nil)  // #243: before it's set below
         // #129 synced vocabulary only under history sync ("vocabularySync", on by default); it now has its own
         // opt-in toggle on the Sync tab. Carry over what was in effect.
         if d.object(forKey: vocabularySyncKey) == nil {
@@ -347,10 +348,7 @@ struct SettingsView: View {
             Section {
                 ForEach(Permission.allCases, id: \.self) { p in
                     LabeledContent {
-                        Button("Open System Settings") {
-                            if p == .screenRecording { CGRequestScreenCaptureAccess() }
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(p.pane)")!)
-                        }
+                        Button("Open System Settings") { p.openSettings() }
                     } label: {
                         Label(p.rawValue, systemImage: status.value.isGranted(p) ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(status.value.isGranted(p) ? .green : status.value.missing.contains(p) ? .orange : .secondary)

@@ -11,6 +11,7 @@ enum TextIO {
     static func selectedText() async -> String? {
         let start = ContinuousClock.now
         defer { Timing.mark("selection", since: start) }
+        if let v = PracticeField.focused { return PracticeField.selectedText(v) }  // #243
         guard !ScreenContext.isSensitive() else { return nil }  // never ⌘C out of a password field or manager
         let system = AXUIElementCreateSystemWide()
         var focused: CFTypeRef?
@@ -49,6 +50,7 @@ enum TextIO {
     }
 
     static func focusedElement() -> AXUIElement? {
+        if PracticeField.focused != nil { return PracticeField.element }  // #243
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString,
                                             &focused) == .success, let focused else { return nil }
@@ -58,6 +60,7 @@ enum TextIO {
     /// Where the focused field is, for the overlay to avoid (#78): the caret (or selection) bounds, else the
     /// element's frame; AX coordinates (top-left origin). Geometry only. Bounded by the process-wide AX timeout.
     static func focusedRect() -> CGRect? {
+        if let v = PracticeField.focused { return PracticeField.caretRect(v) }  // #243
         guard let el = focusedElement() else { return nil }
         func get<T>(_ v: CFTypeRef?, _ type: AXValueType, _ out: T) -> T? {
             guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
@@ -80,16 +83,21 @@ enum TextIO {
 
     /// The field's whole text, when the app exposes it.
     static func value(of el: AXUIElement) -> String? {
+        if PracticeField.owns(el) { return PracticeField.focused?.string }  // #243
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success else { return nil }
         return v as? String
     }
 
     /// The end of the field's selection (the caret, after a paste), in UTF-16 units like AX ranges.
-    static func caret(in el: AXUIElement) -> Int? { selectedRange(in: el).map { $0.location + $0.length } }
+    static func caret(in el: AXUIElement) -> Int? {
+        if PracticeField.owns(el) { return PracticeField.focused.map(PracticeField.caret) }  // #243
+        return selectedRange(in: el).map { $0.location + $0.length }
+    }
 
     /// Selects the last occurrence of `s` in `field`; true only if the selection then reads back as exactly `s`.
     static func selectLast(_ s: String, in field: AXUIElement) async -> Bool {
+        if PracticeField.owns(field) { return PracticeField.focused.map { PracticeField.selectLast(s, in: $0) } ?? false }  // #243
         guard let v = value(of: field), let r = v.range(of: s, options: .backwards) else { return false }
         let ns = NSRange(r, in: v)  // AX ranges count UTF-16 units
         return await select(location: ns.location, length: ns.length, expecting: s, in: field)
@@ -140,17 +148,18 @@ enum TextIO {
     }
 
     static func insertAfterSelection(_ s: String) async {
-        press(.right)
+        if let v = PracticeField.focused { PracticeField.collapse(v, toEnd: true) } else { press(.right) }  // #243
         await paste(s)
     }
 
     static func insertBeforeSelection(_ s: String) async {
-        press(.left)
+        if let v = PracticeField.focused { PracticeField.collapse(v, toEnd: false) } else { press(.left) }  // #243
         await paste(s)
     }
 
     /// ⌘Z, once the modifiers are up (#109): sent while right ⌥ is still down it could arrive as ⌥⌘Z.
     static func undo() async {
+        if let v = PracticeField.focused { v.undoManager?.undo(); return }  // #243
         await modifiersUp()
         press(.z, flags: .maskCommand)
     }
@@ -186,6 +195,7 @@ enum TextIO {
     }
 
     private static func paste(_ s: String) async {
+        if let v = PracticeField.focused { PracticeField.insert(s, into: v); return }  // #243: no clipboard, no ⌘V
         let pb = NSPasteboard.general
         await ClipboardGuard.withPreserved(pb) {
             ClipboardGuard.setTemporary(s, on: pb)
