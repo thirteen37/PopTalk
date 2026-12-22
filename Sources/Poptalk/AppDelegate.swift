@@ -1220,6 +1220,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.toolTip = "Copy to the clipboard"
             }
         }
+        // #240: a saved instruction, run on the selection of the app the menu opened over.
+        menuApp = NSWorkspace.shared.frontmostApplication
+        let rewrites = menu.addItem(withTitle: "Rewrite Selection", action: nil, keyEquivalent: "")
+        rewrites.submenu = NSMenu()
+        for instruction in Rewrites.load(.standard) {
+            let item = rewrites.submenu!.addItem(withTitle: RecentResults.menuTitle(instruction),
+                                                 action: busy || recording ? nil : #selector(runRewrite(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = instruction
+        }
+        rewrites.submenu!.addItem(.separator())
+        rewrites.submenu!.addItem(withTitle: "Edit Rewrites…", action: #selector(editRewrites), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -1235,6 +1247,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             busy = false
         }
     }
+
+    /// The app the status menu last opened over (#240).
+    private var menuApp: NSRunningApplication?
+    static let nothingSelected = "Nothing selected"
+
+    /// Rewrite Selection (#240): runs a saved instruction on the selection as a hold over it with the instruction said
+    /// would, without audio: the same pipeline, overlay diff, undo, history and Stats. The status menu doesn't take
+    /// focus; if focus moved anyway, the app it opened over is brought back first.
+    @objc private func runRewrite(_ item: NSMenuItem) {
+        guard let instruction = item.representedObject as? String, !busy, !recording else { return }
+        busy = true
+        let app = menuApp
+        Task {
+            defer { busy = false; offerCleanup() }
+            if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+                app.activate()
+                try? await Task.sleep(for: .milliseconds(200))  // ponytail: fixed wait; poll frontmost if an app is slower
+            }
+            let front = NSWorkspace.shared.frontmostApplication
+            targetPID = front?.processIdentifier
+            let (started, t0) = (Date(), Timing.start())
+            guard let selection = await TextIO.selectedText() else { overlay.showNotice(Self.nothingSelected); return }
+            overlay.showWorking(heard: instruction)
+            let (snapshot, profile) = await ScreenContext.capture(terminal: front.map { isTerminal($0) } ?? false)
+            await process(Request(transcript: instruction, selection: selection, context: snapshot, cleanup: profile.cleanup),
+                          raw: instruction, boost: [], sources: profile.sources, samples: nil, started: started, app: front, since: t0)
+        }
+    }
+
+    @objc private func editRewrites() { openSettings(at: .general) }
 
     /// A Recent item: copies its text, marked so clipboard managers don't record or show it.
     @objc private func copyRecent(_ item: NSMenuItem) {
