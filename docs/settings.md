@@ -102,7 +102,7 @@ How PopTalk has been doing on this Mac, as counts only (#202). Counted whether o
 | Active days | Days with a dictation, of the days since the start date. |
 | Kept as dictated | Dictations that nobody undid, fixed by voice, said again or fixed by typing while PopTalk was watching. |
 | Words changed | Words changed afterwards by typing or by a voice correction, per 100 words dictated. Undone and redictated takes aren't counted here. Not a word error rate. |
-| Usage history | Words or dictations a day, over 7 days, 30 days or all; hover a bar for the day's count. |
+| Usage history | Words or dictations a day, over 7 days, 30 days or all, with a scale on the left; point at a day to see its date and count. |
 | Corrections | Dictations fixed, and how: undone, fixed by voice, said again, fixed by typing. One dictation can be in two rows. Below, voice edits of text PopTalk didn't just insert. |
 | Vocabulary | Saved terms used at least once; vocabulary offers accepted of those shown, and how many accepted terms were used since; screen terms learned and later reused. |
 

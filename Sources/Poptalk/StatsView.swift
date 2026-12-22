@@ -1,3 +1,4 @@
+import Charts
 import PoptalkCore
 import SwiftUI
 
@@ -18,6 +19,8 @@ struct StatsView: View {
     @State private var metric = Metric.words
     @State private var span = Span.month
     @State private var confirmReset = false
+    /// The hovered point on the usage chart's x-axis.
+    @State private var selected: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -94,9 +97,8 @@ struct StatsView: View {
 
     private var usage: some View {
         let values = series
-        let top = values.map(\.value).max() ?? 0
         let unit = metric == .words ? "words" : "dictations"
-        let short = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        let picked = selected.flatMap { s in values.first { Calendar.current.isDate($0.day, inSameDayAs: s) } }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Usage history").font(.headline)
@@ -114,34 +116,55 @@ struct StatsView: View {
                 .fixedSize()
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.small)
-            HStack {
-                Spacer()
-                Text("\(top.formatted()) \(unit)").font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-            }
-            GeometryReader { g in
-                let n = CGFloat(max(values.count, 1))
-                let gap = min(5, g.size.width / n * 0.4)
-                let width = max(1, (g.size.width - gap * (n - 1)) / n)
-                HStack(alignment: .bottom, spacing: gap) {
-                    ForEach(values, id: \.day) { v in
-                        RoundedRectangle(cornerRadius: min(2, width / 2))
-                            .fill(v.value == 0 ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor))
-                            .frame(width: width, height: v.value == 0 || top == 0 ? 2 : max(2, g.size.height * CGFloat(v.value) / CGFloat(top)))
-                            .help("\(v.day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))): \(v.value.formatted()) \(unit)")
+            Chart {
+                ForEach(values, id: \.day) { v in
+                    let opacity = picked == nil || picked?.day == v.day ? 1.0 : 0.4
+                    if v.value == 0 {  // a 2 pt stub on the baseline, so an empty day still shows
+                        RectangleMark(x: .value("Day", v.day, unit: .day), y: .value(unit, 0), width: .ratio(0.7), height: .fixed(2))
+                            .offset(y: -1).foregroundStyle(Color.primary.opacity(0.25)).opacity(opacity)
+                    } else {
+                        BarMark(x: .value("Day", v.day, unit: .day), y: .value(unit, v.value), width: .ratio(0.7))
+                            .cornerRadius(2).foregroundStyle(Brand.accentColor).opacity(opacity)
                     }
                 }
-                .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
+                if let p = picked {  // the hovered day's count, just above its bar
+                    RuleMark(x: .value("Day", p.day, unit: .day), yStart: .value(unit, 0), yEnd: .value(unit, p.value))
+                        .foregroundStyle(.clear)
+                        .accessibilityHidden(true)
+                        .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(p.value.formatted()) \(unit)").font(.caption.weight(.semibold)).monospacedDigit()
+                                Text(p.day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(.background).shadow(color: .black.opacity(0.2), radius: 2, y: 1))
+                        }
+                }
             }
-            .frame(height: 110)
-            Divider()
-            HStack {
-                Text(values.first.map { $0.day.formatted(short) } ?? "")
-                Spacer()
-                Text(values.isEmpty ? "" : values[values.count / 2].day.formatted(short))
-                Spacer()
-                Text(values.last.map { $0.day.formatted(short) } ?? "")
+            .chartYScale(domain: .automatic(includesZero: true))
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                    AxisGridLine()
+                    AxisValueLabel { if let n = v.as(Int.self) { Text(n, format: .number.notation(.compactName)) } }
+                }
             }
-            .font(.caption2).foregroundStyle(.secondary)
+            .chartXAxis {
+                // A date a day for 7 days; for 30 days and All, a few dates that Charts spaces and formats for the range.
+                if span == .week {
+                    AxisMarks(values: .stride(by: .day)) { _ in
+                        AxisValueLabel(format: .dateTime.day().month(.abbreviated), centered: true)
+                    }
+                } else {
+                    AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                        AxisTick()
+                        AxisValueLabel()
+                    }
+                }
+            }
+            .chartXSelection(value: $selected)
+            .transaction { $0.animation = nil }  // never animated, so nothing moves with Reduce Motion on
+            .frame(height: 150)
         }
         .card()
     }
@@ -205,7 +228,7 @@ private struct Meter: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 SwiftUI.Capsule().fill(.quaternary)
-                SwiftUI.Capsule().fill(Color.accentColor).frame(width: g.size.width * min(max(fraction, 0), 1))
+                SwiftUI.Capsule().fill(Brand.accentColor).frame(width: g.size.width * min(max(fraction, 0), 1))
             }
         }
         .frame(height: 4)
