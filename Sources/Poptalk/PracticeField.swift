@@ -6,8 +6,8 @@ import SwiftUI
 
 /// The setup window's practice field (#243), which PopTalk reads and writes in-process. AX can't reach it: `TextIO`
 /// runs on the main thread, and an AX request into PopTalk's own process waits on that same thread until the
-/// messaging timeout (0.25 s) fails it; and with no Edit menu, a posted ⌘V or ⌘Z does nothing here. So `TextIO` and
-/// `ScreenContext` check here first and work on the text view and its undo manager.
+/// messaging timeout (0.25 s) fails it. So `TextIO` and `ScreenContext` check here first and work on the text view and
+/// its undo manager, the same one the Edit menu's ⌘Z uses (#250).
 @Observable @MainActor
 final class PracticeField {
     static let shared = PracticeField()
