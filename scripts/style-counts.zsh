@@ -61,11 +61,12 @@ cat -- $files | jq -nrR --arg since "$since" '
       elif .list then .
       elif $a != $b and similarity($a; $b) >= 0.6 then .reword = true
       else .other = true end;
-  # AppFormat.automatic and Terminal.bundleIDs (Sources/PoptalkCore/Format.swift, Terminal.swift) as of #170.
+  # AppFormat.automatic and Terminal.bundleIDs (Sources/PoptalkCore/Format.swift, Terminal.swift) as of #170;
+  # Herdr is a terminal by its libghostty symbols at run time (Terminal.exportsGhostty), listed here by ID.
   def automatic: (.bundleID // "" | ascii_downcase) as $b
     | if ["com.mitchellh.ghostty", "com.apple.terminal", "com.googlecode.iterm2", "net.kovidgoyal.kitty",
           "com.github.wez.wezterm", "org.alacritty", "io.alacritty", "dev.warp.warp-stable", "dev.warp.warp-preview",
-          "co.zeit.hyper", "org.tabby", "com.superlogical.rex", "com.anthropic.claudefordesktop"] | index($b) then "prompt"
+          "co.zeit.hyper", "org.tabby", "com.superlogical.rex", "dev.herdr.app", "com.anthropic.claudefordesktop"] | index($b) then "prompt"
       elif ["com.tinyspeck.slackmacgap", "com.apple.mobilesms", "net.whatsapp.whatsapp", "desktop.whatsapp",
             "com.hnc.discord", "ru.keepcoder.telegram", "org.telegram.desktop", "org.whispersystems.signal-desktop"]
            | index($b) then "chat"
