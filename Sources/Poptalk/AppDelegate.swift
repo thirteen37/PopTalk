@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func syncVocabulary() { let s = store; Task.detached(priority: .utility) { s.sync() } }
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
+    /// Spoken shortcuts (#239), on this Mac only.
+    let snippets = SnippetStore()
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
     /// Writing conventions learned from typing, and the postpass's rules and pins (#199).
     let conventions = TypingLearner()
@@ -99,8 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onCancel: { [weak self] in self?.cancelled() },
                         // A tap cancels at once; it accepts a showing offer only once it can't be a double tap (#111).
                         onTap: { [weak self] in self?.cancelled() },
-                        onTapSettled: { [weak self] in self?.overlay.tapped() },
-                        onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
+                        onTapSettled: { [weak self] in self?.tapSettled() },
+                        onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onCommand = { [weak self] in self?.commanded() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
@@ -108,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
         installHotkeyWhenTrusted()  // also checks permissions
-        if let tab = status.value.launchTab { openSettings(at: tab) }
+        if FirstRun.shouldShow(.standard) { showSetup() } else if let tab = status.value.launchTab { openSettings(at: tab) }
     }
 
     private func syncSpeech() {
@@ -265,6 +267,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let nothingToEdit = "Nothing to edit"
     /// Hands-free (#238): the warning and the stop at `GestureTiming.handsFreeLimit`.
     private var handsFreeTimers: [DispatchWorkItem] = []
+    /// When the current recording started, and the last one's length once released (#242: `AudioGate.reportAfter`).
+    private var recordingSince = Date()
+    private var held: TimeInterval = 0
 
     /// Sets the marker at once; clears it a run-loop turn later, so release's recording → busy handoff
     /// (two synchronous assignments) never leaves it briefly absent.
@@ -295,13 +300,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if micOn { _ = recorder.stop() }  // can't happen (see above); never leave the mic open
             overlay.showNotice(msg); return
         }
-        if micError { overlay.showError("Microphone unavailable"); return }
+        if micError { micProblem("Couldn't open", fix: "Check PopTalk's Microphone permission, or " + Self.otherInput); return }
         recording = true
+        recordingSince = Date()
         (editLast, editTarget) = (afterTap, nil)
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // A release before `GestureTiming.tap` is a tap, which cancels; only then read the selection (may post ⌘C), OCR and show the HUD.
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            tapHint.reset()  // a hold: earlier taps weren't a try at talking
             // Tap-then-hold: the last insert is the selection, for the live preview (#43) and the final pass; with
             // none that can still be edited safely, say so rather than record.
             if editLast {
@@ -318,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return c
             }
             selectionTask = if let text = editTarget?.text.trimmingCharacters(in: .whitespacesAndNewlines) { Task { text } }
-                else { Task { await TextIO.selectedText() } }
+                else { Task { await TextIO.selectedText(terminal: terminal) } }
             prefillTask = mode == .full ? holdPrefill(contextTask!, selectionTask) : nil
             overlay.showRecording(note: editTarget != nil ? hotkey.commanded ? Resay.note : "Editing the last insert"
                                   : { if case .raw(let note) = mode { note } else { nil } }(),
@@ -441,7 +448,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let system = SystemSample.now()
         let (ctx, sel, prefill) = (contextTask, selectionTask, prefillTask)
         (contextTask, selectionTask, prefillTask) = (nil, nil, nil)
-        guard AudioGate.hasSpeech(samples) else { overlay.hide(); Sounds.play(.problem); return }
+        held = Date().timeIntervalSince(recordingSince)
+        switch AudioGate.verdict(samples, held: held) {
+        case .speech: break
+        case .short: overlay.hide(); Sounds.play(.problem); return
+        case .noAudio: micProblem("No sound from", fix: "Check it's on and not muted, or " + Self.otherInput); return
+        case .noSpeech: noSpeech(); return
+        }
         guard let transcriber else {
             overlay.showError(transcriberError.map { "Speech model failed to load (retrying): \($0)" } ?? "Speech model still loading…")
             return
@@ -562,6 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 lexicon: lexiconTerms(), cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        pipeline.snippets = snippets.snippets
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         let id = UUID()
         // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
@@ -653,7 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Replaces the raw text with the cleaned text (`replaceLast`); a failure leaves the user's text as it was.
     private func replaceRaw(_ raw: RawInsert, with result: PipelineResult, id: UUID) async -> String {
         let failed = "Couldn't clean up"
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        let (terminal, axUndo) = (terminalStamp(after: lastInsert?.terminal?.after ?? 0), axUndoStamp())
         guard !result.degraded, case .insert(let s, _) = result.outcome, let last = lastInsert,
               await replaceLast(last, with: raw.prefix + s, raw: true)
         else { overlay.showError(failed); return failed }
@@ -688,8 +702,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let lead = String(last.text.prefix(while: \.isWhitespace))
         let trail = String(last.text.reversed().prefix(while: \.isWhitespace).reversed())
         let text = resay?.fitted == true ? edited : lead + edited + trail
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        let (terminal, axUndo) = (terminalStamp(after: last.terminal?.after ?? 0), axUndoStamp())
         guard await replaceLast(last, with: last.prefix + text) else { overlay.showError(Self.editFailed); return Self.editFailed }
+        PracticeField.practiced { $0.record(.editLast) }  // #243
         let gone = last.unlearned(by: text)
         if !gone.isEmpty { Timing.log.info("edit: forgot \(self.learned.forget(gone)) learned terms") }
         let field = TextIO.focusedElement() ?? last.target
@@ -710,20 +725,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// How to try a failed edit again (#184): over the selection, or of the last insert.
     static let retrySelection = "hold to try again", retryLast = "tap, then hold to try again"
     static let noTerminalUndo = "no undo after a line break in a terminal"
+    /// #232: the terminal's input line changed before the edit landed.
+    static let selectionMoved = "Selection moved — result copied to clipboard"
 
     /// A `.nothing` outcome: no HUD (only the problem sound, #244) when nothing was said, but an edit whose reply the pipeline rejected (an echo of
     /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175), as an error quoting
     /// what was heard (#184).
     private func nothing(_ result: PipelineResult, heard: String, retry: String?) {
         if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) }
+        else if heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, held >= AudioGate.reportAfter { noSpeech() }
         else { overlay.hide(); Sounds.play(.problem) }
+    }
+
+    /// #242: audio but no voice in it (the level gate, the voice check or an empty transcript), past an accidental hold.
+    private func noSpeech() {
+        overlay.showNotice("Didn't hear any speech")
+        Sounds.play(.problem)
+    }
+
+    static let otherInput = "choose another: menu bar icon → Input"
+
+    /// #242: the mic failed to open, or sent only digital silence. Names the input; the device name is all that's logged.
+    private func micProblem(_ what: String, fix: String) {
+        let name = Settings.inputDeviceName
+        Timing.log.info("mic: \(what, privacy: .public) \(name, privacy: .public)")
+        overlay.showError("\(what) \(name)", fix: fix)
+    }
+
+    /// Stray taps (#242): a settled tap that accepted nothing, with nothing showing. The third within 10 s says to hold.
+    private var tapHint = TapHint()
+    private func tapSettled() {
+        if overlay.tapped() { tapHint.reset(); return }
+        if !overlay.isShowing, tapHint.tap(at: Date()) { overlay.showNotice("Hold \(TriggerKey.current(.standard).name) to talk: a tap cancels") }
     }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
     /// the `LastInsert` made after it.
-    private func terminalStamp() -> TerminalStamp? {
+    /// `after` (#232): characters between the insert and the cursor, carried over from the insert it replaces.
+    private func terminalStamp(after: Int = 0) -> TerminalStamp? {
         guard let app = NSWorkspace.shared.frontmostApplication, isTerminal(app) else { return nil }
-        return TerminalStamp(app: app.processIdentifier, keyDowns: hotkey.keyDowns)
+        return TerminalStamp(app: app.processIdentifier, keyDowns: hotkey.keyDowns, after: after)
     }
 
     /// Bundle ID → `Terminal.detect` (#92).
@@ -797,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 retype: \(n) backspaces of \(typed.count) graphemes / \(typed.utf16.count) utf16, \
                 paste \(paste.count) of \(new.count) graphemes / \(paste.utf16.count) of \(new.utf16.count) utf16
                 """)
-            await TextIO.retype(deleting: n, then: paste)
+            await TextIO.retype(deleting: n, then: paste, around: last.terminal?.after ?? 0)  // #232: mid-line
             return true
         }
         guard let field = TextIO.focusedElement(), await TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
@@ -818,7 +859,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `restore`: an edit's pre-edit insert (#236), the last insert again once undone, so a tap-then-hold can edit it anew.
     private func undo(_ inserted: LastInsert<AXUIElement>?, previous: String = "", id: UUID, unlearn: [String] = [],
                       restore: LastInsert<AXUIElement>? = nil) async -> Bool {
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())  // before the undo's own keystrokes, as in editInsert
+        // Before the undo's own keystrokes, as in editInsert.
+        let (terminal, axUndo) = (terminalStamp(after: inserted?.terminal?.after ?? 0), axUndoStamp())
         let path = inserted?.terminal != nil ? "terminal backspaces" : inserted?.axUndo != nil ? "AX takeBack" : "⌘Z"
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-"
         Timing.log.info("undo: \(path, privacy: .public), app \(app, privacy: .public)")
@@ -850,6 +892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Timing.log.info("undo: forgot \(self.learned.forget(unlearn)) learned terms")
         stats.update { $0.undone(id) }
         history.append(HistoryEvent(.undo, id: id))
+        PracticeField.practiced { $0.record(.undo) }  // #243
         return true
     }
 
@@ -1000,6 +1043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
+        pipeline.snippets = snippets.snippets  // or a reused preview would skip the snippet
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         // #170: the preview shows the formatted text
         (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
@@ -1058,7 +1102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func watchTyping(_ field: AXUIElement, pasted: String, transcript: String, id: UUID?, written: [String] = []) {
         typing?.end()
         typing = nil
-        guard terminalStamp() == nil, !ScreenContext.isSensitive() else { return }
+        // #243: not the practice field, whose AX observer would wait on PopTalk's own main thread.
+        guard terminalStamp() == nil, !ScreenContext.isSensitive(), !PracticeField.owns(field) else { return }
         let store = store
         typing = TypingWatch(field: field, pasted: pasted, transcript: transcript, known: { store.terms },
             typed: { [weak self] in
@@ -1127,8 +1172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remember(text)
         // Focus moved while we worked: don't paste into the wrong app; leave the result on the clipboard.
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text.trimmingCharacters(in: .whitespaces), forType: .string)
+            ClipboardGuard.setTemporary(text.trimmingCharacters(in: .whitespaces))  // #247: kept out of clipboard managers
             overlay.showError("App changed — result copied to clipboard")
             return "App changed — result copied to clipboard"
         }
@@ -1136,8 +1180,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pasted = true
         var space = ""
         let field = TextIO.focusedElement()
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        var (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        // #232: a terminal selection (only ever one on the input line, `TextIO.selectedText`) is edited by keys, since a
+        // paste lands at the cursor and leaves it. Its insert is the whole new selection, `after` characters back.
+        let lineEdit = terminal != nil ? (raw.request.selection ?? replacing).flatMap { $0.isEmpty ? nil : $0 } : nil
+        var lastText = text
         switch result.outcome {
+        case _ where lineEdit != nil:
+            let sel = lineEdit!
+            lastText = switch result.outcome {
+            case .insertBefore(let s): s + sel
+            case .insertAfter(let s): sel + s
+            default: text
+            }
+            guard let after = await TextIO.editInputLine(sel, to: lastText) else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(lastText, forType: .string)
+                overlay.showError(Self.selectionMoved)
+                return Self.selectionMoved
+            }
+            terminal = terminal.map { TerminalStamp(app: $0.app, keyDowns: $0.keyDowns, after: after) }
+            label = switch result.outcome { case .replaceSelection(_, let l), .insert(_, let l): l; default: "Inserted" }
         case .insert(let s, let l):
             // With a known cursor the pipeline already spaced it.
             space = cursorKnown || replacing != nil ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
@@ -1156,7 +1219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let wrote: [String] = if case .insert = result.outcome { written(raw, result, inserted: text) } else { [] }
         lastInsert = pasted ? field.map {
-            var last = LastInsert(target: $0, text: text, requestID: id, reprocess: reprocess,
+            var last = LastInsert(target: $0, text: lastText, requestID: id, reprocess: reprocess,
                                   prefix: space, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
             last.written = wrote
             // After the paste: the text a tap-then-hold edit (#110) must find unchanged.
@@ -1168,12 +1231,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text, id: id) }
         if pasted { conventions.wrote(text) }  // #199: in memory, to compare the user's spellings with
+        if pasted { PracticeField.practiced { $0.applied(result.outcome, asHeard: result.asHeard) } }  // #243
         // No confirmed paste: ⌘Z could undo something unrelated (e.g. a Finder move).
         let inserted = lastInsert
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
         var replaced = ""
         if case .replaceSelection = result.outcome, inserted?.axUndo != nil { replaced = raw.request.selection ?? "" }
         if let replacing, inserted?.axUndo != nil { replaced = replacing }
+        if let lineEdit { replaced = lineEdit }  // #232: by keys again (`replaceLast`)
         let undo: (() async -> Bool)? = pasted && undoable(inserted) ? { [weak self, replaced, wrote] in
             await self?.undo(inserted, previous: replaced, id: id, unlearn: wrote) ?? false
         } : nil
@@ -1248,7 +1313,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.toolTip = "Copy to the clipboard"
             }
         }
+        // #242: the same setting as Settings → General; the connected mics, the one recording checked.
+        let input = menu.addItem(withTitle: "Input", action: nil, keyEquivalent: "")
+        input.submenu = NSMenu()
+        let devices = Settings.inputDevices
+        let chosen = Settings.inputDeviceUID.flatMap { uid in devices.contains { $0.uniqueID == uid } ? uid : nil } ?? ""
+        let fallback = AVCaptureDevice.default(for: .audio)?.localizedName
+        for (uid, name) in [("", "System Default" + (fallback.map { " (\($0))" } ?? ""))] + devices.map({ ($0.uniqueID, $0.localizedName) }) {
+            let item = input.submenu!.addItem(withTitle: name, action: #selector(chooseInput(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = uid
+            item.state = uid == chosen ? .on : .off
+        }
+        // #240: a saved instruction, run on the selection of the app the menu opened over.
+        menuApp = NSWorkspace.shared.frontmostApplication
+        let rewrites = menu.addItem(withTitle: "Rewrite Selection", action: nil, keyEquivalent: "")
+        rewrites.submenu = NSMenu()
+        for instruction in Rewrites.load(.standard) {
+            let item = rewrites.submenu!.addItem(withTitle: RecentResults.menuTitle(instruction),
+                                                 action: busy || recording ? nil : #selector(runRewrite(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = instruction
+        }
+        rewrites.submenu!.addItem(.separator())
+        rewrites.submenu!.addItem(withTitle: "Edit Rewrites…", action: #selector(editRewrites), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -1262,6 +1352,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             busy = false
         }
     }
+
+    @objc private func chooseInput(_ item: NSMenuItem) {
+        guard let uid = item.representedObject as? String else { return }
+        UserDefaults.standard.set(uid, forKey: Settings.inputDeviceKey)
+    }
+
+    /// The app the status menu last opened over (#240).
+    private var menuApp: NSRunningApplication?
+    static let nothingSelected = "Nothing selected"
+
+    /// Rewrite Selection (#240): runs a saved instruction on the selection as a hold over it with the instruction said
+    /// would, without audio: the same pipeline, overlay diff, undo, history and Stats. The status menu doesn't take
+    /// focus; if focus moved anyway, the app it opened over is brought back first.
+    @objc private func runRewrite(_ item: NSMenuItem) {
+        guard let instruction = item.representedObject as? String, !busy, !recording else { return }
+        busy = true
+        let app = menuApp
+        Task {
+            defer { busy = false; offerCleanup() }
+            if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+                app.activate()
+                try? await Task.sleep(for: .milliseconds(200))  // ponytail: fixed wait; poll frontmost if an app is slower
+            }
+            let front = NSWorkspace.shared.frontmostApplication
+            targetPID = front?.processIdentifier
+            let (started, t0) = (Date(), Timing.start())
+            guard let selection = await TextIO.selectedText() else { overlay.showNotice(Self.nothingSelected); return }
+            overlay.showWorking(heard: instruction)
+            let (snapshot, profile) = await ScreenContext.capture(terminal: front.map { isTerminal($0) } ?? false)
+            await process(Request(transcript: instruction, selection: selection, context: snapshot, cleanup: profile.cleanup),
+                          raw: instruction, boost: [], sources: profile.sources, samples: nil, started: started, app: front, since: t0)
+        }
+    }
+
+    @objc private func editRewrites() { openSettings(at: .general) }
 
     /// A Recent item: copies its text, marked so clipboard managers don't record or show it.
     @objc private func copyRecent(_ item: NSMenuItem) {
@@ -1288,6 +1413,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openSettings(at: status.value.needsAttention ? (status.value.missing.isEmpty ? .models : .permissions) : nil)
     }
 
+    private var setupWindow: NSWindow?
+
+    /// The guided setup (#243). Built afresh each time; closing it (Done, Skip or the close button) counts as done and
+    /// stops its mic test.
+    @objc private func showSetup() {
+        guard !recording, !busy else { return }  // never take focus from a dictation
+        if setupWindow == nil {
+            let meter = MicMeter()
+            let view = SetupView(status: status, meter: meter, retry: { [weak self] in self?.loadTranscriber(); self?.prepareModels() },
+                                 close: { [weak self] in self?.setupWindow?.close() })
+            let w = SetupWindow(contentViewController: NSHostingController(rootView: view.tint(Brand.accentColor)))
+            w.title = "PopTalk Setup"
+            w.styleMask.remove(.resizable)
+            w.isReleasedWhenClosed = false
+            w.center()
+            w.onClose = { [weak self] in
+                meter.stop()
+                FirstRun.finish(.standard)
+                self?.setupWindow = nil
+            }
+            setupWindow = w
+        }
+        NSApp.activate()
+        setupWindow?.makeKeyAndOrderFront(nil)
+        setupWindow?.orderFrontRegardless()  // as in `openSettings` (#153)
+    }
+
     /// Opens Settings at `tab`, or at the last-viewed tab when nil.
     private func openSettings(at tab: SettingsTab?) {
         if settingsWindow == nil {
@@ -1297,11 +1449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
             tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
-                let view = SettingsView(tab: t, status: status, store: store, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
+                let view = SettingsView(tab: t, status: status, store: store, snippets: snippets, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }
-                let host = NSHostingController(rootView: view)
+                let host = NSHostingController(rootView: view.tint(Brand.accentColor))
                 host.sizingOptions = .preferredContentSize  // window tracks the content's fitting size
                 let item = NSTabViewItem(viewController: host)
                 item.label = t.title

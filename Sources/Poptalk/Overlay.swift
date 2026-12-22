@@ -142,8 +142,9 @@ final class Overlay {
         show(Self.workingHUD(heard ?? preview), for: nil)
     }
     /// `heard` and `retry` (#184): an edit that did nothing quotes the instruction as heard and how to try again.
-    func showError(_ msg: String, heard: String? = nil, retry: String? = nil) {
-        show(Self.errorHUD(msg, heard: heard, retry: retry), for: heard == nil ? 3 : 4)
+    /// `fix`: how to fix it, small below (#242), up longer to read.
+    func showError(_ msg: String, heard: String? = nil, retry: String? = nil, fix: String? = nil) {
+        show(Self.errorHUD(msg, heard: heard, retry: retry, fix: fix), for: fix != nil ? 6 : heard == nil ? 3 : 4)
         Sounds.play(.problem)
     }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
@@ -174,11 +175,17 @@ final class Overlay {
     }
 
     /// A right-⌥ tap that stood alone (#111): accepts the showing offer, if any.
-    func tapped() {
+    /// False when there was nothing to accept.
+    @discardableResult
+    func tapped() -> Bool {
         let accept = tapAccept
         tapAccept = nil
         accept?()
+        return accept != nil
     }
+
+    /// Up, or fading out.
+    var isShowing: Bool { panel.isVisible }
 
     /// A right-⌥ double tap: undoes the showing outcome, if it has an undo.
     func doubleTapped() {
@@ -321,8 +328,8 @@ final class Overlay {
                    tail: true, label: "Working…")
     }
 
-    static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil) -> HUD {
-        var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg)
+    static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil, fix: String? = nil) -> HUD {
+        var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg, label: fix)
         if let heard = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty { h.heard = "“\(heard)”" }
         if let retry { (h.label, h.keys) = ("Nothing changed", [(triggerCap, retry)]) }
         return h
@@ -350,9 +357,9 @@ final class Overlay {
                            note: String? = nil, undo: Bool, vocabulary: String?, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
         let r = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let said = heard?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var h = HUD(glyph: .symbol("checkmark"), tint: .systemBlue, label: note.map { "\(text) · \($0)" } ?? text, strip: strip)
+        var h = HUD(glyph: .symbol("checkmark"), tint: Brand.accent, label: note.map { "\(text) · \($0)" } ?? text, strip: strip)
         if r.isEmpty {
-            (h.glyph, h.tint, h.act, h.label) = (.symbol("arrow.uturn.backward"), .systemTeal, text, note)
+            (h.glyph, h.tint, h.act, h.label) = (.symbol("arrow.uturn.backward"), Brand.accent, text, note)
         } else if edit {
             (h.glyph, h.tint, h.editMarks) = (.symbol("pencil"), .systemIndigo, true)
             if !said.isEmpty { h.heard = "“\(said)”" }
@@ -555,10 +562,6 @@ enum Capsule {
     static let maxWidth: CGFloat = 640
     /// Insets: 10 left, 28 glyph, 10 gap, body, 14 right.
     private static let bodyX: CGFloat = 48, maxBody = maxWidth - bodyX - 14
-    /// Corrected words' text: the accent, 30% darker in light mode so it reads on the glass.
-    private static let corrected = NSColor(name: nil) { a in
-        a.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? NSColor.controlAccentColor.blended(withFraction: 0.3, of: .black)! : .controlAccentColor
-    }
     /// An edit's diff (#184): added words blue, removed ones red and struck through, so the strike carries it without
     /// colour; the speech models' other hearings orange. Each a text and a fill, for light and dark.
     private static func shade(_ light: UInt32, _ dark: UInt32) -> NSColor {
@@ -603,8 +606,8 @@ enum Capsule {
             if hud.settled > 0 { add(NSRange(location: 0, length: min(hud.settled, len)), [.foregroundColor: NSColor.secondaryLabelColor]) }
             for r in hud.mainMarks {
                 add(r, hud.editMarks ? [.backgroundColor: insertedFill, .foregroundColor: insertedText]
-                    : [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor,
-                       .foregroundColor: hud.mainColor == .labelColor ? corrected : hud.mainColor])
+                    : [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: Brand.accent,
+                       .foregroundColor: hud.mainColor == .labelColor ? Brand.accent : hud.mainColor])
             }
             for r in hud.struck {
                 add(r, [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: removedText,

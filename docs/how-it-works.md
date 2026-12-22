@@ -37,6 +37,17 @@ The timings, with their defaults. The first two change in Settings → Advanced 
 
 Hold right ⌥, talk, and release. A tap under 300 ms cancels, and so does pressing another key while ⌥ is down (⌥E and the like), except Space, which goes [hands-free](#hands-free).
 
+Three taps that cancel within 10 seconds show "Hold to talk: a tap cancels" (#242, `TapHint`). Only taps that stand alone with the overlay hidden count: a double tap, a tap that accepts an offer, and any hold start the count over.
+
+### Mic problems
+
+When a recording gives nothing to transcribe, the overlay says which of two things happened (#242, `AudioGate.verdict`):
+
+- **No audio at all**: no buffers, or every sample below 16-bit resolution (digital silence). That is a muted input, a closed lid's built-in mic, or a dead or wrong device. The error names the input ("No sound from ‹mic›") and says how to fix it: check it's on and unmuted, or choose another from the menu bar's Input submenu. The submenu lists the connected mics, with the one in use checked, and sets the same thing as Settings → General → Input device. A mic that fails to open says "Couldn't open ‹mic›" the same way. The device name is logged; nothing else about the audio is.
+- **Audio but no speech**: below the level gate, no voice by the [silence check](#silence-check), or an empty transcript. A short notice says "Didn't hear any speech".
+
+Both need the hold to last at least 1 s (`AudioGate.reportAfter`). A shorter one is taken for an accidental hold just past the tap threshold, and ends as before: no card, only Basso. Either way Basso plays once.
+
 ### Sounds
 
 With Settings → General → "Play sounds" on (the default), PopTalk plays quiet macOS system sounds (#244): Tink when the recording bubble shows, Pop with the result, Basso on an error or when nothing was heard. Undo and adding a word to your vocabulary make no sound.
@@ -138,6 +149,12 @@ stateDiagram-v2
 Select text (or tap, then hold, for the last insert), hold right ⌥ and say what to do with it. The edit model rewrites the selection, and the overlay shows the change.
 
 An edit whose reply PopTalk turns down (the instruction echoed back, the text doubled) leaves the text as it was. The overlay says "No change — say it another way" (#175).
+
+### Saved rewrites
+
+The menu bar's Rewrite Selection lists saved instructions ("Make it more formal", "Turn into bullet points"; edit them in Settings → General → "Edit Rewrites…"). Picking one runs it on the selection exactly as if you had held right ⌥ over it and said it (#240): the instruction text goes in as the transcript, skipping the microphone and speech recognition, and through the same edit path, so the overlay shows the same diff, a double tap undoes it, history records it (with history on) and Stats count it as a voice edit. It works with the speech model still loading; the edit model has to be ready, as for any edit.
+
+The status menu doesn't take focus, so the selection is read from the app you were in. If that app is no longer in front when the menu closes, PopTalk brings it back first. With nothing selected, the overlay says "Nothing selected". There's no length check of its own: the edit model's reply is capped at 1,024 tokens (about 700 words) and 20 s, and a longer rewrite fails with "Didn't understand the model's reply" or "Model took too long", leaving the text as it was. Instructions are stored in local `UserDefaults` (`rewrites`), never synced. A shortcut per rewrite isn't there yet.
 
 ### Fixing a misheard word
 
@@ -254,6 +271,8 @@ With Settings → Context → "Learn how I write from my typing" on (off by defa
 
 In a terminal, ⌘Z isn't a text undo, so undo removes the dictated text with backspaces. It only works if you haven't typed since, and not for dictations containing a line break. Editing the last insert, or undoing an edit, backspaces only from the first character that changes and pastes the rest, so a new final word costs a few keys, not the whole line.
 
+A selection in a terminal is the terminal's highlight, not the shell's, so PopTalk only edits one on the input line (#232): the cursor's row, which the terminal reports over Accessibility, where the selected text appears exactly once. It then moves with ← to the end of the change, backspaces over the changed characters, pastes the new ones and moves back with →; undo and a tap-then-hold edit of the result do the same. Any other selection, such as a highlight left in the scrollback after copying output, is ignored and what you say is dictated at the cursor. PopTalk never presses ⌘C in a terminal to read one. It assumes the cursor is at the end of what you typed, before a right prompt, so a cursor moved back with ← throws the edit off. It needs a terminal that reports the cursor's row, as iTerm2 and Rex do; Ghostty (and apps built on it) doesn't, so a selection there is always ignored. If the line changes before the edit lands, the overlay says "Selection moved" and the result goes to the clipboard.
+
 PopTalk treats these as terminals:
 
 - Ghostty, Terminal, iTerm2, kitty, WezTerm, Alacritty, Warp, Hyper, Tabby and Rex
@@ -274,6 +293,17 @@ Some spoken commands are applied in code, before the cleanup model sees the text
 | Spoken numbers | Digits: "twenty five percent" → 25%, "three thirty pm" → 3:30 PM | Where unambiguous; zero to nine stay words in prose |
 
 A spoken mark reads as a command at the end of the dictation, beside a pause, or before a capitalized word, and not after "a", "the", "to" and the like. So "lunch, question mark" → "lunch?", but "put a question mark after it" stays. "period" and "full stop" also need a pause before them. When that's unclear the words stay.
+
+## Snippets
+
+A snippet is a trigger phrase and a saved text (#239). When a dictation is only a trigger ("office address", "calendar link"), PopTalk inserts the text as you saved it, line breaks included, and skips everything else: no spoken formatting, cleanup model, format, writing conventions or term learning. The overlay says "Snippet", and undo works as for any insert. Add, edit and delete them in Settings → Vocabulary → Snippets.
+
+- **Matching.** The whole dictation must be the trigger. Case, punctuation, spacing, hyphens and hesitations (um, uh) don't count, so "Um, office address." matches; "my office address is on Main Street" doesn't, and goes through the pipeline as usual. A trigger inside a longer dictation never fires.
+- **When.** Right after hesitations are stripped, before anything else, on the transcript the cleanup would get (with Best of, the picked one). The live preview shows the snippet text too.
+- **Over a selection** (or on a tap, then hold, over the last insert) the text replaces it, as a dictation would, rather than being read as an instruction. With ⌘ it replaces it too.
+- **Raw.** With Shift held, nothing is expanded: you get the words as heard.
+- **Recognition.** Triggers aren't added to the recognizer's boost list: they are everyday words Parakeet already hears, and boosting them would pull other dictations toward them.
+- **Storage.** `snippets.json` next to `vocabulary.json`, on this Mac only (no iCloud sync yet). Snippet text is never logged; with history on, a snippet dictation is recorded like any other, with its inserted text and no model call.
 
 ## While the model loads, and the safety net
 
@@ -306,7 +336,9 @@ flowchart TD
     Ctx -.-> ASR
     ASR --> Sh{"Shift held?"}
     Sh -- yes --> Raw["Insert as heard"]
-    Sh -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
+    Sh -- no --> Sn{"Only a snippet trigger?"}
+    Sn -- yes --> SnI["Insert the snippet text"]
+    Sn -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
     Sel -- "yes, without ⌘" --> Ed["The edit path"]
     Sel -- "yes, with ⌘:<br/>said again in its place" --> Pre
     Sel -- no --> Pre["Prepass: hesitations, casing fix,<br/>spoken commands, numbers"]
@@ -323,7 +355,7 @@ flowchart TD
 
 ### Silence check
 
-A recording with no voice in it ends as an empty transcript does ("Nothing"), without the recognizers or the language model, which otherwise make up words from silence (#167).
+A recording with no voice in it ends as an empty transcript does ("Nothing", with "Didn't hear any speech" for a hold of 1 s or more, see [mic problems](#mic-problems)), without the recognizers or the language model, which otherwise make up words from silence (#167).
 
 - [Silero VAD](https://github.com/snakers4/silero-vad) (FluidAudio's `VadManager`, loaded with the speech models) scores each 256 ms of the recording.
 - If no chunk reaches 0.7 (`AudioGate.voiceThreshold`), the recording is silent. Silent history clips peaked at 0.24–0.51, speech at 0.99–1.00.

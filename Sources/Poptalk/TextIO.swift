@@ -8,10 +8,20 @@ import PoptalkCore
 enum TextIO {
     enum Key: CGKeyCode { case c = 8, v = 9, z = 6, delete = 51, left = 123, right = 124 }
 
-    static func selectedText() async -> String? {
+    /// `terminal` (#232): only a selection on the input line counts (`inputLine`), else nil so the utterance dictates;
+    /// never ⌘C there, a highlight in scrollback isn't the shell's.
+    static func selectedText(terminal: Bool = false) async -> String? {
         let start = ContinuousClock.now
         defer { Timing.mark("selection", since: start) }
+        if let v = PracticeField.focused { return PracticeField.selectedText(v) }  // #243
         guard !ScreenContext.isSensitive() else { return nil }  // never ⌘C out of a password field or manager
+        if terminal {
+            guard let line = inputLine() else { Timing.log.info("selection: terminal, no cursor row over AX"); return nil }
+            guard let sel = line.selection else { return nil }
+            let on = Terminal.afterSelection(sel, in: line.row, at: line.offset) != nil
+            Timing.log.info("selection: terminal, \(on ? "on the input line" : "ignored, not on the input line", privacy: .public)")
+            return on ? sel : nil
+        }
         let system = AXUIElementCreateSystemWide()
         var focused: CFTypeRef?
         if AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
@@ -33,14 +43,43 @@ enum TextIO {
         }
     }
 
+    /// #232: the focused terminal's cursor row (`AXInsertionPointLineNumber`, `AXRangeForLine`: Terminal, iTerm2, Rex;
+    /// not Ghostty, which gives no cursor), its highlight, and the highlight's UTF-16 offset in the row. Nil when the
+    /// terminal doesn't say where the cursor is.
+    static func inputLine() -> (row: String, selection: String?, offset: Int?)? {
+        guard let el = focusedElement() else { return nil }
+        // The row alone (AXStringForRange), not the whole scrollback (AXValue), which can be megabytes.
+        var n: CFTypeRef?, r: CFTypeRef?, s: CFTypeRef?, line = CFRange()
+        guard AXUIElementCopyAttributeValue(el, kAXInsertionPointLineNumberAttribute as CFString, &n) == .success, let n,
+              AXUIElementCopyParameterizedAttributeValue(el, kAXRangeForLineParameterizedAttribute as CFString, n, &r) == .success,
+              let r, CFGetTypeID(r) == AXValueGetTypeID(), AXValueGetValue(r as! AXValue, .cfRange, &line),
+              AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, r, &s) == .success,
+              let row = s as? String
+        else { return nil }
+        let sel = selectedText(in: el).flatMap { $0.isEmpty ? nil : $0 }
+        return (row, sel, sel == nil ? nil : selectedRange(in: el).map { $0.location - line.location })
+    }
+
+    /// #232: replaces `selection`, still on the terminal's input line, with `new` by keys (`Terminal.lineEdit`): ← to
+    /// the end of the change, ⌫, paste, → back. Nil, nothing sent, once it isn't there exactly once; else the
+    /// characters between `new` and the cursor.
+    static func editInputLine(_ selection: String, to new: String) async -> Int? {
+        guard let line = inputLine(),
+              // The highlight may be gone by now (the shell redrew): then its offset says nothing.
+              let after = Terminal.afterSelection(selection, in: line.row, at: line.selection == selection ? line.offset : nil),
+              let keys = Terminal.lineEdit(from: selection, after: after, to: new) else { return nil }
+        Timing.log.info("line edit: \(keys.left) ←, \(keys.backspaces) ⌫, paste \(keys.paste.count) graphemes")
+        await retype(deleting: keys.backspaces, then: keys.paste, around: keys.left)
+        return keys.after
+    }
+
     static func replaceSelection(_ s: String) async { await paste(s) }
     /// Pastes `s`. Returns false if nothing is focused at all: the paste is still sent, but `s` stays on
     /// the clipboard so it isn't lost. Any focused element (including Electron/terminal fields that don't
     /// report a settable value) gets the normal paste-and-restore, so the user's clipboard survives.
     static func insert(_ s: String) async -> Bool {
         guard focusedElement() != nil else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(s, forType: .string)
+            ClipboardGuard.setTemporary(s)  // #247: kept out of clipboard managers
             press(.v, flags: .maskCommand)
             return false
         }
@@ -49,6 +88,7 @@ enum TextIO {
     }
 
     static func focusedElement() -> AXUIElement? {
+        if PracticeField.focused != nil { return PracticeField.element }  // #243
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString,
                                             &focused) == .success, let focused else { return nil }
@@ -58,6 +98,7 @@ enum TextIO {
     /// Where the focused field is, for the overlay to avoid (#78): the caret (or selection) bounds, else the
     /// element's frame; AX coordinates (top-left origin). Geometry only. Bounded by the process-wide AX timeout.
     static func focusedRect() -> CGRect? {
+        if let v = PracticeField.focused { return PracticeField.caretRect(v) }  // #243
         guard let el = focusedElement() else { return nil }
         func get<T>(_ v: CFTypeRef?, _ type: AXValueType, _ out: T) -> T? {
             guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
@@ -80,16 +121,21 @@ enum TextIO {
 
     /// The field's whole text, when the app exposes it.
     static func value(of el: AXUIElement) -> String? {
+        if PracticeField.owns(el) { return PracticeField.focused?.string }  // #243
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success else { return nil }
         return v as? String
     }
 
     /// The end of the field's selection (the caret, after a paste), in UTF-16 units like AX ranges.
-    static func caret(in el: AXUIElement) -> Int? { selectedRange(in: el).map { $0.location + $0.length } }
+    static func caret(in el: AXUIElement) -> Int? {
+        if PracticeField.owns(el) { return PracticeField.focused.map(PracticeField.caret) }  // #243
+        return selectedRange(in: el).map { $0.location + $0.length }
+    }
 
     /// Selects the last occurrence of `s` in `field`; true only if the selection then reads back as exactly `s`.
     static func selectLast(_ s: String, in field: AXUIElement) async -> Bool {
+        if PracticeField.owns(field) { return PracticeField.focused.map { PracticeField.selectLast(s, in: $0) } ?? false }  // #243
         guard let v = value(of: field), let r = v.range(of: s, options: .backwards) else { return false }
         let ns = NSRange(r, in: v)  // AX ranges count UTF-16 units
         return await select(location: ns.location, length: ns.length, expecting: s, in: field)
@@ -140,17 +186,18 @@ enum TextIO {
     }
 
     static func insertAfterSelection(_ s: String) async {
-        press(.right)
+        if let v = PracticeField.focused { PracticeField.collapse(v, toEnd: true) } else { press(.right) }  // #243
         await paste(s)
     }
 
     static func insertBeforeSelection(_ s: String) async {
-        press(.left)
+        if let v = PracticeField.focused { PracticeField.collapse(v, toEnd: false) } else { press(.left) }  // #243
         await paste(s)
     }
 
     /// ⌘Z, once the modifiers are up (#109): sent while right ⌥ is still down it could arrive as ⌥⌘Z.
     static func undo() async {
+        if let v = PracticeField.focused { v.undoManager?.undo(); return }  // #243
         await modifiersUp()
         press(.z, flags: .maskCommand)
     }
@@ -170,13 +217,19 @@ enum TextIO {
     /// right ⌥ held, the deletes would be ⌥⌫, delete a word), then space the deletes. The undo was Esc, held as it fired.
     /// ponytail: cause not pinned (the held Esc, a delete in flight through the overlay's key tap as it was torn
     /// down, which #111 removed, or the app dropping a burst). If one still goes missing, slow the deletes.
-    static func retype(deleting n: Int, then s: String) async {
+    /// `around` (#232): ← that many first and → as many after, for text before the cursor rather than right at it.
+    static func retype(deleting n: Int, then s: String, around: Int = 0) async {
         await modifiersUp()
-        for _ in 0..<n {
-            press(.delete)
-            try? await Task.sleep(for: .milliseconds(3))
+        func keys(_ key: Key, _ count: Int) async {
+            for _ in 0..<count {
+                press(key)
+                try? await Task.sleep(for: .milliseconds(3))
+            }
         }
+        await keys(.left, around)
+        await keys(.delete, n)
         if !s.isEmpty { await paste(s) }
+        await keys(.right, around)
     }
 
     /// Paste Last Result (#241): the normal paste, once ⌃⌘ from its shortcut are up, so the app sees ⌘V, not ⌃⌘V.
@@ -186,6 +239,7 @@ enum TextIO {
     }
 
     private static func paste(_ s: String) async {
+        if let v = PracticeField.focused { PracticeField.insert(s, into: v); return }  // #243: no clipboard, no ⌘V
         let pb = NSPasteboard.general
         await ClipboardGuard.withPreserved(pb) {
             ClipboardGuard.setTemporary(s, on: pb)

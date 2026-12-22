@@ -7,7 +7,8 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Trigger key | Right ⌥ | The key every gesture runs from ([the hotkey](how-it-works.md#the-hotkey)): right ⌥, left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe. With right ⇧, raw is left ⇧; with right ⌘, say it again is left ⌘. With Fn it warns while System Settings › Keyboard › "Press 🌐 key to" isn't Do Nothing, since each tap would also run that. |
-| Input device | | The microphone PopTalk records from. |
+| Input device | System default | The microphone PopTalk records from. Also in the menu bar's Input submenu. A chosen mic that isn't connected falls back to the system default. |
+| Rewrites | 5 instructions | "Edit Rewrites…": the saved instructions the menu bar's Rewrite Selection runs ([rewrites](how-it-works.md#saved-rewrites)). Edit one in place, drag to reorder, delete, add, or restore the defaults: "Make it more formal", "Make it shorter", "Turn into bullet points", "Fix grammar and spelling", "Translate to English". Stored on this Mac only, not synced. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
 | Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
 | Reset overlay position | | Forgets where you [dragged the overlay](how-it-works.md#position-and-status-icons). |
@@ -65,14 +66,26 @@ A profile for an app, a website, or an app and a website changes these for that 
 
 Shows the live status of each permission.
 
+## Setup
+
+Not a Settings tab: a window of its own (#243), shown at launch until you finish or skip it once, and any time from the menu bar's "Setup…". An install from before it counts as set up. Its four steps:
+
+| Step | What it does |
+| --- | --- |
+| Permissions | Microphone, Accessibility and Screen Recording (optional), each with its live status and a button to its System Settings pane. Input Monitoring shows too when the hotkey still doesn't work with Accessibility granted. |
+| Models | The speech and language models' download and load status. They start downloading at launch, whether or not the window is open. |
+| Microphone | The input device (the same setting as General) and a live level meter. The mic runs only while this step shows. |
+| Try it | A practice field and a checklist that ticks as you dictate, undo, edit a selection by voice, edit the last insert (tap, then hold) and dictate raw (⇧) in it. PopTalk writes to this field directly rather than over Accessibility, and reads none of its own windows as screen context. |
+
 ## Vocabulary
 
-Your saved terms. Add, edit (double-click or the pencil) or delete them, each with optional "heard as" forms the recognizer should map to it.
+Two panes, Terms and Snippets. Terms are your saved terms. Add, edit (double-click or the pencil) or delete them, each with optional "heard as" forms the recognizer should map to it.
 
 - PopTalk offers to remember a correction; it never saves one silently.
 - Imports from FluidVoice.
 - Each term shows its Uses (how many times PopTalk wrote it, since Stats were last reset) and when it was Last used. A use counts when the inserted text spells the term more often than the speech recognizer heard it, and is taken back if you undo the dictation or type or say over the term.
 - Below, "Learned from screen" lists [remembered screen terms](matching-terms.md#learned-screen-terms), up to 200, newest first: move one to your vocabulary, delete it, or forget all.
+- Snippets, the tab's second pane: [spoken shortcuts](how-it-works.md#snippets). Each has a trigger and a text (several lines allowed); add, edit (double-click or the pencil) or delete them. An empty trigger, or one another snippet has (ignoring case and punctuation), shows a warning and can't be saved. Stored in `snippets.json` next to `vocabulary.json`, on this Mac only.
 
 ## Stats
 
@@ -121,6 +134,8 @@ Not settings, but in the same place:
 | --- | --- |
 | Don't Read the Screen in ‹app› | Turns the screen sources off for the frontmost app ([Apps](#apps)). |
 | Paste Last Result (⌃⌘V) | Pastes the last result again where the cursor is, through the same paste as a dictation, which puts your clipboard back after. ⌃⌘V works from any app. |
+| Input | The connected microphones, the one recording checked; the same setting as General → Input device. "No sound from ‹mic›" points here ([mic problems](how-it-works.md#mic-problems)). |
+| Rewrite Selection | Runs a saved instruction on the selection in the app the menu opened over, as if you'd held right ⌥ over it and said it ([rewrites](how-it-works.md#saved-rewrites)). "Edit Rewrites…" opens Settings → General. |
 | Recent | The last 10 results, dictations and edits, newest first. Clicking one copies it, marked so clipboard managers don't record it. Kept in memory only, with history on or off, and cleared when PopTalk quits. Results that went into a password field or manager, or while secure input was on, are left out. |
 
 ## For A/B runs

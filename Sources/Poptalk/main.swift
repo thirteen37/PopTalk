@@ -68,4 +68,21 @@ let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
+// #250: key equivalents (⌘X ⌘C ⌘V ⌘A ⌘Z ⇧⌘Z) reach a text field only through the main menu. An accessory app never
+// shows it, and it acts only while a PopTalk window is key: the hotkey tap and ⌃⌘V (a Carbon hot key) come first.
+app.mainMenu = {
+    let main = NSMenu()
+    let appMenu = NSMenu(title: "PopTalk")
+    appMenu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")  // capital: ⇧⌘Z
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    for m in [appMenu, edit] { main.addItem(withTitle: m.title, action: nil, keyEquivalent: "").submenu = m }
+    return main
+}()
 app.run()

@@ -45,7 +45,7 @@ public struct PipelineResult: Equatable, Sendable {
     public var skippedLLM: Bool
     /// Screen or learned terms (not saved vocabulary) whose spelling the casing fix wrote (#87).
     public var recased: [String] = []
-    /// Shift was held (#131, `Pipeline.asHeard`): inserted as heard, so nothing is learned from it.
+    /// Inserted as is: Shift was held (#131, `Pipeline.asHeard`) or a snippet fired (#239). Nothing is learned from it.
     public var asHeard = false
     /// The guard that turned a dictation reply into a raw fallback: empty, echoesContext, length, dropsContent,
     /// dropsCorrection, dropsProtected or fidelityProbe (replay counts); nil when there was no reply or it was used.
@@ -109,6 +109,8 @@ public struct Pipeline: Sendable {
     public var formatComplete: Complete?
     /// The model `formatComplete` runs (#170); nil: the cleanup model.
     public var formatModel: String?
+    /// Saved snippets (#239): a dictation that is only a trigger inserts its text, before any other step.
+    public var snippets: [Snippet] = []
 
     public init(complete: @escaping Complete, vocabulary: VocabularyStore, learned: [VocabTerm] = [], lexicon: [String] = [],
                 cleanupModel: String, editModel: String,
@@ -149,6 +151,10 @@ public struct Pipeline: Sendable {
         let transcript = Self.stripHesitations(r.transcript)
         mark("stripHesitations", transcript != r.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
+        // #239: as is, without the model; over a selection, in its place, as a dictation would be.
+        let snippet = Self.snippet(r, snippets)
+        if !snippets.isEmpty { mark("snippet", snippet != nil) }
+        if let snippet { return snippet }
 
         guard let selection = r.selection, !selection.isEmpty else {
             let screen = r.context.titleAndDomain + "\n" + Prompts.trimmedContext(r.context)
@@ -708,6 +714,15 @@ extension Pipeline {
         let selected = !(r.selection ?? "").isEmpty
         var res = PipelineResult(outcome: selected ? .replaceSelection(r.transcript, label: "Raw")
                                  : .insert(leadingSpace(r.context) + r.transcript, label: "Raw"))
+        res.asHeard = true
+        return res
+    }
+
+    /// The snippet `r`'s whole transcript triggers, inserted as `asHeard` inserts but labelled "Snippet" (#239).
+    static func snippet(_ r: Request, _ snippets: [Snippet]) -> PipelineResult? {
+        guard let s = Snippet.match(r.transcript, in: snippets), !s.text.allSatisfy(\.isWhitespace) else { return nil }
+        var res = PipelineResult(outcome: (r.selection ?? "").isEmpty ? .insert(leadingSpace(r.context) + s.text, label: "Snippet")
+                                 : .replaceSelection(s.text, label: "Snippet"))
         res.asHeard = true
         return res
     }
