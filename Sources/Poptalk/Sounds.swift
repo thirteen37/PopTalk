@@ -1,4 +1,5 @@
 import AppKit
+import PoptalkCore
 
 /// Audio alerts (#244): "Play sounds" in Settings → General, on by default. macOS system sounds, quiet.
 @MainActor
@@ -21,7 +22,9 @@ enum Sounds {
     /// already running.
     static func play(_ cue: Cue) {
         guard UserDefaults.standard.bool(forKey: key), let s = NSSound(named: cue.rawValue) else { return }
-        s.volume = 0.3  // ponytail: fixed; a volume slider if users ask
+        // ponytail: fixed; a volume slider if users ask. #248: with the output lowered (Tink at the start, the
+        // hands-free warning), louder by as much, so it sounds about the same (capped at 1: 0.25 for 0.3).
+        s.volume = min(1, 0.3 / (Ducking.isLowered ? VolumeDuck.fraction : 1))
         s.stop()  // a cue still playing would make `play()` a no-op
         s.play()
     }
