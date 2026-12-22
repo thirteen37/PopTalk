@@ -8,7 +8,13 @@ The detailed reference: what each key does, how a dictation flows through the pi
 
 ## The hotkey
 
-Everything runs from right ⌥. Hold it to talk; tap it to accept or cancel; double-tap it to undo.
+Everything runs from one key, right ⌥ by default. Hold it to talk; tap it to accept or cancel; double-tap it to undo.
+
+Settings → General → "Trigger key" picks another (#245): left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe (`TriggerKey`). Every gesture below moves with it, and the overlay's keycaps, Settings and the menu name it. Each is a modifier, read from the event tap's modifier-change events by its own side's flag, so the same key on the other side can't hide its release. A tap of one reaches the app as a lone modifier press, which apps ignore. F13–F19 aren't offered: a tap would reach the app as a key press (a terminal can print an escape sequence for one), and keeping them out would take an active event tap on every keystroke.
+
+- **Clashes.** Raw is Shift and say it again is Command, on either side but never the trigger itself: with right ⇧ as the trigger, raw is left ⇧; with right ⌘, say it again is left ⌘.
+- **Fn/Globe.** A lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to" (the emoji picker, the input source or Dictation), and the event tap only listens, so it can't stop that. Settings warns next to the option unless that setting (`AppleFnUsageType` in `com.apple.HIToolbox`) is Do Nothing.
+- The examples below say right ⌥.
 
 | Right ⌥ | Does |
 | --- | --- |

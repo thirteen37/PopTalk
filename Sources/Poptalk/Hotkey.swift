@@ -25,7 +25,7 @@ enum PasteLastKey {
     }
 }
 
-/// Hold-to-talk on Right Option (keycode 61) via a CGEventTap. Events always pass through.
+/// Hold-to-talk on the trigger key (`TriggerKey`, right ⌥ by default, #245) via a CGEventTap. Events always pass through.
 /// A hold where another key is pressed (⌥+e etc.) is cancelled; a tap (under `GestureTiming.tap`) calls `onTap`, which cancels too,
 /// and once the double-tap window passes with nothing else pressed, `onTapSettled`, which accepts a showing offer
 /// (#111). A second tap soon after (`HotkeyGesture`) calls `onTap` and then `onDoubleTap` (undo, #109), on its
@@ -34,7 +34,8 @@ enum PasteLastKey {
 /// (`commanded`) says it again over the hold's target (#221). Modifiers never cancel: only a key-down does.
 @MainActor
 final class Hotkey {
-    private static let rightOption: Int64 = 61
+    /// Read while the key is up, so a change in Settings applies to the next press.
+    private var trigger = TriggerKey.rightOption
     private let onPress: (_ afterTap: Bool) -> Void, onRelease: () -> Void, onCancel: () -> Void, onTap: () -> Void
     private let onTapSettled: () -> Void, onDoubleTap: () -> Void
     private var tap: CFMachPort?
@@ -45,7 +46,7 @@ final class Hotkey {
     var shifted: Bool { gesture.shifted }
     /// Shift made the held press raw, once per press; not called when Shift was already down at the press.
     var onShift: () -> Void = {}
-    /// Command (either side) during this hold, or the last one (#221): a re-say over its target (`Resay`).
+    /// Command (either side, but not the trigger itself) during this hold, or the last one (#221): a re-say over its target (`Resay`).
     var commanded: Bool { gesture.commanded }
     /// Command made the held press a re-say, once per press; not called when Command was already down at the press.
     var onCommand: () -> Void = {}
@@ -89,23 +90,24 @@ final class Hotkey {
         // Ignore keystrokes PopTalk itself posts (⌘C fallback while the key is held).
         if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
         onEvent(type, event)
+        if type == .flagsChanged, !gesture.isPressed { trigger = TriggerKey.current(.standard) }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
             keyDowns += 1
             if gesture.otherKey() { onCancel() }
-        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == Self.rightOption:
-            // NX_DEVICERALTKEYMASK: right ⌥ specifically, so a held left ⌥ can't mask the release.
-            let rightDown = event.flags.rawValue & 0x40 != 0
-            if rightDown, !gesture.isPressed {
+        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == trigger.keycode:
+            // The key's own side (`TriggerKey.isDown`), so a held key on the other side can't mask the release.
+            let down = trigger.isDown(event.flags.rawValue)
+            if down, !gesture.isPressed {
                 // Read at each press, so a change in Settings applies to the next one (#112).
                 (gesture.tap, gesture.doubleTapGap) = (GestureTiming.tap(.standard), GestureTiming.doubleTapGap(.standard))
                 let afterTap = gesture.press(at: Date())
-                gesture.modifiers(shift: event.flags.contains(.maskShift))  // Shift already down
-                gesture.modifiers(command: event.flags.contains(.maskCommand))  // likewise Command (#221)
+                gesture.modifiers(shift: trigger.shift(event.flags.rawValue))  // Shift already down
+                gesture.modifiers(command: trigger.command(event.flags.rawValue))  // likewise Command (#221)
                 onPress(afterTap)
-            } else if !rightDown {
+            } else if !down {
                 let now = Date(), held = gesture.pressedAt.map { now.timeIntervalSince($0) }
                 let release = gesture.release(at: now)
                 if let held {
@@ -125,9 +127,9 @@ final class Hotkey {
                 case nil: break
                 }
             }
-        case .flagsChanged:  // another modifier, never a cancel: Shift (either side) makes the hold raw (#131), Command re-says (#221)
-            if gesture.modifiers(shift: event.flags.contains(.maskShift)) { onShift() }
-            if gesture.modifiers(command: event.flags.contains(.maskCommand)) { onCommand() }
+        case .flagsChanged:  // another modifier, never a cancel: Shift makes the hold raw (#131), Command re-says (#221)
+            if gesture.modifiers(shift: trigger.shift(event.flags.rawValue)) { onShift() }
+            if gesture.modifiers(command: trigger.command(event.flags.rawValue)) { onCommand() }
         default:
             break
         }

@@ -4,7 +4,7 @@ Dictation for macOS that uses what's on your screen, and what it has learned fro
 
 <!-- Demo GIF: dictate a sentence with a name that's visible on screen, then select a misheard word and fix it by spelling it aloud. -->
 
-Hold right ⌥, talk, let go. PopTalk types what you said at the cursor, with fillers and false starts removed. A word you open with ("So", "And", "But", "Well", "Okay", or a short interjection like "Oops," or "By the way,") stays: if the cleanup drops it with the waffle after it, PopTalk puts it back. If text is selected, what you say is treated as an instruction about the selection instead.
+Hold right ⌥ (or [another key](#choosing-the-key)), talk, let go. PopTalk types what you said at the cursor, with fillers and false starts removed. A word you open with ("So", "And", "But", "Well", "Okay", or a short interjection like "Oops," or "By the way,") stays: if the cleanup drops it with the waffle after it, PopTalk puts it back. If text is selected, what you say is treated as an instruction about the selection instead.
 
 ## Why PopTalk
 
@@ -52,6 +52,8 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 
 ## Using it
 
+Everything runs from one key, right ⌥ unless you pick another (below).
+
 | Right ⌥ | Does |
 | --- | --- |
 | Hold | Dictate, or edit the selection |
@@ -75,6 +77,14 @@ scripts/install.zsh        # builds, signs, installs to /Applications and launch
 - "New line", "new paragraph", "quote … unquote" and "open paren … close paren" are applied as formatting. A spoken "question mark", "exclamation mark" or "period" becomes the mark where it reads as a command ("lunch, question mark" → "lunch?"; "put a question mark after it" stays). Spoken numbers become digits where that's unambiguous.
 - Settings → Context → "Learn how I write from my typing" (off by default) learns from what you type whether you write "6pm" or "6 PM", "6m" or "6 meters", US or UK spelling, "ok" or "okay", and words you spell differently from PopTalk, and writes dictations your way. You can pin a form or add your own rules. Counts only, on this Mac; never in terminals, code editors, password fields or private windows. See [writing conventions](docs/how-it-works.md#writing-conventions).
 - Format for the app (Settings → Models, off for now) lays out each dictation in the style of the app it goes into: chat apps get a lowercase start and no final period, email its greeting, paragraphs, lists and sign-off on their own lines, and terminals and Claude paragraphs and lists. Each style is a prompt you can edit ("Edit Styles…", with Reset to Default), and you can add your own and pick it for an app in Settings → Apps. A style may change casing, punctuation, line breaks, lists, and how numbers, dates and times are written ("Dec" or "December", "6" or "six", "3rd" or "third", "7pm" or "7 pm"), never a word: a code check puts the unformatted text in when the model changes one. The format model is PopTalk's own format fine-tune of Gemma 4 E2B, trained to follow any style prompt, edited and added ones included: on 93 held-out cases in styles it never saw it laid out 78 right (format2, #193; format1 74), against 55 for base Gemma 4 E4B and 31 for base E2B. It shares the cleanup model's memory (about 70 MB more) and takes about 0.66 s for a 26–50-word dictation. Base E2B and E4B can be picked in Settings → Advanced.
+
+### Choosing the key
+
+Settings → General → "Trigger key" picks the key: right ⌥ (the default), left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe. Every gesture moves with it, and the overlay, Settings and the menu name the key you picked. A tap of the key reaches the app as a lone modifier press, which apps ignore; Fn is the exception (below).
+
+- With right ⇧, hold left ⇧ for a raw dictation; with right ⌘, hold left ⌘ to say it again.
+- With Fn, a tap also runs what System Settings › Keyboard › "Press 🌐 key to" is set to (the emoji picker, the input source, Dictation), which PopTalk doesn't stop. Settings warns you until that's set to Do Nothing.
+- With left ⌥, typing ⌥ characters with it (⌥E and the like) still works: another key while the trigger is down cancels the dictation and reaches the app.
 
 ### The overlay
 

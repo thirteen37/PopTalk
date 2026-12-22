@@ -2,7 +2,7 @@ import AppKit
 import PoptalkCore
 
 /// Small non-activating HUD at the bottom of the screen ("glyph capsule", #63). While an outcome is shown,
-/// a right-⌥ double tap undoes it (#109) and a tap accepts a vocabulary or cleanup offer (#111). It catches no keys.
+/// a double tap of the trigger key undoes it (#109) and a tap accepts a vocabulary or cleanup offer (#111). It catches no keys.
 /// It moves off the focused field, and can be dragged elsewhere (remembered per display; right-click resets, #78).
 @MainActor
 final class Overlay {
@@ -248,6 +248,9 @@ final class Overlay {
 
     // MARK: - States
 
+    /// The trigger key's keycap (#245): "right ⌥" unless Settings → General picks another.
+    private static var triggerCap: String { TriggerKey.current(.standard).name }
+
     /// Live text (#43, #184): one block, its newest words at the bottom. A dictation's cleaned text so far, the words
     /// the cleanup changed underlined, then any words heard since; what came before the sentence being spoken is
     /// grey. An edit: the instruction small on top, the planned change below ("Correct →"), old words struck through.
@@ -310,7 +313,7 @@ final class Overlay {
     static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil) -> HUD {
         var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg)
         if let heard = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty { h.heard = "“\(heard)”" }
-        if let retry { (h.label, h.keys) = ("Nothing changed", [("right ⌥", retry)]) }
+        if let retry { (h.label, h.keys) = ("Nothing changed", [(triggerCap, retry)]) }
         return h
     }
 
@@ -319,13 +322,13 @@ final class Overlay {
     static func confirmHUD(_ msg: String) -> HUD { HUD(glyph: .symbol("checkmark"), act: msg) }
 
     static func cleanupOfferHUD(seconds: TimeInterval) -> HUD {
-        HUD(glyph: .symbol("sparkle"), tint: .systemGreen, act: "Model ready", keys: [("right ⌥", "tap to clean up now")],
+        HUD(glyph: .symbol("sparkle"), tint: .systemGreen, act: "Model ready", keys: [(triggerCap, "tap to clean up now")],
             timer: seconds)
     }
 
     static func typedOfferHUD(_ term: VocabTerm, seconds: TimeInterval) -> HUD {
         HUD(glyph: .symbol("text.badge.plus"), tint: .systemGreen, heard: term.aliases.first.map { "Heard “\($0)”" },
-            act: "Typed", main: term.text, keys: [("right ⌥", "tap to add to vocabulary")], timer: seconds)
+            act: "Typed", main: term.text, keys: [(triggerCap, "tap to add to vocabulary")], timer: seconds)
     }
 
     /// A dictation (result, not `edit`): the result alone, the words the cleanup changed underlined, and the pick's
@@ -357,15 +360,15 @@ final class Overlay {
                 h.dotted = WordDiff.carry(h.rows.compactMap(\.span), from: picked, to: r).map { NSRange($0, in: r) }
             }
         }
-        if undo { h.keys.append(("right ⌥", "double-tap to undo")) }
-        if let v = vocabulary { h.keys.append(("right ⌥", "tap to add “\(v)” to vocabulary")) }
+        if undo { h.keys.append((triggerCap, "double-tap to undo")) }
+        if let v = vocabulary { h.keys.append((triggerCap, "tap to add “\(v)” to vocabulary")) }
         if undo || vocabulary != nil { h.timer = seconds }
         return h
     }
 
     /// The pill an outcome shrinks to (#205): `card`'s glyph and bar, `label` and one hint (`Capsule.pill`).
     static func compactHUD(_ card: HUD, label: String, undo: Bool, vocabulary: Bool) -> HUD {
-        var h = HUD(glyph: card.glyph, tint: card.tint, note: vocabulary ? "tap to add" : undo ? "⌥⌥ undo" : nil, label: label)
+        var h = HUD(glyph: card.glyph, tint: card.tint, note: vocabulary ? "tap to add" : undo ? "\(TriggerKey.current(.standard).doubleTap) undo" : nil, label: label)
         (h.timer, h.timerStart) = (card.timer, card.timerStart)
         return h
     }

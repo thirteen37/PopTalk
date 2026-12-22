@@ -1190,7 +1190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         status.refreshPermissions()
         menu.removeAllItems()
-        menu.addItem(withTitle: status.value.summary, action: nil, keyEquivalent: "")
+        let summary = status.value.summary  // #245: says which key, once it can be used
+        menu.addItem(withTitle: summary == "Ready" ? "Ready: hold \(TriggerKey.current(.standard).name) to talk" : summary,
+                     action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         // The status menu doesn't activate PopTalk: the frontmost app is still the one the user was in (#96).
         if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier {
