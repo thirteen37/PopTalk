@@ -8,7 +8,13 @@ The detailed reference: what each key does, how a dictation flows through the pi
 
 ## The hotkey
 
-Everything runs from right ⌥. Hold it to talk; tap it to accept or cancel; double-tap it to undo.
+Everything runs from one key, right ⌥ by default. Hold it to talk; tap it to accept or cancel; double-tap it to undo.
+
+Settings → General → "Trigger key" picks another (#245): left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe (`TriggerKey`). Every gesture below moves with it, and the overlay's keycaps, Settings and the menu name it. Each is a modifier, read from the event tap's modifier-change events by its own side's flag, so the same key on the other side can't hide its release. A tap of one reaches the app as a lone modifier press, which apps ignore. F13–F19 aren't offered: a tap would reach the app as a key press (a terminal can print an escape sequence for one), and keeping them out would take an active event tap on every keystroke.
+
+- **Clashes.** Raw is Shift and say it again is Command, on either side but never the trigger itself: with right ⇧ as the trigger, raw is left ⇧; with right ⌘, say it again is left ⌘.
+- **Fn/Globe.** A lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to" (the emoji picker, the input source or Dictation), and the event tap only listens, so it can't stop that. Settings warns next to the option unless that setting (`AppleFnUsageType` in `com.apple.HIToolbox`) is Do Nothing.
+- The examples below say right ⌥.
 
 | Right ⌥ | Does |
 | --- | --- |
@@ -17,6 +23,7 @@ Everything runs from right ⌥. Hold it to talk; tap it to accept or cancel; dou
 | Double tap | Undo |
 | Tap, then hold | Edit the last insert |
 | Hold with ⌘ | Say it again over the selection or the last insert |
+| Hold, then Space | Hands-free: recording stays on after release; tap to finish, Esc to cancel |
 
 The timings, with their defaults. The first two change in Settings → Advanced ([ranges](settings.md#advanced)).
 
@@ -28,7 +35,7 @@ The timings, with their defaults. The first two change in Settings → Advanced 
 
 ### Dictate and cancel
 
-Hold right ⌥, talk, and release. A tap under 300 ms cancels, and so does pressing another key while ⌥ is down (⌥E and the like).
+Hold right ⌥, talk, and release. A tap under 300 ms cancels, and so does pressing another key while ⌥ is down (⌥E and the like), except Space, which goes [hands-free](#hands-free).
 
 Three taps that cancel within 10 seconds show "Hold to talk: a tap cancels" (#242, `TapHint`). Only taps that stand alone with the overlay hidden count: a double tap, a tap that accepts an offer, and any hold start the count over.
 
@@ -57,7 +64,7 @@ Undo works only while the overlay is up. Typing in the field closes the overlay,
 
 A tap accepts the offer showing in the overlay, such as remembering a corrected word as vocabulary. It acts 0.4 s later, once it can't be the start of a double tap; a second press in that time drops the accept.
 
-Like undo, it works only while the overlay is up: a tap can't accept an offer you've typed past. PopTalk catches no keys: Esc and Return always go to the app.
+Like undo, it works only while the overlay is up: a tap can't accept an offer you've typed past. PopTalk catches no keys here: Esc and Return go to the app (only [hands-free](#hands-free) catches Esc).
 
 ### Raw, with Shift
 
@@ -80,6 +87,19 @@ Hold Command (either one) at any point in a hold, even before ⌥, to replace th
 - History records it as a dictation, not an edit. Said again over the last insert, it counts as a redictation of it (#95), with the same vocabulary offer (#97).
 - Command is a modifier, so it doesn't cancel. A key pressed with it (⌘Tab) still does.
 
+### Hands-free
+
+Press Space while the key is down, at any point in a hold (even within the first 300 ms) or a tap, then hold, and recording stays on after you let go (#238). The Space is kept from the app.
+
+- **Finish.** The next press of the key, a tap or a hold, finishes at its release: it runs the release path as a hold's release does (Best of, cleanup, format, the outcome and undo). Shift or Command during the first hold or the finishing press work as usual.
+- **Cancel.** Esc. While hands-free, it is the one key PopTalk catches and keeps from the app; the recording is dropped and the overlay goes. Other keys and mouse clicks don't cancel, so a stray key doesn't lose a long dictation. A double tap wasn't used to cancel: the finish would have had to wait out the double-tap window first.
+- **Overlay.** The recording footer says "Hands-free", with keycaps for the trigger key (tap to finish) and esc (cancel) in place of the ⇧ and ⌘ hints. Tink plays at the lock, unless the recording bubble isn't up yet (it plays then anyway).
+- **Time limit.** 10 minutes from the lock (`GestureTiming.handsFreeLimit`), then it finishes and inserts as a tap would. 30 s before, the footer says "Hands-free · stops in 30 s" and Tink plays.
+- **Selection.** As with a hold: with text selected (or on a tap, then hold), what you say is an edit of it.
+- **Live preview.** Each preview re-transcribes the whole recording, so it runs less often as the recording grows (`LivePreview.interval`: every 0.5 s up to 30 s, then every 1/60 of its length, 2 s at 2 minutes and 10 s at 10), which keeps the work linear. The cleaned preview still runs at pauses, and is dropped when new words come.
+- **Memory.** Audio is 16 kHz float, about 3.8 MB a minute: 38 MB at the limit, plus a copy per preview.
+- **The event tap.** Keeping a key from the app needs an active event tap, which every key-down then waits on. A second tap does this and is on only while the key is down or hands-free is on, so the rest of the time no keystroke waits on PopTalk.
+
 ### Edit the last insert
 
 Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back, and that text becomes the last insert again, so another tap, then hold edits it anew (#236). Hold Command too to replace it with a fresh take instead ([Say it again](#say-it-again-with-command)).
@@ -97,6 +117,7 @@ stateDiagram-v2
     state "Outcome, undo window" as Outcome
     state "Notice" as Notice
     state "Typed-fix offer" as Offer
+    state "Hands-free, live preview" as HandsFree
 
     [*] --> Idle
     Idle --> Arming: right ⌥ down
@@ -108,6 +129,10 @@ stateDiagram-v2
     Arming --> Notice: speech model loading
     Recording --> Idle: another key, cancels
     Recording --> Working: released
+    Arming --> HandsFree: Space
+    Recording --> HandsFree: Space (released, recording goes on)
+    HandsFree --> Working: a press of the key, at its release, or 10 minutes
+    HandsFree --> Idle: Esc, cancels
     Working --> Idle: no speech heard
     Working --> Outcome: result applied
     Working --> Notice: error

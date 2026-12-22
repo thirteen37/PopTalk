@@ -8,7 +8,7 @@ struct RewritesSection: View {
     var body: some View {
         Section {
             HStack {
-                Text("Run a saved instruction on the selection from the menu bar's Rewrite Selection, as if you held right ⌥ over it and said it.")
+                Text("Run a saved instruction on the selection from the menu bar's Rewrite Selection, as if you held \(TriggerKey.current(.standard).name) over it and said it.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 Button("Edit Rewrites…") { editing = true }

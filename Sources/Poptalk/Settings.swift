@@ -96,6 +96,7 @@ struct SettingsView: View {
     @AppStorage("mlxEditModel") private var mlxEditModel = ModelSettings.defaults["mlxEditModel"]!
     @AppStorage(Settings.inputDeviceKey) private var inputDeviceUID = ""
     @AppStorage(OutcomeKeys.undoWindowKey) private var undoWindow = OutcomeKeys.undoWindowDefault
+    @AppStorage(TriggerKey.key) private var triggerKey = TriggerKey.rightOption
     @AppStorage(GestureTiming.tapKey) private var tapMs = GestureTiming.tapDefault
     @AppStorage(GestureTiming.doubleTapGapKey) private var doubleTapGapMs = GestureTiming.doubleTapGapDefault
     @AppStorage(ContextSources.Key.focusedText) private var ctxFocusedText = true
@@ -162,10 +163,18 @@ struct SettingsView: View {
     private var general: some View {
         Form {
             Section {
+                Picker("Trigger key", selection: $triggerKey) {
+                    ForEach(TriggerKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                // #245: a lone Fn press also runs its system action, which PopTalk doesn't stop.
+                if triggerKey == .fn, let warning = TriggerKey.fnWarning(usage: CFPreferencesCopyAppValue(
+                    "AppleFnUsageType" as CFString, "com.apple.HIToolbox" as CFString) as? Int) {
+                    Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                }
                 Text("""
-                    Hold Right ⌥ to talk. With text selected, what you say edits the selection. Tap to accept an offer, \
-                    double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold ⌘ too to say it \
-                    again: what you say replaces the selection or that insert.
+                    Hold \(triggerKey.name) to talk. With text selected, what you say edits the selection. Tap to accept \
+                    an offer, double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold ⌘ too to \
+                    say it again: what you say replaces the selection or that insert. \(triggerKey.clashNote ?? "")
                     """)
             }
             Section("Microphone") {
@@ -288,10 +297,10 @@ struct SettingsView: View {
         Form {
             Section("Timing") {
                 Stepper("Undo window: \(undoWindow) s", value: $undoWindow, in: OutcomeKeys.undoWindowRange)
-                    .help("How long the result stays up, with a right-⌥ double tap to undo and a tap to add a suggested word.")
+                    .help("How long the result stays up, with a double tap of \(triggerKey.name) to undo and a tap to add a suggested word.")
                 Stepper("Longest tap: \(tapMs) ms", value: $tapMs, in: GestureTiming.tapRange, step: 25)
                 Stepper("Double-tap speed: \(doubleTapGapMs) ms", value: $doubleTapGapMs, in: GestureTiming.doubleTapGapRange, step: 50)
-                Text("A right-⌥ press shorter than the longest tap is a tap; a longer setting also delays the recording bubble. Double-tap speed is the most time between two taps.")
+                Text("A press of \(triggerKey.name) shorter than the longest tap is a tap; a longer setting also delays the recording bubble. Double-tap speed is the most time between two taps.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("MLX models") {

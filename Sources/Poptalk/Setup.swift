@@ -152,20 +152,22 @@ struct SetupView: View {
                 Label(s.task, systemImage: done.contains(s) ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(done.contains(s) ? .green : .primary)
             }
-            Text("A tap cancels a recording or accepts an offer. Hold ⌘ too to say it again in place of the selection or last insert. Every app works the same way.")
+            Text("A tap cancels a recording or accepts an offer. Hold \(TriggerKey.current(.standard) == .rightCommand ? "left ⌘" : "⌘") too to say it again in place of the selection or last insert. Every app works the same way.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 private extension PracticeStep {
+    /// The chosen trigger key's name (#245).
     var task: String {
-        switch self {
-        case .dictate: "Hold right ⌥, say a sentence, and let go"
-        case .undo: "Double-tap right ⌥ while the result shows, to undo it"
-        case .editSelection: "Select some text, hold right ⌥ and say \"make it a question\""
-        case .editLast: "Tap right ⌥, then hold it, to edit what was just inserted"
-        case .raw: "Hold ⇧ too while you dictate, to insert it exactly as heard"
+        let key = TriggerKey.current(.standard)
+        return switch self {
+        case .dictate: "Hold \(key.name), say a sentence, and let go"
+        case .undo: "Double-tap \(key.name) while the result shows, to undo it"
+        case .editSelection: "Select some text, hold \(key.name) and say \"make it a question\""
+        case .editLast: "Tap \(key.name), then hold it, to edit what was just inserted"
+        case .raw: "Hold \(key == .rightShift ? "left ⇧" : "⇧") too while you dictate, to insert it exactly as heard"
         }
     }
 }

@@ -256,3 +256,11 @@ private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { r
     // A word the cleanup changed isn't carried.
     #expect(WordDiff.carry([heard.range(of: "um")!], from: heard, to: clean).isEmpty)
 }
+
+// #238: a long (hands-free) recording previews less often: each preview re-transcribes all of it.
+@Test func previewIntervalGrowsWithTheRecording() {
+    #expect(LivePreview.interval(seconds: 0) == 0.5)
+    #expect(LivePreview.interval(seconds: 30) == 0.5)
+    #expect(LivePreview.interval(seconds: 120) == 2)
+    #expect(LivePreview.interval(seconds: 600) == 10)
+}

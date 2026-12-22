@@ -25,19 +25,26 @@ enum PasteLastKey {
     }
 }
 
-/// Hold-to-talk on Right Option (keycode 61) via a CGEventTap. Events always pass through.
+/// Hold-to-talk on the trigger key (`TriggerKey`, right ⌥ by default, #245) via a CGEventTap. Events pass through, but for hands-free's Space and Esc.
 /// A hold where another key is pressed (⌥+e etc.) is cancelled; a tap (under `GestureTiming.tap`) calls `onTap`, which cancels too,
 /// and once the double-tap window passes with nothing else pressed, `onTapSettled`, which accepts a showing offer
 /// (#111). A second tap soon after (`HotkeyGesture`) calls `onTap` and then `onDoubleTap` (undo, #109), on its
 /// release so ⌥ is up before any keystrokes are sent. A press soon after a tap is `onPress(true)`: held, it's a
 /// tap-then-hold, which edits the last insert (#110). Shift during a hold (`shifted`) makes it raw (#131); Command
 /// (`commanded`) says it again over the hold's target (#221). Modifiers never cancel: only a key-down does.
+/// Space during a press locks recording on (#238, `onLock`): the release keeps recording, and the next press finishes
+/// through `onRelease`, at its release; Esc cancels through `onCancel`. A second, active tap (`grab`) keeps those Spaces
+/// and that Esc from the app; it is on only while the key is down or hands-free is, so the rest of the time no
+/// keystroke waits on PopTalk's main thread.
 @MainActor
 final class Hotkey {
-    private static let rightOption: Int64 = 61
+    /// Read while the key is up, so a change in Settings applies to the next press.
+    private var trigger = TriggerKey.rightOption
     private let onPress: (_ afterTap: Bool) -> Void, onRelease: () -> Void, onCancel: () -> Void, onTap: () -> Void
     private let onTapSettled: () -> Void, onDoubleTap: () -> Void
     private var tap: CFMachPort?
+    private var grab: CFMachPort?
+    private static let space: Int64 = 49, escape: Int64 = 53
     private var gesture = HotkeyGesture()
     /// Key-downs seen from other processes: an insert in a terminal is only taken back if none came since (#79).
     private(set) var keyDowns = 0
@@ -45,10 +52,14 @@ final class Hotkey {
     var shifted: Bool { gesture.shifted }
     /// Shift made the held press raw, once per press; not called when Shift was already down at the press.
     var onShift: () -> Void = {}
-    /// Command (either side) during this hold, or the last one (#221): a re-say over its target (`Resay`).
+    /// Command (either side, but not the trigger itself) during this hold, or the last one (#221): a re-say over its target (`Resay`).
     var commanded: Bool { gesture.commanded }
     /// Command made the held press a re-say, once per press; not called when Command was already down at the press.
     var onCommand: () -> Void = {}
+    /// Space locked recording on (#238): hands-free until the next press of the key, or Esc.
+    var onLock: () -> Void = {}
+    /// Hands-free is on (`unlock` ends it).
+    var locked: Bool { gesture.locked }
     /// Every other process's key-down and mouse-down (#199, `TypingLearner`).
     var onEvent: (CGEventType, CGEvent) -> Void = { _, _ in }
 
@@ -82,32 +93,80 @@ final class Hotkey {
         self.tap = tap
         CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        grab = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+            callback: { _, type, event, ctx in
+                let me = Unmanaged<Hotkey>.fromOpaque(ctx!).takeUnretainedValue()
+                let keep = MainActor.assumeIsolated { me.grabbed(type, event) }
+                return keep ? Unmanaged.passUnretained(event) : nil
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque())
+        if let grab { CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, grab, 0), .commonModes) }
+        syncGrab()
         return true
+    }
+
+    /// Ends hands-free without finishing (#238): the recording ended another way (a cancel, the time limit).
+    func unlock() {
+        gesture.unlock()
+        syncGrab()
+    }
+
+    private func syncGrab() {
+        if let grab { CGEvent.tapEnable(tap: grab, enable: gesture.isPressed || gesture.locked) }
+    }
+
+    /// Whether `event`, a key-down, is the gesture's (`grabbed`), so the listening tap leaves it alone.
+    private func grabs(_ event: CGEvent) -> Bool {
+        switch event.getIntegerValueField(.keyboardEventKeycode) {
+        case Self.space: gesture.grabsSpace
+        case Self.escape: gesture.locked
+        default: false
+        }
+    }
+
+    /// The active tap: false keeps the key-down from the app. Space locks (#238), Esc cancels hands-free.
+    private func grabbed(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard type == .keyDown else { syncGrab(); return true }  // disabled by a timeout: back on if still needed
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()), grabs(event) else { return true }
+        if event.getIntegerValueField(.keyboardEventKeycode) == Self.space {
+            if gesture.space() { onLock() }
+        } else if gesture.unlock() {
+            onCancel()
+        }
+        syncGrab()
+        return false
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) {
         // Ignore keystrokes PopTalk itself posts (⌘C fallback while the key is held).
         if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
+        if type == .keyDown, grabs(event) { return }  // `grabbed`'s, kept from the app (in either tap order)
         onEvent(type, event)
+        if type == .flagsChanged, !gesture.isPressed { trigger = TriggerKey.current(.standard) }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
             keyDowns += 1
             if gesture.otherKey() { onCancel() }
-        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == Self.rightOption:
-            // NX_DEVICERALTKEYMASK: right ⌥ specifically, so a held left ⌥ can't mask the release.
-            let rightDown = event.flags.rawValue & 0x40 != 0
-            if rightDown, !gesture.isPressed {
+        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == trigger.keycode:
+            // The key's own side (`TriggerKey.isDown`), so a held key on the other side can't mask the release.
+            let down = trigger.isDown(event.flags.rawValue)
+            if down, !gesture.isPressed {
                 // Read at each press, so a change in Settings applies to the next one (#112).
                 (gesture.tap, gesture.doubleTapGap) = (GestureTiming.tap(.standard), GestureTiming.doubleTapGap(.standard))
+                let finishing = gesture.locked  // #238: the press that ends hands-free starts nothing
                 let afterTap = gesture.press(at: Date())
-                gesture.modifiers(shift: event.flags.contains(.maskShift))  // Shift already down
-                gesture.modifiers(command: event.flags.contains(.maskCommand))  // likewise Command (#221)
-                onPress(afterTap)
-            } else if !rightDown {
+                syncGrab()
+                gesture.modifiers(shift: trigger.shift(event.flags.rawValue))  // Shift already down
+                gesture.modifiers(command: trigger.command(event.flags.rawValue))  // likewise Command (#221)
+                if !finishing { onPress(afterTap) }
+            } else if !down {
                 let now = Date(), held = gesture.pressedAt.map { now.timeIntervalSince($0) }
                 let release = gesture.release(at: now)
+                syncGrab()
                 if let held {
                     let kind = release.map { "\($0)" } ?? "cancelled"
                     Timing.log.info("hotkey: released after \(Int(held * 1000)) ms, \(kind, privacy: .public)")
@@ -121,13 +180,14 @@ final class Hotkey {
                         onTapSettled()
                     }
                 case .doubleTap: onTap(); onDoubleTap()
-                case .hold, .editHold: onRelease()
+                case .hold, .editHold, .finish: onRelease()
+                case .handsFree: break  // keeps recording
                 case nil: break
                 }
             }
-        case .flagsChanged:  // another modifier, never a cancel: Shift (either side) makes the hold raw (#131), Command re-says (#221)
-            if gesture.modifiers(shift: event.flags.contains(.maskShift)) { onShift() }
-            if gesture.modifiers(command: event.flags.contains(.maskCommand)) { onCommand() }
+        case .flagsChanged:  // another modifier, never a cancel: Shift makes the hold raw (#131), Command re-says (#221)
+            if gesture.modifiers(shift: trigger.shift(event.flags.rawValue)) { onShift() }
+            if gesture.modifiers(command: trigger.command(event.flags.rawValue)) { onCommand() }
         default:
             break
         }
