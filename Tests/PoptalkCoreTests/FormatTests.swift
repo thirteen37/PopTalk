@@ -143,6 +143,7 @@ import Testing
     #expect(auto("com.tinyspeck.slackmacgap") == .chat)
     #expect(auto("com.apple.MobileSMS") == .chat)
     #expect(auto("com.hnc.Discord") == .chat)
+    #expect(auto("com.automattic.beeper.desktop") == .chat)
     #expect(auto("com.apple.mail") == .email)
     #expect(auto("com.microsoft.Outlook") == .email)
     #expect(auto("com.example.Browser", host: "mail.google.com") == .email)

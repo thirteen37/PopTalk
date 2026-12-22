@@ -458,7 +458,7 @@ Each app gets a style: its profile's (Settings → Apps → Format), else the au
 | Style | Automatic for | Shipped style calls the model |
 | --- | --- | --- |
 | Prompt | Terminals and the Claude app | For dictations over 25 words |
-| Chat | Slack, Messages, WhatsApp, Discord, Telegram, Signal | Never: code rules only |
+| Chat | Slack, Messages, WhatsApp, Discord, Telegram, Signal, Beeper | Never: code rules only |
 | Email | Mail, Outlook, Gmail, Outlook on the web | For dictations over 25 words |
 | None | Everything else | |
 
