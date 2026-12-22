@@ -40,8 +40,7 @@ enum TextIO {
     /// report a settable value) gets the normal paste-and-restore, so the user's clipboard survives.
     static func insert(_ s: String) async -> Bool {
         guard focusedElement() != nil else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(s, forType: .string)
+            ClipboardGuard.setTemporary(s)  // #247: kept out of clipboard managers
             press(.v, flags: .maskCommand)
             return false
         }
