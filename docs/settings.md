@@ -8,6 +8,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | --- | --- | --- |
 | Input device | | The microphone PopTalk records from. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
+| Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
 | Reset overlay position | | Forgets where you [dragged the overlay](how-it-works.md#position-and-status-icons). |
 | Launch at login | | |
 | Version | | Shows the installed version. |
