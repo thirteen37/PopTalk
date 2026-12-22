@@ -24,6 +24,11 @@ enum ScreenContext {
                                 profiles: profiles, defaults: defaults, cleanup: cleanup, terminal: terminal)
         }
         var snap = ScreenSnapshot(appName: app.localizedName ?? "")
+        // #243: PopTalk's own windows. AX into this process would wait on its main thread; only the practice field is read.
+        if app.processIdentifier == getpid() {
+            await MainActor.run { PracticeField.snapshot(&snap) }
+            return (snap, resolve(nil, false, false))
+        }
         guard !isSensitive() else { return (snap, resolve(nil, false, true)) }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         exposeTree(axApp, app)
@@ -142,6 +147,8 @@ enum ScreenContext {
 
     /// A password field is focused or a password manager is frontmost (see `CapturePolicy.isSensitive`).
     static func isSensitive() -> Bool {
+        // PopTalk's own windows have no password fields, and AX into them would wait on the main thread (#243).
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { return false }
         let focused: AXUIElement? = attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
         return CapturePolicy.isSensitive(subrole: focused.flatMap { attr($0, kAXSubroleAttribute) },
                                          bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)

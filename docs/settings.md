@@ -73,7 +73,7 @@ Not a Settings tab: a window of its own (#243), shown at launch until you finish
 | Permissions | Microphone, Accessibility and Screen Recording (optional), each with its live status and a button to its System Settings pane. Input Monitoring shows too when the hotkey still doesn't work with Accessibility granted. |
 | Models | The speech and language models' download and load status. They start downloading at launch, whether or not the window is open. |
 | Microphone | The input device (the same setting as General) and a live level meter. The mic runs only while this step shows. |
-| Try it | The gestures, and a button that opens a practice page in TextEdit with a few things to try. |
+| Try it | A practice field and a checklist that ticks as you dictate, undo, edit a selection by voice, edit the last insert (tap, then hold) and dictate raw (⇧) in it. PopTalk writes to this field directly rather than over Accessibility, and reads none of its own windows as screen context. |
 
 ## Vocabulary
 

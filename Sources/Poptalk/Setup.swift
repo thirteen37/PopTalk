@@ -54,7 +54,7 @@ struct SetupView: View {
             }
         }
         .padding(20)
-        .frame(width: 520, height: 420)
+        .frame(width: 520, height: 460)
         .task {  // macOS sends no notification when a permission is granted
             while !Task.isCancelled {
                 status.refreshPermissions()
@@ -143,50 +143,31 @@ struct SetupView: View {
         .onChange(of: status.value.isGranted(.microphone)) { meter.start(uid: inputDeviceUID) }
     }
 
+    /// Try each gesture in the field (#243); each ticks as PopTalk applies it there (`PracticeField`).
     private var practice: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Grid(alignment: .leading, verticalSpacing: 6) {
-                ForEach(Self.gestures.indices, id: \.self) { i in
-                    GridRow {
-                        Text(Self.gestures[i].0).bold()
-                        Text(Self.gestures[i].1)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            PracticeTextView().frame(height: 90)
+            let done = PracticeField.shared.checklist.done
+            ForEach(PracticeStep.allCases, id: \.self) { s in
+                Label(s.task, systemImage: done.contains(s) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(done.contains(s) ? .green : .primary)
             }
-            Text("The practice page opens in TextEdit, with a few things to try. Any app works the same way.")
-                .font(.footnote).foregroundStyle(.secondary)
-            Button("Open Practice Page", action: openPractice)
+            Text("A tap cancels a recording or accepts an offer. Hold ⌘ too to say it again in place of the selection or last insert. Every app works the same way.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
+}
 
-    private static let gestures = [
-        ("Hold right ⌥", "Dictate; release to insert"),
-        ("Select, then hold", "Edit the selection: \"make it shorter\""),
-        ("Tap", "Cancel a recording, or accept an offer"),
-        ("Double tap", "Undo"),
-        ("Tap, then hold", "Edit what was just inserted"),
-        ("Hold ⇧ too", "Insert exactly as heard, no cleanup"),
-        ("Hold ⌘ too", "Say it again: replace the selection or last insert"),
-    ]
-
-    /// A text file in TextEdit, not a field here: PopTalk reads and writes the focused field of another app.
-    private func openPractice() {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PopTalk Practice.txt")
-        try? Self.practiceText.write(to: url, atomically: true, encoding: .utf8)
-        NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
-                                configuration: NSWorkspace.OpenConfiguration())
+private extension PracticeStep {
+    var task: String {
+        switch self {
+        case .dictate: "Hold right ⌥, say a sentence, and let go"
+        case .undo: "Double-tap right ⌥ while the result shows, to undo it"
+        case .editSelection: "Select some text, hold right ⌥ and say \"make it a question\""
+        case .editLast: "Tap right ⌥, then hold it, to edit what was just inserted"
+        case .raw: "Hold ⇧ too while you dictate, to insert it exactly as heard"
+        }
     }
-
-    private static let practiceText = """
-        PopTalk practice
-
-        1. Click at the end of this page, hold right Option, say a sentence and let go.
-        2. Double-tap right Option while the result shows, to undo it.
-        3. Dictate again. Then tap right Option, press again and hold, and say "make that shorter".
-        4. Select this sentence, hold right Option and say "turn this into a question".
-        5. Hold Shift as well while you dictate, to insert exactly what was heard.
-
-        """
 }
 
 /// Runs `onClose` for the close button and for Done and Skip, not when PopTalk quits.

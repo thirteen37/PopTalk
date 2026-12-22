@@ -662,6 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let text = resay?.fitted == true ? edited : lead + edited + trail
         let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
         guard await replaceLast(last, with: last.prefix + text) else { overlay.showError(Self.editFailed); return Self.editFailed }
+        PracticeField.practiced { $0.record(.editLast) }  // #243
         let gone = last.unlearned(by: text)
         if !gone.isEmpty { Timing.log.info("edit: forgot \(self.learned.forget(gone)) learned terms") }
         let field = TextIO.focusedElement() ?? last.target
@@ -822,6 +823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Timing.log.info("undo: forgot \(self.learned.forget(unlearn)) learned terms")
         stats.update { $0.undone(id) }
         history.append(HistoryEvent(.undo, id: id))
+        PracticeField.practiced { $0.record(.undo) }  // #243
         return true
     }
 
@@ -1028,7 +1030,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func watchTyping(_ field: AXUIElement, pasted: String, transcript: String, id: UUID?, written: [String] = []) {
         typing?.end()
         typing = nil
-        guard terminalStamp() == nil, !ScreenContext.isSensitive() else { return }
+        // #243: not the practice field, whose AX observer would wait on PopTalk's own main thread.
+        guard terminalStamp() == nil, !ScreenContext.isSensitive(), !PracticeField.owns(field) else { return }
         let store = store
         typing = TypingWatch(field: field, pasted: pasted, transcript: transcript, known: { store.terms },
             typed: { [weak self] in
@@ -1138,6 +1141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if case .insert = result.outcome, pasted, !result.asHeard { learn(raw, result, inserted: text, id: id) }
         if pasted { conventions.wrote(text) }  // #199: in memory, to compare the user's spellings with
+        if pasted { PracticeField.practiced { $0.applied(result.outcome, asHeard: result.asHeard) } }  // #243
         // No confirmed paste: ⌘Z could undo something unrelated (e.g. a Finder move).
         let inserted = lastInsert
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
