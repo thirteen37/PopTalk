@@ -54,6 +54,15 @@ With Settings → General → "Play sounds" on (the default), PopTalk plays quie
 
 The mic opens at the key press, before the 300 ms that tell a hold from a tap (#209), so Tink plays into a recording that is already running: through speakers, the mic hears it. It is left in rather than cut out, because cutting it would also cut what you started saying at the press. On the 50 real-voice bench clips with Tink mixed in at 0.3 s, as loud as the speech, the raw word error rate stayed at 15.2%; Parakeet hears Tink alone as nothing, and the voice check doesn't take it for a voice, so a hold with only Tink in it still inserts nothing. Pop and Basso play only after the mic has stopped. Playing a sound takes about 20 ms of the main thread (60–90 ms the first time), after the mic is already running.
 
+### Lowering other audio
+
+With Settings → General → "Lower other audio while recording" on (off by default, #248), music, video or a call doesn't compete with your voice. When the recording bubble shows (past the tap threshold, so a tap leaves the volume alone), PopTalk turns the default output's volume down to a quarter of what it was, then plays Tink louder by as much, so it sounds as before. Whenever the recording stops (release, cancel, an error, nothing heard, hands-free's finish, Esc or time limit, or PopTalk quitting) the volume goes back, but only if it is still what PopTalk set: a change you made meanwhile stays.
+
+- It lowers the system volume; it doesn't pause media, which would need private APIs or media keys and could resume something PopTalk didn't pause. A video or podcast keeps playing, quietly.
+- Calls aren't detected: a call's audio is lowered like anything else. On a Bluetooth headset whose mic you dictate with, the headset is in call mode; it is lowered all the same.
+- An output whose volume can't be set (some USB and HDMI devices) is left alone.
+- While lowered, the volume before is kept in PopTalk's settings, so if PopTalk crashes mid-recording, the next launch puts it back (again, only if it's still at PopTalk's level). Lowering and restoring log the volume levels, nothing else.
+
 ### Undo
 
 Two taps undo the showing result. The undo runs on the second release, so ⌥ is up before any backspaces go out.

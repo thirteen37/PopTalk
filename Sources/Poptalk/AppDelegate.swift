@@ -41,10 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var speechDownload: Double? { didSet { syncSpeech() } }
     private var hotkey: Hotkey!
 
-    func applicationWillTerminate(_ note: Notification) { BusyMarker.set(false) }
+    func applicationWillTerminate(_ note: Notification) { BusyMarker.set(false); Ducking.restore() }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         BusyMarker.set(false)  // a crash mid-dictation leaves one behind
+        Ducking.restore()  // likewise a lowered volume (#248)
         Settings.register()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateIcon()
@@ -257,7 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var prefillTask: Task<Void, Never>?
     private var startWork: DispatchWorkItem?
     private var previewTask: Task<LiveInput?, Never>?
-    private var recording = false { didSet { syncBusyMarker() } }
+    /// Every stop (release, cancel, the gate's fail paths, hands-free's finish and time limit) puts the volume back (#248).
+    private var recording = false { didSet { syncBusyMarker(); if !recording { Ducking.restore() } } }
     /// Going idle applies a speech model change that waited for the request (#73).
     private var busy = false { didSet { syncBusyMarker(); if !busy { loadTranscriber() } } }
     private var targetPID: pid_t?
@@ -334,7 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           degraded: { if case .raw = mode { true } else { false } }(),
                                                           always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey)))
             if hotkey.locked { overlay.showHandsFree() }  // Space came within the tap threshold (#238)
-            // #244: with the HUD, past the tap threshold (taps stay silent); after capture and the HUD, as it takes main ~20 ms
+            // #244: with the HUD, past the tap threshold (taps stay silent); after capture and the HUD, as it takes main ~20 ms.
+            // #248: other audio goes down first; Tink is played louder by as much.
+            Ducking.lower()
             Sounds.play(.start)
             // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
             if let sel = selectionTask {

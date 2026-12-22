@@ -119,6 +119,7 @@ struct SettingsView: View {
     @AppStorage(LivePreview.key) private var liveCleanup = true
     @AppStorage(LivePreview.alwaysHintsKey) private var alwaysHints = false
     @AppStorage(Sounds.key) private var playSounds = true
+    @AppStorage(Ducking.key) private var duckAudio = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
@@ -190,6 +191,9 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Play sounds", isOn: $playSounds)
                 Text("A quiet sound when recording starts, when the result is in, and on an error or when nothing was heard.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Lower other audio while recording", isOn: $duckAudio)
+                Text("Turns the system volume down to a quarter while you talk, and back up when you stop, unless you changed it meanwhile.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Reset Overlay Position") { UserDefaults.standard.removeObject(forKey: OverlayPlacement.anchorsKey) }
                     .help("Drag the overlay to move it on a display; right-click it to reset that display. This resets all.")
