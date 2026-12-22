@@ -368,7 +368,7 @@ The spoken commands and cues are one table, `Commands.table` (`Commands.swift`):
 `DictationFeatures.guardsOff` is a set of step names that `Pipeline.run` skips. The app never sets it; only `PoptalkBench --guards` does:
 
 ```sh
-.build/release/PoptalkBench --provider mlx --cleanup-model adapters/gemma-4-e2b-poptalk-v7 --filter 'd-*' --guards -length
+.build/release/PoptalkBench --provider mlx --cleanup-model adapters/gemma-4-e2b-poptalk-v10 --filter 'd-*' --guards -length
 ```
 
 - `--guards` takes a comma-separated list of `-name`, where a name is any of `Pipeline.guardNames` or a whole list: `-prepass`, `-repairs`, `-rejects`.
