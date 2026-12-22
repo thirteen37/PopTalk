@@ -30,6 +30,17 @@ The timings, with their defaults. The first two change in Settings → Advanced 
 
 Hold right ⌥, talk, and release. A tap under 300 ms cancels, and so does pressing another key while ⌥ is down (⌥E and the like).
 
+Three taps that cancel within 10 seconds show "Hold to talk: a tap cancels" (#242, `TapHint`). Only taps that stand alone with the overlay hidden count: a double tap, a tap that accepts an offer, and any hold start the count over.
+
+### Mic problems
+
+When a recording gives nothing to transcribe, the overlay says which of two things happened (#242, `AudioGate.verdict`):
+
+- **No audio at all**: no buffers, or every sample below 16-bit resolution (digital silence). That is a muted input, a closed lid's built-in mic, or a dead or wrong device. The error names the input ("No sound from ‹mic›") and says how to fix it: check it's on and unmuted, or choose another from the menu bar's Input submenu. The submenu lists the connected mics, with the one in use checked, and sets the same thing as Settings → General → Input device. A mic that fails to open says "Couldn't open ‹mic›" the same way. The device name is logged; nothing else about the audio is.
+- **Audio but no speech**: below the level gate, no voice by the [silence check](#silence-check), or an empty transcript. A short notice says "Didn't hear any speech".
+
+Both need the hold to last at least 1 s (`AudioGate.reportAfter`). A shorter one is taken for an accidental hold just past the tap threshold, and ends as before: no card, only Basso. Either way Basso plays once.
+
 ### Sounds
 
 With Settings → General → "Play sounds" on (the default), PopTalk plays quiet macOS system sounds (#244): Tink when the recording bubble shows, Pop with the result, Basso on an error or when nothing was heard. Undo and adding a word to your vocabulary make no sound.
@@ -298,7 +309,7 @@ flowchart TD
 
 ### Silence check
 
-A recording with no voice in it ends as an empty transcript does ("Nothing"), without the recognizers or the language model, which otherwise make up words from silence (#167).
+A recording with no voice in it ends as an empty transcript does ("Nothing", with "Didn't hear any speech" for a hold of 1 s or more, see [mic problems](#mic-problems)), without the recognizers or the language model, which otherwise make up words from silence (#167).
 
 - [Silero VAD](https://github.com/snakers4/silero-vad) (FluidAudio's `VadManager`, loaded with the speech models) scores each 256 ms of the recording.
 - If no chunk reaches 0.7 (`AudioGate.voiceThreshold`), the recording is silent. Silent history clips peaked at 0.24–0.51, speech at 0.99–1.00.

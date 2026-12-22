@@ -99,8 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onCancel: { [weak self] in self?.cancelled() },
                         // A tap cancels at once; it accepts a showing offer only once it can't be a double tap (#111).
                         onTap: { [weak self] in self?.cancelled() },
-                        onTapSettled: { [weak self] in self?.overlay.tapped() },
-                        onDoubleTap: { [weak self] in self?.overlay.doubleTapped() })
+                        onTapSettled: { [weak self] in self?.tapSettled() },
+                        onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onCommand = { [weak self] in self?.commanded() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
@@ -262,6 +262,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var editLast = false
     private var editTarget: LastInsert<AXUIElement>?
     static let nothingToEdit = "Nothing to edit"
+    /// When the current recording started, and the last one's length once released (#242: `AudioGate.reportAfter`).
+    private var recordingSince = Date()
+    private var held: TimeInterval = 0
 
     /// Sets the marker at once; clears it a run-loop turn later, so release's recording → busy handoff
     /// (two synchronous assignments) never leaves it briefly absent.
@@ -292,13 +295,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if micOn { _ = recorder.stop() }  // can't happen (see above); never leave the mic open
             overlay.showNotice(msg); return
         }
-        if micError { overlay.showError("Microphone unavailable"); return }
+        if micError { micProblem("Couldn't open", fix: "Check PopTalk's Microphone permission, or " + Self.otherInput); return }
         recording = true
+        recordingSince = Date()
         (editLast, editTarget) = (afterTap, nil)
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // A release before `GestureTiming.tap` is a tap, which cancels; only then read the selection (may post ⌘C), OCR and show the HUD.
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            tapHint.reset()  // a hold: earlier taps weren't a try at talking
             // Tap-then-hold: the last insert is the selection, for the live preview (#43) and the final pass; with
             // none that can still be edited safely, say so rather than record.
             if editLast {
@@ -413,7 +418,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let system = SystemSample.now()
         let (ctx, sel, prefill) = (contextTask, selectionTask, prefillTask)
         (contextTask, selectionTask, prefillTask) = (nil, nil, nil)
-        guard AudioGate.hasSpeech(samples) else { overlay.hide(); Sounds.play(.problem); return }
+        held = Date().timeIntervalSince(recordingSince)
+        switch AudioGate.verdict(samples, held: held) {
+        case .speech: break
+        case .short: overlay.hide(); Sounds.play(.problem); return
+        case .noAudio: micProblem("No sound from", fix: "Check it's on and not muted, or " + Self.otherInput); return
+        case .noSpeech: noSpeech(); return
+        }
         guard let transcriber else {
             overlay.showError(transcriberError.map { "Speech model failed to load (retrying): \($0)" } ?? "Speech model still loading…")
             return
@@ -689,7 +700,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// what was heard (#184).
     private func nothing(_ result: PipelineResult, heard: String, retry: String?) {
         if result.modelAction != nil { overlay.showError(Self.noChange, heard: heard, retry: retry) }
+        else if heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, held >= AudioGate.reportAfter { noSpeech() }
         else { overlay.hide(); Sounds.play(.problem) }
+    }
+
+    /// #242: audio but no voice in it (the level gate, the voice check or an empty transcript), past an accidental hold.
+    private func noSpeech() {
+        overlay.showNotice("Didn't hear any speech")
+        Sounds.play(.problem)
+    }
+
+    static let otherInput = "choose another: menu bar icon → Input"
+
+    /// #242: the mic failed to open, or sent only digital silence. Names the input; the device name is all that's logged.
+    private func micProblem(_ what: String, fix: String) {
+        let name = Settings.inputDeviceName
+        Timing.log.info("mic: \(what, privacy: .public) \(name, privacy: .public)")
+        overlay.showError("\(what) \(name)", fix: fix)
+    }
+
+    /// Stray taps (#242): a settled tap that accepted nothing, with nothing showing. The third within 10 s says to hold.
+    private var tapHint = TapHint()
+    private func tapSettled() {
+        if overlay.tapped() { tapHint.reset(); return }
+        if !overlay.isShowing, tapHint.tap(at: Date()) { overlay.showNotice("Hold to talk: a tap cancels") }
     }
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
@@ -1220,6 +1254,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.toolTip = "Copy to the clipboard"
             }
         }
+        // #242: the same setting as Settings → General; the connected mics, the one recording checked.
+        let input = menu.addItem(withTitle: "Input", action: nil, keyEquivalent: "")
+        input.submenu = NSMenu()
+        let devices = Settings.inputDevices
+        let chosen = Settings.inputDeviceUID.flatMap { uid in devices.contains { $0.uniqueID == uid } ? uid : nil } ?? ""
+        let fallback = AVCaptureDevice.default(for: .audio)?.localizedName
+        for (uid, name) in [("", "System Default" + (fallback.map { " (\($0))" } ?? ""))] + devices.map({ ($0.uniqueID, $0.localizedName) }) {
+            let item = input.submenu!.addItem(withTitle: name, action: #selector(chooseInput(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = uid
+            item.state = uid == chosen ? .on : .off
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -1234,6 +1280,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await TextIO.pasteWhenKeysUp(text)
             busy = false
         }
+    }
+
+    @objc private func chooseInput(_ item: NSMenuItem) {
+        guard let uid = item.representedObject as? String else { return }
+        UserDefaults.standard.set(uid, forKey: Settings.inputDeviceKey)
     }
 
     /// A Recent item: copies its text, marked so clipboard managers don't record or show it.

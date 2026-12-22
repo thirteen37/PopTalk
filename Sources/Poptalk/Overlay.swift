@@ -135,8 +135,9 @@ final class Overlay {
         show(Self.workingHUD(heard ?? preview), for: nil)
     }
     /// `heard` and `retry` (#184): an edit that did nothing quotes the instruction as heard and how to try again.
-    func showError(_ msg: String, heard: String? = nil, retry: String? = nil) {
-        show(Self.errorHUD(msg, heard: heard, retry: retry), for: heard == nil ? 3 : 4)
+    /// `fix`: how to fix it, small below (#242), up longer to read.
+    func showError(_ msg: String, heard: String? = nil, retry: String? = nil, fix: String? = nil) {
+        show(Self.errorHUD(msg, heard: heard, retry: retry, fix: fix), for: fix != nil ? 6 : heard == nil ? 3 : 4)
         Sounds.play(.problem)
     }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
@@ -167,11 +168,17 @@ final class Overlay {
     }
 
     /// A right-⌥ tap that stood alone (#111): accepts the showing offer, if any.
-    func tapped() {
+    /// False when there was nothing to accept.
+    @discardableResult
+    func tapped() -> Bool {
         let accept = tapAccept
         tapAccept = nil
         accept?()
+        return accept != nil
     }
+
+    /// Up, or fading out.
+    var isShowing: Bool { panel.isVisible }
 
     /// A right-⌥ double tap: undoes the showing outcome, if it has an undo.
     func doubleTapped() {
@@ -307,8 +314,8 @@ final class Overlay {
                    tail: true, label: "Working…")
     }
 
-    static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil) -> HUD {
-        var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg)
+    static func errorHUD(_ msg: String, heard: String? = nil, retry: String? = nil, fix: String? = nil) -> HUD {
+        var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg, label: fix)
         if let heard = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty { h.heard = "“\(heard)”" }
         if let retry { (h.label, h.keys) = ("Nothing changed", [("right ⌥", retry)]) }
         return h

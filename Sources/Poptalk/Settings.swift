@@ -27,7 +27,18 @@ enum Settings {
 
     static var selection: ModelSettings.Selection { ModelSettings.selection(.standard) }
     static var speechModel: String { ModelSettings.speechModel(UserDefaults.standard.string(forKey: "speechModel")) }
-    static var inputDeviceUID: String? { UserDefaults.standard.string(forKey: "inputDeviceUID").flatMap { $0.isEmpty ? nil : $0 } }
+    /// The chosen input's UID, "" for the system default: Settings → General and the menu's Input (#242).
+    static let inputDeviceKey = "inputDeviceUID"
+    static var inputDeviceUID: String? { UserDefaults.standard.string(forKey: inputDeviceKey).flatMap { $0.isEmpty ? nil : $0 } }
+    /// The microphones to choose from; their `uniqueID` is the Core Audio UID `AudioRecorder` binds.
+    static var inputDevices: [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
+    }
+    /// The input a recording uses: the chosen one if connected, else the system default (as `AudioRecorder` binds).
+    static var inputDeviceName: String {
+        (inputDeviceUID.flatMap(AVCaptureDevice.init(uniqueID:)) ?? AVCaptureDevice.default(for: .audio))?.localizedName
+            ?? "the microphone"
+    }
 }
 
 /// Live status for the menu and Settings; `AppDelegate` writes it.
@@ -82,7 +93,7 @@ struct SettingsView: View {
     @AppStorage("speechModel") private var speechModel = ModelSettings.defaults["speechModel"]!
     @AppStorage("mlxCleanupModel") private var mlxCleanupModel = ModelSettings.defaults["mlxCleanupModel"]!
     @AppStorage("mlxEditModel") private var mlxEditModel = ModelSettings.defaults["mlxEditModel"]!
-    @AppStorage("inputDeviceUID") private var inputDeviceUID = ""
+    @AppStorage(Settings.inputDeviceKey) private var inputDeviceUID = ""
     @AppStorage(OutcomeKeys.undoWindowKey) private var undoWindow = OutcomeKeys.undoWindowDefault
     @AppStorage(GestureTiming.tapKey) private var tapMs = GestureTiming.tapDefault
     @AppStorage(GestureTiming.doubleTapGapKey) private var doubleTapGapMs = GestureTiming.doubleTapGapDefault
@@ -112,8 +123,7 @@ struct SettingsView: View {
     @State private var editing: TermDraft?
     @State private var usage: UsageStats?
 
-    private let devices = AVCaptureDevice.DiscoverySession(
-        deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
+    private let devices = Settings.inputDevices
 
     var body: some View {
         Group {
