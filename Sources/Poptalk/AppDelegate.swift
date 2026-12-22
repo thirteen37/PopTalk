@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return c
             }
             selectionTask = if let text = editTarget?.text.trimmingCharacters(in: .whitespacesAndNewlines) { Task { text } }
-                else { Task { await TextIO.selectedText() } }
+                else { Task { await TextIO.selectedText(terminal: terminal) } }
             prefillTask = mode == .full ? holdPrefill(contextTask!, selectionTask) : nil
             overlay.showRecording(note: editTarget != nil ? hotkey.commanded ? Resay.note : "Editing the last insert"
                                   : { if case .raw(let note) = mode { note } else { nil } }(),
@@ -639,7 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Replaces the raw text with the cleaned text (`replaceLast`); a failure leaves the user's text as it was.
     private func replaceRaw(_ raw: RawInsert, with result: PipelineResult, id: UUID) async -> String {
         let failed = "Couldn't clean up"
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        let (terminal, axUndo) = (terminalStamp(after: lastInsert?.terminal?.after ?? 0), axUndoStamp())
         guard !result.degraded, case .insert(let s, _) = result.outcome, let last = lastInsert,
               await replaceLast(last, with: raw.prefix + s, raw: true)
         else { overlay.showError(failed); return failed }
@@ -674,7 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let lead = String(last.text.prefix(while: \.isWhitespace))
         let trail = String(last.text.reversed().prefix(while: \.isWhitespace).reversed())
         let text = resay?.fitted == true ? edited : lead + edited + trail
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        let (terminal, axUndo) = (terminalStamp(after: last.terminal?.after ?? 0), axUndoStamp())
         guard await replaceLast(last, with: last.prefix + text) else { overlay.showError(Self.editFailed); return Self.editFailed }
         PracticeField.practiced { $0.record(.editLast) }  // #243
         let gone = last.unlearned(by: text)
@@ -697,6 +697,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// How to try a failed edit again (#184): over the selection, or of the last insert.
     static let retrySelection = "hold to try again", retryLast = "tap, then hold to try again"
     static let noTerminalUndo = "no undo after a line break in a terminal"
+    /// #232: the terminal's input line changed before the edit landed.
+    static let selectionMoved = "Selection moved — result copied to clipboard"
 
     /// A `.nothing` outcome: no HUD (only the problem sound, #244) when nothing was said, but an edit whose reply the pipeline rejected (an echo of
     /// the instruction, the selection doubled) says so, or the edit looks lost on release (#175), as an error quoting
@@ -731,9 +733,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The frontmost app's pid and the key-down count, when it's a terminal (#79). Taken right before a paste, for
     /// the `LastInsert` made after it.
-    private func terminalStamp() -> TerminalStamp? {
+    /// `after` (#232): characters between the insert and the cursor, carried over from the insert it replaces.
+    private func terminalStamp(after: Int = 0) -> TerminalStamp? {
         guard let app = NSWorkspace.shared.frontmostApplication, isTerminal(app) else { return nil }
-        return TerminalStamp(app: app.processIdentifier, keyDowns: hotkey.keyDowns)
+        return TerminalStamp(app: app.processIdentifier, keyDowns: hotkey.keyDowns, after: after)
     }
 
     /// Bundle ID → `Terminal.detect` (#92).
@@ -807,7 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 retype: \(n) backspaces of \(typed.count) graphemes / \(typed.utf16.count) utf16, \
                 paste \(paste.count) of \(new.count) graphemes / \(paste.utf16.count) of \(new.utf16.count) utf16
                 """)
-            await TextIO.retype(deleting: n, then: paste)
+            await TextIO.retype(deleting: n, then: paste, around: last.terminal?.after ?? 0)  // #232: mid-line
             return true
         }
         guard let field = TextIO.focusedElement(), await TextIO.selectLast(last.prefix + last.text, in: field) else { return false }
@@ -828,7 +831,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `restore`: an edit's pre-edit insert (#236), the last insert again once undone, so a tap-then-hold can edit it anew.
     private func undo(_ inserted: LastInsert<AXUIElement>?, previous: String = "", id: UUID, unlearn: [String] = [],
                       restore: LastInsert<AXUIElement>? = nil) async -> Bool {
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())  // before the undo's own keystrokes, as in editInsert
+        // Before the undo's own keystrokes, as in editInsert.
+        let (terminal, axUndo) = (terminalStamp(after: inserted?.terminal?.after ?? 0), axUndoStamp())
         let path = inserted?.terminal != nil ? "terminal backspaces" : inserted?.axUndo != nil ? "AX takeBack" : "⌘Z"
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-"
         Timing.log.info("undo: \(path, privacy: .public), app \(app, privacy: .public)")
@@ -1146,8 +1150,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var pasted = true
         var space = ""
         let field = TextIO.focusedElement()
-        let (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        var (terminal, axUndo) = (terminalStamp(), axUndoStamp())
+        // #232: a terminal selection (only ever one on the input line, `TextIO.selectedText`) is edited by keys, since a
+        // paste lands at the cursor and leaves it. Its insert is the whole new selection, `after` characters back.
+        let lineEdit = terminal != nil ? (raw.request.selection ?? replacing).flatMap { $0.isEmpty ? nil : $0 } : nil
+        var lastText = text
         switch result.outcome {
+        case _ where lineEdit != nil:
+            let sel = lineEdit!
+            lastText = switch result.outcome {
+            case .insertBefore(let s): s + sel
+            case .insertAfter(let s): sel + s
+            default: text
+            }
+            guard let after = await TextIO.editInputLine(sel, to: lastText) else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(lastText, forType: .string)
+                overlay.showError(Self.selectionMoved)
+                return Self.selectionMoved
+            }
+            terminal = terminal.map { TerminalStamp(app: $0.app, keyDowns: $0.keyDowns, after: after) }
+            label = switch result.outcome { case .replaceSelection(_, let l), .insert(_, let l): l; default: "Inserted" }
         case .insert(let s, let l):
             // With a known cursor the pipeline already spaced it.
             space = cursorKnown || replacing != nil ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
@@ -1166,7 +1189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let wrote: [String] = if case .insert = result.outcome { written(raw, result, inserted: text) } else { [] }
         lastInsert = pasted ? field.map {
-            var last = LastInsert(target: $0, text: text, requestID: id, reprocess: reprocess,
+            var last = LastInsert(target: $0, text: lastText, requestID: id, reprocess: reprocess,
                                   prefix: space, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
             last.written = wrote
             // After the paste: the text a tap-then-hold edit (#110) must find unchanged.
@@ -1185,6 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var replaced = ""
         if case .replaceSelection = result.outcome, inserted?.axUndo != nil { replaced = raw.request.selection ?? "" }
         if let replacing, inserted?.axUndo != nil { replaced = replacing }
+        if let lineEdit { replaced = lineEdit }  // #232: by keys again (`replaceLast`)
         let undo: (() async -> Bool)? = pasted && undoable(inserted) ? { [weak self, replaced, wrote] in
             await self?.undo(inserted, previous: replaced, id: id, unlearn: wrote) ?? false
         } : nil

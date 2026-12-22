@@ -246,6 +246,8 @@ With Settings → Context → "Learn how I write from my typing" on (off by defa
 
 In a terminal, ⌘Z isn't a text undo, so undo removes the dictated text with backspaces. It only works if you haven't typed since, and not for dictations containing a line break. Editing the last insert, or undoing an edit, backspaces only from the first character that changes and pastes the rest, so a new final word costs a few keys, not the whole line.
 
+A selection in a terminal is the terminal's highlight, not the shell's, so PopTalk only edits one on the input line (#232): the cursor's row, which the terminal reports over Accessibility, where the selected text appears exactly once. It then moves with ← to the end of the change, backspaces over the changed characters, pastes the new ones and moves back with →; undo and a tap-then-hold edit of the result do the same. Any other selection, such as a highlight left in the scrollback after copying output, is ignored and what you say is dictated at the cursor. PopTalk never presses ⌘C in a terminal to read one. It assumes the cursor is at the end of what you typed, before a right prompt, so a cursor moved back with ← throws the edit off. It needs a terminal that reports the cursor's row, as iTerm2 and Rex do; Ghostty (and apps built on it) doesn't, so a selection there is always ignored. If the line changes before the edit lands, the overlay says "Selection moved" and the result goes to the clipboard.
+
 PopTalk treats these as terminals:
 
 - Ghostty, Terminal, iTerm2, kitty, WezTerm, Alacritty, Warp, Hyper, Tabby and Rex

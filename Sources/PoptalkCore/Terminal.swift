@@ -1,6 +1,6 @@
 import Foundation
 
-/// Terminals (#79): ⌘Z there isn't a text undo (Ghostty's reopens a closed tab) and the line's text can't be read
+/// Terminals (#79): ⌘Z there isn't a text undo (Ghostty's reopens a closed tab) and the line's text can't be set
 /// over AX, so PopTalk takes its insert back with backspaces, guarded by "no key pressed since, same app frontmost".
 public enum Terminal {
     public static let bundleIDs: Set<String> = [
@@ -35,6 +35,37 @@ public enum Terminal {
         return (old.count - same, String(new.dropFirst(same)))
     }
 
+    /// #232: the typed text between `selection` and the cursor, when the selection is on the cursor's row (`row`, from
+    /// AX) exactly once and, when AX gave its UTF-16 offset in the row (`at`), there. Nil otherwise (scrollback, twice
+    /// on the row, a line break): not on the input line, so the utterance is a dictation. The cursor is taken to be at
+    /// the end of the typed text: the row's end, or the first run of two spaces after the selection (a right prompt,
+    /// a TUI's border).
+    /// ponytail: a cursor moved back with ← or a typed double space after the selection throws the count off; read
+    /// the cursor's column if a terminal ever exposes it beside a selection.
+    public static func afterSelection(_ selection: String, in row: String, at offset: Int?) -> String? {
+        guard !selection.isEmpty, !selection.contains(where: \.isNewline) else { return nil }
+        let row = row.hasSuffix("\n") ? String(row.dropLast()) : row
+        var hits: [Range<String.Index>] = [], from = row.startIndex
+        while let r = row.range(of: selection, range: from..<row.endIndex) { hits.append(r); from = row.index(after: r.lowerBound) }
+        guard hits.count == 1, let hit = hits.first,
+              offset.map({ $0 == row.utf16.distance(from: row.startIndex, to: hit.lowerBound) }) ?? true else { return nil }
+        let rest = row[hit.upperBound...]
+        return String(rest[..<(rest.range(of: "  ")?.lowerBound ?? rest.endIndex)])
+    }
+
+    /// #232: the keys that turn the selection `old`, `after` characters before the cursor, into `new`: ← to the end
+    /// of the changed span, ⌫ over it, paste, → back (`left` each way). Nil for a `new` with a line break, which the
+    /// shell could run.
+    public static func lineEdit(from old: String, after: String, to new: String) -> LineEdit? {
+        guard !new.contains(where: \.isNewline) else { return nil }
+        let same = { (a: Character, b: Character) in a.unicodeScalars.elementsEqual(b.unicodeScalars) }
+        let p = zip(old, new).prefix(while: same).count
+        let q = zip(old.dropFirst(p).reversed(), new.dropFirst(p).reversed()).prefix(while: same).count
+        let (cut, paste) = (old.count - p - q, String(new.dropFirst(p).dropLast(q)))
+        return LineEdit(left: cut == 0 && paste.isEmpty ? 0 : after.count + q, backspaces: cut, paste: paste,
+                        after: after.count)
+    }
+
     /// An Info.plist `CFBundleDocumentTypes` entry with the Shell role for `public.unix-executable` (Ghostty, Terminal).
     public static func declaresShell(_ info: [String: Any]) -> Bool {
         (info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []).contains {
@@ -55,12 +86,19 @@ public enum Terminal {
     }
 }
 
+/// #232: `Terminal.lineEdit`'s keys. `after`: characters between the new text and the cursor once done.
+public struct LineEdit: Equatable, Sendable {
+    public let left: Int, backspaces: Int, paste: String, after: Int
+}
+
 /// A paste into a terminal: its app's pid, and the hotkey tap's count of key-downs right before the paste.
+/// `after` (#232): characters between the insert and the cursor, for an edit of a selection mid-line; arrows cross them.
 public struct TerminalStamp: Equatable, Sendable {
     public let app: Int32
     public let keyDowns: Int
+    public let after: Int
 
-    public init(app: Int32, keyDowns: Int) { (self.app, self.keyDowns) = (app, keyDowns) }
+    public init(app: Int32, keyDowns: Int, after: Int = 0) { (self.app, self.keyDowns, self.after) = (app, keyDowns, after) }
 }
 
 extension LastInsert {
