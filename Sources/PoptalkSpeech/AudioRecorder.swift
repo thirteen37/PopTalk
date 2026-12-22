@@ -223,7 +223,8 @@ public final class AudioRecorder: @unchecked Sendable {
         return String(decoding: withUnsafeBytes(of: kind.bigEndian) { Array($0) }, as: UTF8.self)
     }
 
-    private static func deviceID(forUID uid: String) -> AudioDeviceID? {
+    /// The input device with `uid`, if connected; also binds the setup window's mic test (#243).
+    public static func deviceID(forUID uid: String) -> AudioDeviceID? {
         var cfUID = uid as CFString
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)

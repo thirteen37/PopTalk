@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
         installHotkeyWhenTrusted()  // also checks permissions
-        if let tab = status.value.launchTab { openSettings(at: tab) }
+        if FirstRun.shouldShow(.standard) { showSetup() } else if let tab = status.value.launchTab { openSettings(at: tab) }
     }
 
     private func syncSpeech() {
@@ -1184,6 +1184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = id
             item.state = AppProfiles.screenOff(id, in: AppProfiles.load(.standard)) ? .on : .off
         }
+        menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -1205,6 +1206,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showSettings() {
         // Lands on the problem when there is one.
         openSettings(at: status.value.needsAttention ? (status.value.missing.isEmpty ? .models : .permissions) : nil)
+    }
+
+    private var setupWindow: NSWindow?
+
+    /// The guided setup (#243). Built afresh each time; closing it (Done, Skip or the close button) counts as done and
+    /// stops its mic test.
+    @objc private func showSetup() {
+        guard !recording, !busy else { return }  // never take focus from a dictation
+        if setupWindow == nil {
+            let meter = MicMeter()
+            let view = SetupView(status: status, meter: meter, retry: { [weak self] in self?.loadTranscriber(); self?.prepareModels() },
+                                 close: { [weak self] in self?.setupWindow?.close() })
+            let w = SetupWindow(contentViewController: NSHostingController(rootView: view))
+            w.title = "PopTalk Setup"
+            w.styleMask.remove(.resizable)
+            w.isReleasedWhenClosed = false
+            w.center()
+            w.onClose = { [weak self] in
+                meter.stop()
+                FirstRun.finish(.standard)
+                self?.setupWindow = nil
+            }
+            setupWindow = w
+        }
+        NSApp.activate()
+        setupWindow?.makeKeyAndOrderFront(nil)
+        setupWindow?.orderFrontRegardless()  // as in `openSettings` (#153)
     }
 
     /// Opens Settings at `tab`, or at the last-viewed tab when nil.
