@@ -1100,8 +1100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remember(text)
         // Focus moved while we worked: don't paste into the wrong app; leave the result on the clipboard.
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text.trimmingCharacters(in: .whitespaces), forType: .string)
+            ClipboardGuard.setTemporary(text.trimmingCharacters(in: .whitespaces))  // #247: kept out of clipboard managers
             overlay.showError("App changed — result copied to clipboard")
             return "App changed — result copied to clipboard"
         }
