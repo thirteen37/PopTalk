@@ -1390,7 +1390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func editRewrites() { openSettings(at: .general) }
+    @objc private func editRewrites() { openSettings(at: .rewrites) }
 
     /// A Recent item: copies its text, marked so clipboard managers don't record or show it.
     @objc private func copyRecent(_ item: NSMenuItem) {

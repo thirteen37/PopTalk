@@ -25,6 +25,7 @@ struct SetupView: View {
     let close: () -> Void
     @State private var step = Step.permissions
     @AppStorage("inputDeviceUID") private var inputDeviceUID = ""
+    @AppStorage(TriggerKey.key) private var triggerKey = TriggerKey.rightOption  // #251: follows Settings while open
 
     private let devices = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
@@ -149,25 +150,24 @@ struct SetupView: View {
             PracticeTextView().frame(height: 90)
             let done = PracticeField.shared.checklist.done
             ForEach(PracticeStep.allCases, id: \.self) { s in
-                Label(s.task, systemImage: done.contains(s) ? "checkmark.circle.fill" : "circle")
+                Label(s.task(triggerKey), systemImage: done.contains(s) ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(done.contains(s) ? .green : .primary)
             }
-            Text("A tap cancels a recording or accepts an offer. Hold \(TriggerKey.current(.standard) == .rightCommand ? "left ⌘" : "⌘") too to say it again in place of the selection or last insert. Every app works the same way.")
+            Text("A tap accepts an offer or cancels a recording. Hold \(triggerKey.commandName) too to say it again in place of the selection or last insert. Every app works the same way.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 private extension PracticeStep {
-    /// The chosen trigger key's name (#245).
-    var task: String {
-        let key = TriggerKey.current(.standard)
-        return switch self {
-        case .dictate: "Hold \(key.name), say a sentence, and let go"
-        case .undo: "Double-tap \(key.name) while the result shows, to undo it"
+    /// Names `key`, the chosen trigger (#245); the view passes its observed value (#251).
+    func task(_ key: TriggerKey) -> String {
+        switch self {
+        case .dictate: "\(key.keys(.hold)), say a sentence, and let go"
+        case .undo: "\(key.keys(.doubleTap)) while the result shows, to undo it"
         case .editSelection: "Select some text, hold \(key.name) and say \"make it a question\""
-        case .editLast: "Tap \(key.name), then hold it, to edit what was just inserted"
-        case .raw: "Hold \(key == .rightShift ? "left ⇧" : "⇧") too while you dictate, to insert it exactly as heard"
+        case .editLast: "\(key.keys(.tapThenHold)), to edit what was just inserted"
+        case .raw: "\(key.keys(.raw)) while you dictate, to insert it exactly as heard"
         }
     }
 }

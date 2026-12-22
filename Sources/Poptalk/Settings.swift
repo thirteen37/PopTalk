@@ -67,6 +67,7 @@ extension SettingsTab {
         case .models: "cpu"
         case .permissions: "lock.shield"
         case .vocabulary: "character.book.closed"
+        case .rewrites: "wand.and.stars"
         case .stats: "chart.bar"
         case .sync: "icloud"
         case .advanced: "slider.horizontal.3"
@@ -76,8 +77,8 @@ extension SettingsTab {
 
 /// One Settings tab; `AppDelegate` hosts one per toolbar tab.
 struct SettingsView: View {
-    /// All 9 toolbar tabs show from 565 (8 at 560, #202; 8 tabs from 510, #168); the rest is margin.
-    static let width: CGFloat = 580
+    /// All 10 toolbar tabs show from 625 (9 at 620, #252; 9 tabs from 565, #202; 8 from 510, #168); the rest is margin.
+    static let width: CGFloat = 640
     /// Content height cap for the form tabs: plus title bar and toolbar, fits a 1280×800 screen.
     static let maxHeight: CGFloat = 600
     let tab: SettingsTab
@@ -138,6 +139,7 @@ struct SettingsView: View {
             case .models: models
             case .permissions: permissions
             case .vocabulary: vocabulary
+            case .rewrites: RewritesView()
             case .stats:
                 ScrollView {
                     StatsView(stats: usage ?? stats.value, saved: terms.map(\.text)) { stats.update { $0.reset(at: Date()) }; usage = stats.value }
@@ -172,11 +174,14 @@ struct SettingsView: View {
                     "AppleFnUsageType" as CFString, "com.apple.HIToolbox" as CFString) as? Int) {
                     Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                 }
-                Text("""
-                    Hold \(triggerKey.name) to talk. With text selected, what you say edits the selection. Tap to accept \
-                    an offer, double-tap to undo, and tap, then hold, to edit what PopTalk just inserted. Hold ⌘ too to \
-                    say it again: what you say replaces the selection or that insert. \(triggerKey.clashNote ?? "")
-                    """)
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {  // #251: one per line
+                    ForEach(TriggerGesture.allCases, id: \.self) { g in
+                        GridRow {
+                            Text(triggerKey.keys(g))
+                            Text(triggerKey.does(g)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             Section("Microphone") {
                 Picker("Input", selection: $inputDeviceUID) {
@@ -184,7 +189,6 @@ struct SettingsView: View {
                     ForEach(devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
                 }
             }
-            RewritesSection()  // #240
             Section {
                 Toggle("Live cleanup preview", isOn: $liveCleanup)
                 Text("Shows the cleanup or edit while you talk, so release can insert it at once.")
@@ -348,7 +352,7 @@ struct SettingsView: View {
                 Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Always show key hints", isOn: $alwaysHints)
-                Text("Keeps the \"⇧ hold for raw\" and \"⌘ say it again\" keycaps while recording, which otherwise go after you've used each three times.")
+                Text("Keeps the \"\(triggerKey.shiftName) hold for raw\" and \"\(triggerKey.commandName) say it again\" keycaps while recording, which otherwise go after you've used each three times.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -556,6 +560,7 @@ private struct TermSheet: View {
 /// Snippets (#239): a dictation that is only a trigger inserts the text as is. On this Mac only.
 private struct SnippetsView: View {
     let store: SnippetStore
+    @AppStorage(TriggerKey.key) private var triggerKey = TriggerKey.rightOption
     @State private var list: [Snippet] = []
     @State private var editing: SnippetDraft?
     @State private var message: String?
@@ -581,7 +586,7 @@ private struct SnippetsView: View {
             }
             .overlay { if list.isEmpty { Text("No snippets").foregroundStyle(.secondary) } }
             Button("Add Snippet…") { editing = SnippetDraft() }
-            Text(message ?? "Say a trigger on its own and PopTalk inserts the text as saved, without cleanup. Hold ⇧ to dictate the words instead.")
+            Text(message ?? "Say a trigger on its own and PopTalk inserts the text as saved, without cleanup. Hold \(triggerKey.shiftName) to dictate the words instead.")
                 .font(.footnote).foregroundStyle(message == nil ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { list = store.snippets }

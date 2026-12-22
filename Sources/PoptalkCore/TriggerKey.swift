@@ -76,14 +76,9 @@ public enum TriggerKey: String, CaseIterable, Sendable {
     /// Command to say it again (#221): either side, but left ⌘ only when right ⌘ is the trigger.
     public func command(_ flags: UInt64) -> Bool { self == .rightCommand ? flags & 0x08 != 0 : flags & 0x10_0000 != 0 }
 
-    /// Settings' note when the trigger is also a gesture modifier.
-    public var clashNote: String? {
-        switch self {
-        case .rightShift: "Hold left ⇧ for a raw dictation."
-        case .rightCommand: "Hold left ⌘ to say it again."
-        default: nil
-        }
-    }
+    /// The raw and re-say keys as hints name them (#251): the left one when the trigger is the right.
+    public var shiftName: String { self == .rightShift ? "left ⇧" : "⇧" }
+    public var commandName: String { self == .rightCommand ? "left ⌘" : "⌘" }
 
     /// Settings' warning for Fn: a lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to"
     /// (`AppleFnUsageType` in com.apple.HIToolbox: 0 Do Nothing, 1 Change Input Source, 2 Show Emoji & Symbols,
@@ -98,6 +93,37 @@ public enum TriggerKey: String, CaseIterable, Sendable {
         }
         return action.map {
             "Each Fn tap also \($0). Set System Settings › Keyboard › “Press 🌐 key to” to Do Nothing."
+        }
+    }
+}
+
+/// The trigger key's gestures, in Settings → General's list (#251); Setup's practice steps start from the same keys.
+public enum TriggerGesture: CaseIterable, Sendable { case hold, tapThenHold, doubleTap, tap, raw, resay, handsFree }
+
+extension TriggerKey {
+    /// What to press, as an action: "Double-tap right ⌥".
+    public func keys(_ g: TriggerGesture) -> String {
+        switch g {
+        case .hold: "Hold \(name)"
+        case .tapThenHold: "Tap \(name), then hold"
+        case .doubleTap: "Double-tap \(name)"
+        case .tap: "Tap \(name)"
+        case .raw: "Hold \(shiftName) too"
+        case .resay: "Hold \(commandName) too"
+        case .handsFree: "Hold \(name), press Space"
+        }
+    }
+
+    /// What it does.
+    public func does(_ g: TriggerGesture) -> String {
+        switch g {
+        case .hold: "Dictate; with text selected, edit it"
+        case .tapThenHold: "Edit what was just inserted"
+        case .doubleTap: "Undo"
+        case .tap: "Accept an offer, or cancel a recording"
+        case .raw: "Insert exactly as heard"
+        case .resay: "Say it again, replacing the selection or last insert"
+        case .handsFree: "Hands-free: tap \(name) to finish, Esc to cancel"
         }
     }
 }
