@@ -68,7 +68,8 @@ cat -- $files | jq -nrR --arg since "$since" '
           "com.github.wez.wezterm", "org.alacritty", "io.alacritty", "dev.warp.warp-stable", "dev.warp.warp-preview",
           "co.zeit.hyper", "org.tabby", "com.superlogical.rex", "dev.herdr.app", "com.anthropic.claudefordesktop"] | index($b) then "prompt"
       elif ["com.tinyspeck.slackmacgap", "com.apple.mobilesms", "net.whatsapp.whatsapp", "desktop.whatsapp",
-            "com.hnc.discord", "ru.keepcoder.telegram", "org.telegram.desktop", "org.whispersystems.signal-desktop"]
+            "com.hnc.discord", "ru.keepcoder.telegram", "org.telegram.desktop", "org.whispersystems.signal-desktop",
+            "com.automattic.beeper.desktop"]
            | index($b) then "chat"
       elif ["com.apple.mail", "com.microsoft.outlook"] | index($b) then "email"
       else "plain" end;

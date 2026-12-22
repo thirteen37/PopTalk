@@ -19,7 +19,7 @@ public struct AppFormat: RawRepresentable, Codable, Hashable, Sendable {
     static let promptApps: Set<String> = ["com.anthropic.claudefordesktop"]
     static let chatApps: Set<String> = [
         "com.tinyspeck.slackmacgap", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "desktop.WhatsApp", "com.hnc.Discord",
-        "ru.keepcoder.Telegram", "org.telegram.desktop", "org.whispersystems.signal-desktop",
+        "ru.keepcoder.Telegram", "org.telegram.desktop", "org.whispersystems.signal-desktop", "com.automattic.beeper.desktop",
     ]
     static let emailApps: Set<String> = ["com.apple.mail", "com.microsoft.Outlook"]
     static let emailHosts = ["mail.google.com", "outlook.live.com", "outlook.office.com"]
