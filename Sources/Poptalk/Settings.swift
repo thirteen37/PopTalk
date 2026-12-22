@@ -172,6 +172,7 @@ struct SettingsView: View {
                     ForEach(devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
                 }
             }
+            RewritesSection()  // #240
             Section {
                 Toggle("Live cleanup preview", isOn: $liveCleanup)
                 Text("Shows the cleanup or edit while you talk, so release can insert it at once.")

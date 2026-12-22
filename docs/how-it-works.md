@@ -125,6 +125,12 @@ Select text (or tap, then hold, for the last insert), hold right ⌥ and say wha
 
 An edit whose reply PopTalk turns down (the instruction echoed back, the text doubled) leaves the text as it was. The overlay says "No change — say it another way" (#175).
 
+### Saved rewrites
+
+The menu bar's Rewrite Selection lists saved instructions ("Make it more formal", "Turn into bullet points"; edit them in Settings → General → "Edit Rewrites…"). Picking one runs it on the selection exactly as if you had held right ⌥ over it and said it (#240): the instruction text goes in as the transcript, skipping the microphone and speech recognition, and through the same edit path, so the overlay shows the same diff, a double tap undoes it, history records it (with history on) and Stats count it as a voice edit. It works with the speech model still loading; the edit model has to be ready, as for any edit.
+
+The status menu doesn't take focus, so the selection is read from the app you were in. If that app is no longer in front when the menu closes, PopTalk brings it back first. With nothing selected, the overlay says "Nothing selected". There's no length check of its own: the edit model's reply is capped at 1,024 tokens (about 700 words) and 20 s, and a longer rewrite fails with "Didn't understand the model's reply" or "Model took too long", leaving the text as it was. Instructions are stored in local `UserDefaults` (`rewrites`), never synced. A shortcut per rewrite isn't there yet.
+
 ### Fixing a misheard word
 
 Say "change X to Y" ("replace X with Y", "X should be Y") to replace every whole-word X, in any case, and keep the rest as it was (#155). When X is in the text exactly once, Y goes in its place without the model, which could change the word next to X instead (#233); Y keeps X's capitals as for a sound match. A Y that describes the change ("uppercase", "past tense"), "the X" changed to a bare Y ("change the date to Friday"), or a Y that would double the word next to X, still goes to the model. When X is there more than once, the model decides which, and an answer that keeps every X but changes another word is turned down with "Couldn't find which word to change".

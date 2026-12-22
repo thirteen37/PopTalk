@@ -7,6 +7,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Input device | System default | The microphone PopTalk records from. Also in the menu bar's Input submenu. A chosen mic that isn't connected falls back to the system default. |
+| Rewrites | 5 instructions | "Edit Rewrites…": the saved instructions the menu bar's Rewrite Selection runs ([rewrites](how-it-works.md#saved-rewrites)). Edit one in place, drag to reorder, delete, add, or restore the defaults: "Make it more formal", "Make it shorter", "Turn into bullet points", "Fix grammar and spelling", "Translate to English". Stored on this Mac only, not synced. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
 | Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
 | Reset overlay position | | Forgets where you [dragged the overlay](how-it-works.md#position-and-status-icons). |
@@ -132,6 +133,7 @@ Not settings, but in the same place:
 | Don't Read the Screen in ‹app› | Turns the screen sources off for the frontmost app ([Apps](#apps)). |
 | Paste Last Result (⌃⌘V) | Pastes the last result again where the cursor is, through the same paste as a dictation, which puts your clipboard back after. ⌃⌘V works from any app. |
 | Input | The connected microphones, the one recording checked; the same setting as General → Input device. "No sound from ‹mic›" points here ([mic problems](how-it-works.md#mic-problems)). |
+| Rewrite Selection | Runs a saved instruction on the selection in the app the menu opened over, as if you'd held right ⌥ over it and said it ([rewrites](how-it-works.md#saved-rewrites)). "Edit Rewrites…" opens Settings → General. |
 | Recent | The last 10 results, dictations and edits, newest first. Clicking one copies it, marked so clipboard managers don't record it. Kept in memory only, with history on or off, and cleared when PopTalk quits. Results that went into a password field or manager, or while secure input was on, are left out. |
 
 ## For A/B runs
