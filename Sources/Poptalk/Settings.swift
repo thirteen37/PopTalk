@@ -71,6 +71,7 @@ struct SettingsView: View {
     let tab: SettingsTab
     let status: StatusModel
     let store: VocabularyStore
+    let snippets: SnippetStore
     let learned: LearnedTerms
     let conventions: TypingLearner
     let history: HistoryStore
@@ -109,6 +110,7 @@ struct SettingsView: View {
     @State private var terms: [VocabTerm] = []
     @State private var vocabMessage: String?
     @State private var editing: TermDraft?
+    @State private var showSnippets = false
     @State private var usage: UsageStats?
 
     private let devices = AVCaptureDevice.DiscoverySession(
@@ -366,6 +368,16 @@ struct SettingsView: View {
     }
 
     private var vocabulary: some View {
+        VStack {
+            Picker("", selection: $showSnippets) { Text("Terms").tag(false); Text("Snippets").tag(true) }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            if showSnippets { SnippetsView(store: snippets) } else { termsPane }
+        }
+        .padding()
+        .frame(width: SettingsView.width, height: 560)
+    }
+
+    private var termsPane: some View {
         // #225: the same layout whatever is populated (header, message line and learned section always there).
         VStack(alignment: .leading) {
             HStack {
@@ -409,8 +421,6 @@ struct SettingsView: View {
                 .help(vocabMessage ?? "")
             learnedSection
         }
-        .padding()
-        .frame(width: SettingsView.width, height: 560)
         .sheet(item: $editing) { TermSheet(draft: $0, save: save) }
     }
 
@@ -517,6 +527,99 @@ private struct TermSheet: View {
             .padding([.horizontal, .bottom])
         }
         .frame(width: 400)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Snippets (#239): a dictation that is only a trigger inserts the text as is. On this Mac only.
+private struct SnippetsView: View {
+    let store: SnippetStore
+    @State private var list: [Snippet] = []
+    @State private var editing: SnippetDraft?
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            List {
+                ForEach(Array(list.enumerated()), id: \.offset) { i, s in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(s.trigger)
+                            Text(s.text).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Button { editing = SnippetDraft(i, s) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless)
+                            .help("Edit")
+                        Button { save(list.enumerated().filter { $0.offset != i }.map(\.element)) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).help("Delete")
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { editing = SnippetDraft(i, s) }
+                }
+            }
+            .overlay { if list.isEmpty { Text("No snippets").foregroundStyle(.secondary) } }
+            Button("Add Snippet…") { editing = SnippetDraft() }
+            Text(message ?? "Say a trigger on its own and PopTalk inserts the text as saved, without cleanup. Hold ⇧ to dictate the words instead.")
+                .font(.footnote).foregroundStyle(message == nil ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { list = store.snippets }
+        .sheet(item: $editing) { draft in
+            SnippetSheet(draft: draft, others: list) { d in
+                var l = list
+                let s = Snippet(trigger: d.trigger.trimmingCharacters(in: .whitespacesAndNewlines), text: d.text)
+                if let i = d.index { l[i] = s } else { l.append(s) }
+                save(l)
+            }
+        }
+    }
+
+    private func save(_ l: [Snippet]) {
+        do { try store.save(l); message = nil } catch { message = "Couldn't save: \(error.localizedDescription)" }
+        list = store.snippets
+    }
+}
+
+/// A snippet being added (`index` nil) or edited.
+private struct SnippetDraft: Identifiable {
+    let id = UUID()
+    var index: Int?
+    var trigger = ""
+    var text = ""
+
+    init() {}
+    init(_ i: Int, _ s: Snippet) { (index, trigger, text) = (i, s.trigger, s.text) }
+}
+
+private struct SnippetSheet: View {
+    @State var draft: SnippetDraft
+    let others: [Snippet]
+    let save: (SnippetDraft) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let problem = Snippet.problem(trigger: draft.trigger, among: others, editing: draft.index)
+        VStack(alignment: .trailing) {
+            Form {
+                TextField("Trigger", text: $draft.trigger, prompt: Text("office address"))
+                VStack(alignment: .leading) {
+                    Text("Text")
+                    TextEditor(text: $draft.text).font(.body).frame(height: 120)
+                }
+                Text(draft.trigger.isEmpty || problem == nil
+                     ? "Say the trigger as the whole dictation; case, punctuation and “um” don’t matter. The text goes in as typed here, line breaks included."
+                     : problem!)
+                    .font(.footnote).foregroundStyle(draft.trigger.isEmpty || problem == nil ? .secondary : Color.orange)
+            }
+            .formStyle(.grouped)
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                // No Return shortcut: Return is a line break in the text.
+                Button(draft.index == nil ? "Add" : "Save") { save(draft); dismiss() }
+                    .disabled(problem != nil || draft.text.allSatisfy(\.isWhitespace))
+            }
+            .padding([.horizontal, .bottom])
+        }
+        .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

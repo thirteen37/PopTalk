@@ -66,12 +66,13 @@ Shows the live status of each permission.
 
 ## Vocabulary
 
-Your saved terms. Add, edit (double-click or the pencil) or delete them, each with optional "heard as" forms the recognizer should map to it.
+Two panes, Terms and Snippets. Terms are your saved terms. Add, edit (double-click or the pencil) or delete them, each with optional "heard as" forms the recognizer should map to it.
 
 - PopTalk offers to remember a correction; it never saves one silently.
 - Imports from FluidVoice.
 - Each term shows its Uses (how many times PopTalk wrote it, since Stats were last reset) and when it was Last used. A use counts when the inserted text spells the term more often than the speech recognizer heard it, and is taken back if you undo the dictation or type or say over the term.
 - Below, "Learned from screen" lists [remembered screen terms](matching-terms.md#learned-screen-terms), up to 200, newest first: move one to your vocabulary, delete it, or forget all.
+- Snippets, the tab's second pane: [spoken shortcuts](how-it-works.md#snippets). Each has a trigger and a text (several lines allowed); add, edit (double-click or the pencil) or delete them. An empty trigger, or one another snippet has (ignoring case and punctuation), shows a warning and can't be saved. Stored in `snippets.json` next to `vocabulary.json`, on this Mac only.
 
 ## Stats
 

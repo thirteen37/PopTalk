@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func syncVocabulary() { let s = store; Task.detached(priority: .utility) { s.sync() } }
     /// Screen terms that fixed a dictation (#87); recorded and used only with the setting on.
     let learned = LearnedTerms()
+    /// Spoken shortcuts (#239), on this Mac only.
+    let snippets = SnippetStore()
     private func learnedTerms(_ s: ContextSources) -> [VocabTerm] { s.rememberScreenTerms ? learned.vocabTerms() : [] }
     /// Writing conventions learned from typing, and the postpass's rules and pins (#199).
     let conventions = TypingLearner()
@@ -534,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 lexicon: lexiconTerms(), cleanupModel: models.cleanupModel, editModel: models.editModel,
                                 features: DictationFeatures(.standard, sources: sources))
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
+        pipeline.snippets = snippets.snippets
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
         let id = UUID()
         // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
@@ -970,6 +973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 cleanupModel: fixed.models.cleanupModel,
                                 editModel: fixed.models.editModel, features: fixed.features)
         pipeline.remembers = false
+        pipeline.snippets = snippets.snippets  // or a reused preview would skip the snippet
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         // #170: the preview shows the formatted text
         (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
@@ -1265,7 +1269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // The window's title is bound to this; while it's nil it shows the selected tab's title (#203).
             tabs.title = "PopTalk Settings"
             for t in SettingsTab.allCases {
-                let view = SettingsView(tab: t, status: status, store: store, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
+                let view = SettingsView(tab: t, status: status, store: store, snippets: snippets, learned: learned, conventions: conventions, history: history, stats: stats) { [weak self] in
                     self?.loadTranscriber()  // each only retries what failed
                     self?.prepareModels()
                 }
