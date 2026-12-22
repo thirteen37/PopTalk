@@ -267,6 +267,17 @@ Some spoken commands are applied in code, before the cleanup model sees the text
 
 A spoken mark reads as a command at the end of the dictation, beside a pause, or before a capitalized word, and not after "a", "the", "to" and the like. So "lunch, question mark" → "lunch?", but "put a question mark after it" stays. "period" and "full stop" also need a pause before them. When that's unclear the words stay.
 
+## Snippets
+
+A snippet is a trigger phrase and a saved text (#239). When a dictation is only a trigger ("office address", "calendar link"), PopTalk inserts the text as you saved it, line breaks included, and skips everything else: no spoken formatting, cleanup model, format, writing conventions or term learning. The overlay says "Snippet", and undo works as for any insert. Add, edit and delete them in Settings → Vocabulary → Snippets.
+
+- **Matching.** The whole dictation must be the trigger. Case, punctuation, spacing, hyphens and hesitations (um, uh) don't count, so "Um, office address." matches; "my office address is on Main Street" doesn't, and goes through the pipeline as usual. A trigger inside a longer dictation never fires.
+- **When.** Right after hesitations are stripped, before anything else, on the transcript the cleanup would get (with Best of, the picked one). The live preview shows the snippet text too.
+- **Over a selection** (or on a tap, then hold, over the last insert) the text replaces it, as a dictation would, rather than being read as an instruction. With ⌘ it replaces it too.
+- **Raw.** With Shift held, nothing is expanded: you get the words as heard.
+- **Recognition.** Triggers aren't added to the recognizer's boost list: they are everyday words Parakeet already hears, and boosting them would pull other dictations toward them.
+- **Storage.** `snippets.json` next to `vocabulary.json`, on this Mac only (no iCloud sync yet). Snippet text is never logged; with history on, a snippet dictation is recorded like any other, with its inserted text and no model call.
+
 ## While the model loads, and the safety net
 
 **While models load.** If the language model isn't ready yet, dictation inserts the raw transcript, and the overlay offers **clean up now** once it is: tap right ⌥. Edits need the model: until it's ready they leave the selection unchanged.
@@ -298,7 +309,9 @@ flowchart TD
     Ctx -.-> ASR
     ASR --> Sh{"Shift held?"}
     Sh -- yes --> Raw["Insert as heard"]
-    Sh -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
+    Sh -- no --> Sn{"Only a snippet trigger?"}
+    Sn -- yes --> SnI["Insert the snippet text"]
+    Sn -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
     Sel -- "yes, without ⌘" --> Ed["The edit path"]
     Sel -- "yes, with ⌘:<br/>said again in its place" --> Pre
     Sel -- no --> Pre["Prepass: hesitations, casing fix,<br/>spoken commands, numbers"]
