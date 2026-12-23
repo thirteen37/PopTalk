@@ -184,10 +184,10 @@ if args.contains("--lora-speed") {
     do {
         try await MLXProvider.prepare(model) { _ in }
         for lora in [true, false] {
-            var runs: [(prefillMs: Double, msPerToken: Double, ids: [Int])] = []
+            var runs: [(prefillMs: Double, msPerToken: Double, ids: [Int], promptTokens: Int)] = []
             for _ in 0..<rounds { runs.append(try await MLXProvider.loraSpeed(model, Prompts.warmup[0], tokens: n, lora: lora)) }
             func median(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
-            print(String(format: "LoRA %@: prefill %.0f ms, %.2f ms/token, %d tokens, ids hash %@%@", lora ? "on " : "off", median(runs.map(\.prefillMs)),
+            print(String(format: "LoRA %@: prefill %.0f ms (%d prompt tokens), %.2f ms/token, %d tokens, ids hash %@%@", lora ? "on " : "off", median(runs.map(\.prefillMs)), runs[0].promptTokens,
                          median(runs.map(\.msPerToken)), runs[0].ids.count, String(UInt64(bitPattern: Int64(runs[0].ids.reduce(17) { $0 &* 31 &+ $1 })), radix: 16),
                          Set(runs.map(\.ids)).count == 1 ? "" : " (rounds DIFFER)"))
         }

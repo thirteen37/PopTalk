@@ -379,7 +379,7 @@ public enum MLXProvider {
     /// exactly `tokens` tokens (stop tokens ignored), LoRA layers on or off. Returns the prefill's ms (with the first
     /// token), the ms per token after it, and the token ids.
     public static func loraSpeed(_ id: String, _ messages: [ChatMessage], tokens: Int, lora: Bool) async throws
-        -> (prefillMs: Double, msPerToken: Double, ids: [Int]) {
+        -> (prefillMs: Double, msPerToken: Double, ids: [Int], promptTokens: Int) {
         let (container, _, _, gate, _, _) = try await models.container(id)
         let prompt = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
         return try await gate.exclusive {
@@ -394,7 +394,7 @@ public enum MLXProvider {
                 let first = Date()
                 while let t = it.next() { ids.append(t) }
                 let end = Date()
-                return (first.timeIntervalSince(start) * 1000, end.timeIntervalSince(first) * 1000 / Double(max(ids.count - 1, 1)), ids)
+                return (first.timeIntervalSince(start) * 1000, end.timeIntervalSince(first) * 1000 / Double(max(ids.count - 1, 1)), ids, prompt.count)
             }
         }
     }
