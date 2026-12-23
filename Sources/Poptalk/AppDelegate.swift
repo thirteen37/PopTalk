@@ -1342,6 +1342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rewrites.submenu!.addItem(.separator())
         rewrites.submenu!.addItem(withTitle: "Edit Rewrites…", action: #selector(editRewrites), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        menu.addItem(withTitle: "About PopTalk", action: #selector(showAbout), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit PopTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -1416,6 +1417,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Lands on the problem when there is one.
         openSettings(at: status.value.needsAttention ? (status.value.missing.isEmpty ? .models : .permissions) : nil)
     }
+
+    @objc private func showAbout() { About.show() }
 
     private var setupWindow: NSWindow?
 

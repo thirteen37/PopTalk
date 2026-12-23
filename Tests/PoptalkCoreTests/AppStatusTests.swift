@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PoptalkCore
 
@@ -75,4 +76,17 @@ private func ok() -> AppStatus {
     s.speech = .downloading(0.3)
     #expect(s.summary == "Downloading model 30%")
     #expect(s.launchTab == nil)
+}
+
+/// About PopTalk's credits (#255) name every package the app links, each by its URL on a line of its own.
+@Test func thirdPartyNoticesCoverPackageResolved() throws {
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let notices = try String(contentsOf: repo.appendingPathComponent("THIRD-PARTY-NOTICES.txt"), encoding: .utf8)
+    let resolved = try JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent("Package.resolved"))) as! [String: Any]
+    // Not in the app: swift-syntax builds MLXHuggingFace's macros at compile time; nothing linked uses swift-asn1.
+    let notShipped: Set = ["swift-syntax", "swift-asn1"]
+    for pin in resolved["pins"] as! [[String: Any]] where !notShipped.contains(pin["identity"] as! String) {
+        let url = (pin["location"] as! String).replacingOccurrences(of: ".git", with: "")
+        #expect(notices.contains(url + "\n"), "\(url): add it to THIRD-PARTY-NOTICES.txt, or to notShipped if the app doesn't link it")
+    }
 }

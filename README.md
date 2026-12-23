@@ -163,4 +163,4 @@ The targets are `PoptalkCore` (prompts, pipeline, policies; pure and tested), `P
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Language and speech models are downloaded at runtime under their own licenses.
+MIT, see [LICENSE](LICENSE). Language and speech models are downloaded at runtime under their own licenses. The third-party software and models PopTalk uses, with their copyright notices and licenses, are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which the menu bar's "About PopTalk" also shows, along with the installed version.
