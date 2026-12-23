@@ -113,8 +113,12 @@ final class Hotkey {
         syncGrab()
     }
 
+    /// Only on a change: disabling a tap sends its callback `tapDisabledByUserInput`, and `grabbed` syncs on that, so an
+    /// unconditional disable looped through WindowServer forever (#258: ~50% of a core idle, and WindowServer's too).
     private func syncGrab() {
-        if let grab { CGEvent.tapEnable(tap: grab, enable: gesture.isPressed || gesture.locked) }
+        guard let grab else { return }
+        let on = gesture.isPressed || gesture.locked
+        if CGEvent.tapIsEnabled(tap: grab) != on { CGEvent.tapEnable(tap: grab, enable: on) }
     }
 
     /// Whether `event`, a key-down, is the gesture's (`grabbed`), so the listening tap leaves it alone.
