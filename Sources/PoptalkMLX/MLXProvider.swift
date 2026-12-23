@@ -262,7 +262,7 @@ public enum MLXProvider {
                 }
                 let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0)
                 let lm = LMInput(tokens: MLXArray(tokens.map(Int32.init)))
-                let (cache, from) = try prefilled(lm, tokens, plan, entry, base, parameters, context, name)
+                let (cache, from) = try prefilled(lm, tokens, plan, entry, base, parameters, context, name, through: tokens.count - 1)
                 var iterator = try TokenIterator(input: LMInput(text: lm.text[from...]), model: context.model, cache: cache, parameters: parameters)
                 var eos = context.configuration.eosTokenIds
                 for t in [context.tokenizer.eosToken, context.tokenizer.unknownToken].compactMap({ $0 }) + Array(context.configuration.extraEOSTokens) {
@@ -377,11 +377,11 @@ public enum MLXProvider {
 
     /// #192's micro-benchmark (PoptalkBench --lora-speed): `messages` on `id` at temperature 0 with no prefix cache,
     /// exactly `tokens` tokens (stop tokens ignored), LoRA layers on or off. Returns the prefill's ms (with the first
-    /// token), the ms per token after it, and the token ids.
-    public static func loraSpeed(_ id: String, _ messages: [ChatMessage], tokens: Int, lora: Bool) async throws
+    /// token), the ms per token after it, and the token ids. `promptTokens`: only the prompt's first that many tokens.
+    public static func loraSpeed(_ id: String, _ messages: [ChatMessage], tokens: Int, lora: Bool, promptTokens: Int? = nil) async throws
         -> (prefillMs: Double, msPerToken: Double, ids: [Int], promptTokens: Int) {
         let (container, _, _, gate, _, _) = try await models.container(id)
-        let prompt = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
+        let prompt = Array(try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self).prefix(promptTokens ?? .max))
         return try await gate.exclusive {
             try await container.perform { context in
                 let off = lora ? [] : context.model.namedModules().compactMap { $0.1 as? any LoRALayer }
@@ -389,7 +389,11 @@ public enum MLXProvider {
                 defer { for l in off { l.loraEnabled = true } }
                 let start = Date()
                 let lm = LMInput(tokens: MLXArray(prompt.map(Int32.init)))
-                var it = try TokenIterator(input: lm, model: context.model, parameters: GenerateParameters(maxTokens: tokens, temperature: 0))
+                let parameters = GenerateParameters(maxTokens: tokens, temperature: 0)
+                // As the app's calls: through `prefilled` (no stored prefix), then the last token.
+                let (cache, from) = try prefilled(lm, prompt, PrefixPlan(entry: nil, keep: 0), nil, PrefixCache(), parameters, context, "",
+                                                  through: prompt.count - 1)
+                var it = try TokenIterator(input: LMInput(text: lm.text[from...]), model: context.model, cache: cache, parameters: parameters)
                 var ids = [it.next()!]
                 let first = Date()
                 while let t = it.next() { ids.append(t) }
@@ -415,7 +419,7 @@ public enum MLXProvider {
                     context.tokenizer.encode(text: p + $0, addSpecialTokens: false).first.map(Int32.init)
                 } }))
             }
-            let (cache, from) = try prefilled(lm, tokens, plan, entry, scores, nil, context, name)
+            let (cache, from) = try prefilled(lm, tokens, plan, entry, scores, nil, context, name, through: tokens.count - 1)
             let logits = context.model(lm.text[.newAxis, from...], cache: cache, state: nil).logits[0, -1].asType(.float32)
             let yes = logits[MLXArray(ids("yes"))].logSumExp(), no = logits[MLXArray(ids("no"))].logSumExp()
             return (yes - no).item(Float.self)
@@ -523,8 +527,9 @@ public enum MLXProvider {
     private static func generate(_ lm: LMInput, _ tokens: [Int], _ plan: PrefixPlan, _ entry: PrefixCache.Entry?, _ prefixes: PrefixCache,
                                  _ parameters: GenerateParameters, _ context: ModelContext, _ name: String) throws
         -> (AsyncStream<Generation>, Task<Void, Never>) {
-        let (cache, start) = try prefilled(lm, tokens, plan, entry, prefixes, parameters, context, name)
-        timing.info("llm \(name, privacy: .public) prefix-reused \(plan.keep)/\(tokens.count) tok")
+        let t = Date()
+        let (cache, start) = try prefilled(lm, tokens, plan, entry, prefixes, parameters, context, name, through: tokens.count - 1)
+        timing.info("llm \(name, privacy: .public) prefix-reused \(plan.keep)/\(tokens.count) tok, prefill \(Int(Date().timeIntervalSince(t) * 1000)) ms")
         // As `MLXLMCommon.generate(input:cache:parameters:context:)`, which drops the task. Whether the prompt ends
         // inside a reasoning block is read from the whole prompt, not the part left to prefill.
         let iterator = try TokenIterator(input: LMInput(text: lm.text[start...]), model: context.model, cache: cache, parameters: parameters)
@@ -536,19 +541,25 @@ public enum MLXProvider {
     }
 
     /// `plan`'s cache (#42): a copy of `entry`'s cut back to the shared prefix (else a new one), prefilled up to
-    /// `plan.snapshot` and stored in `prefixes` there. Returns it with where the rest of the prompt starts.
+    /// `plan.snapshot` and stored in `prefixes` there, then, with `through`, on up to that token (the prompt's last,
+    /// for a call that needs only its logits). Returns it with where the rest of the prompt starts.
+    /// Every prefill here evaluates only the cache, so no logits are computed (#259): handed the rest whole, `TokenIterator`
+    /// (`LLMModel.prepare` keeps a prompt of up to 512 tokens unchunked) computed full-vocabulary logits for each token
+    /// and kept the last, up to ~1 GB on a long format prompt.
     static func prefilled(_ lm: LMInput, _ tokens: [Int], _ plan: PrefixPlan, _ entry: PrefixCache.Entry?, _ prefixes: PrefixCache,
-                                  _ parameters: GenerateParameters?, _ context: ModelContext, _ name: String) throws -> ([KVCache], Int) {
+                          _ parameters: GenerateParameters?, _ context: ModelContext, _ name: String, through: Int? = nil) throws
+        -> ([KVCache], Int) {
         let cache = try entry?.cache.map { $0.copy() } ?? context.model.newCache(parameters: parameters)
         if let entry { for c in cache { c.trim(entry.tokens.count - plan.keep) } }
-        var start = plan.keep
-        if let end = plan.snapshot {
-            let step = PrefillParameters.defaultStepSize
-            for s in stride(from: start, to: end, by: step) {
-                // Only the cache is evaluated, so the unused logits are never computed (as in `LLMModel.prepare`).
-                _ = context.model(lm.text[.newAxis, s ..< min(s + step, end)], cache: cache, state: nil)
+        func run(_ lo: Int, _ hi: Int, step: Int) {
+            for s in stride(from: lo, to: hi, by: step) {
+                _ = context.model(lm.text[.newAxis, s ..< min(s + step, hi)], cache: cache, state: nil)
                 eval(cache)
             }
+        }
+        var start = plan.keep
+        if let end = plan.snapshot {
+            run(start, end, step: PrefillParameters.defaultStepSize)
             let copy = cache.map { $0.copy() }
             eval(copy)
             let bytes = copy.flatMap(\.state).reduce(0) { $0 + $1.nbytes }
@@ -556,6 +567,12 @@ public enum MLXProvider {
                                         bytes: bytes)
             timing.info("llm \(name, privacy: .public) prefix-cache stored \(end) tok \(bytes >> 20) MB, total \(total) MB")
             start = end
+        }
+        if let through, through > start {
+            // The chunks `LLMModel.prepare` would make of it (balanced, at most 512 tokens; one up to 512).
+            let n = through - start
+            run(start, through, step: (parameters?.prefill ?? PrefillParameters()).chunkLength(forChunking: n) ?? n)
+            start = through
         }
         return (cache, start)
     }
