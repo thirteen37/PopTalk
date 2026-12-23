@@ -13,7 +13,8 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 | Lower other audio while recording | Off | Turns the system output volume down to a quarter while you talk (after the longest tap, so taps leave it alone) and back when the recording stops, unless you changed it meanwhile ([lowering other audio](how-it-works.md#lowering-other-audio)). Lowers, doesn't pause, and lowers a call too. |
 | Reset overlay position | | Forgets where you [dragged the overlay](how-it-works.md#position-and-status-icons). |
 | Launch at login | | |
-| Version | | Shows the installed version. |
+
+The installed version is in the menu bar's "About PopTalk", with the copyright and third-party licenses.
 
 ## Context
 

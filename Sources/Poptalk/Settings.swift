@@ -205,10 +205,6 @@ struct SettingsView: View {
                     .onChange(of: launchAtLogin) { _, on in
                         try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                     }
-            } footer: {
-                Text(versionLabel(Bundle.main.infoDictionary))
-                    .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                    .frame(maxWidth: .infinity).padding(.top, 8)
             }
         }
         .formStyle(.grouped)
