@@ -13,6 +13,15 @@ enum Brand {
     }
     static let accentColor = Color(nsColor: accent)
 
+    /// Makes `accent` the app's accent for AppKit too (#254): the Settings toolbar's selected tab (icon and label) is
+    /// drawn by AppKit in the accent, which `.tint` on the SwiftUI content can't reach, and there's no public setter.
+    /// `-[NSApplication _setAccentColor:]` is private (what Info.plist's NSAccentColorName feeds), so: if it's gone,
+    /// that tab falls back to the system accent and everything else keeps its explicit `Brand.accent`.
+    static func applyToApp() {
+        let set = NSSelectorFromString("_setAccentColor:")
+        if NSApp.responds(to: set) { NSApp.perform(set, with: accent) }
+    }
+
     nonisolated private static func rgb(_ c: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat(c >> 16 & 0xFF) / 255, green: CGFloat(c >> 8 & 0xFF) / 255, blue: CGFloat(c & 0xFF) / 255, alpha: 1)
     }
