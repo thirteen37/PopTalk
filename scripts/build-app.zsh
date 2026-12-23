@@ -50,10 +50,12 @@ if [[ -z $version ]]; then
   else version=0.0.0-dev
   fi
 fi
-# Build number: commit count (monotonic, as macOS expects); commit: short hash, -dirty with uncommitted changes.
+# Build number: commit count (monotonic, as macOS expects); commit: short hash, -dirty with uncommitted changes to
+# tracked files or an untracked file under Sources/ (SwiftPM builds those in). Other untracked files (local adapters,
+# bench results) don't go into the app, so they don't count.
 build=$(git rev-list --count HEAD)
 commit=$(git rev-parse --short HEAD)
-[[ -n $(git status --porcelain) ]] && commit+=-dirty
+[[ -n $(git status --porcelain --untracked-files=no; git ls-files --others --exclude-standard Sources) ]] && commit+=-dirty
 cat > $app/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
