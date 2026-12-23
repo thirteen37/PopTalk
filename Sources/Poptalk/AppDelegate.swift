@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         BusyMarker.set(false)  // a crash mid-dictation leaves one behind
         Ducking.restore()  // likewise a lowered volume (#248)
         Settings.register()
+        Brand.applyToApp()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateIcon()
         status.onChange = { [weak self] in self?.updateIcon() }
