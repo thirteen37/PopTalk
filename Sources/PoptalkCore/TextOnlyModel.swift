@@ -25,6 +25,14 @@ public enum TextOnlyModel {
     /// PopTalk's own Hugging Face cache for full downloads, deleted once stripped.
     public static func download(appSupport: URL) -> URL { models(appSupport).appendingPathComponent(".download") }
     static func models(_ appSupport: URL) -> URL { appSupport.appendingPathComponent("Poptalk/models") }
+    /// Keeps the copies and downloads (GBs, all rebuildable) out of Time Machine; the folder stays in Application
+    /// Support so cache cleaners can't force a multi-GB rebuild on the next dictation.
+    public static func excludeFromBackup(appSupport: URL) throws {
+        var dir = models(appSupport), values = URLResourceValues()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+    }
 
     /// The copy is built here, then renamed into place, so `isComplete` never sees a half-written one.
     public static func partial(_ dir: URL) -> URL { dir.appendingPathExtension("partial") }
