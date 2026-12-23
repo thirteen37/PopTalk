@@ -560,6 +560,13 @@ public enum MLXProvider {
         return (cache, start)
     }
 
+    /// #257 (PoptalkBench --memory-probe): bytes held by `id`'s prompt-prefix caches, the yes/no checks' and the format
+    /// step's; zeros when it isn't loaded.
+    public static func prefixCacheBytes(_ id: String) async -> (prompts: Int, scores: Int, format: Int) {
+        guard let l = await models.loaded[id] else { return (0, 0, 0) }
+        return (l.prefixes.bytes, l.scores.bytes, l.side.bytes)
+    }
+
     /// Physical memory footprint of this process (what Activity Monitor shows), including MLX's Metal buffers.
     public static func footprintMB() -> Int {
         var info = task_vm_info_data_t()
@@ -587,6 +594,7 @@ final class SideCaches: @unchecked Sendable {
             return c
         }
     }
+    var bytes: Int { lock.withLock { caches.values.reduce(0) { $0 + $1.bytes } } }
 }
 
 final class PrefixCache: @unchecked Sendable {
@@ -653,6 +661,8 @@ final class PrefixCache: @unchecked Sendable {
         entries.insert(e, at: 0)
         return e.item
     }
+
+    var bytes: Int { lock.withLock { entries.reduce(0) { $0 + $1.bytes } } }
 
     /// Drops every entry and recent prompt, as a new load starts.
     func clear() { lock.withLock { (entries, recent) = ([], []) } }
