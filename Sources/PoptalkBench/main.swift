@@ -1,9 +1,12 @@
+import AppKit
 import Darwin
 import Foundation
 import FluidAudio
+import MLX
 import PoptalkCore
 import PoptalkMLX
 import PoptalkSpeech
+import Vision
 
 // PoptalkBench: scores Pipeline (cleanup + edits) against bench/cases.jsonl, from the repo root.
 //   swift run PoptalkBench [--provider mlx|raw] [--cleanup-model ID (default: the E2B fine-tune)] [--edit-model ID]
@@ -272,6 +275,174 @@ if let dir = opt("--format-swap-check") {
     exit(0)
 }
 
+/// System-wide wired memory, as `vm_stat`'s "wired down" (#62: a GPU op over a mapping wires all of it).
+func wiredMB() -> Int {
+    var s = vm_statistics64_data_t()
+    var n = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+    let kr = withUnsafeMutablePointer(to: &s) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &n) }
+    }
+    return kr == KERN_SUCCESS ? Int(s.wire_count) * Int(getpagesize()) / 1_048_576 : -1
+}
+
+// Memory probe (#257): where this process's memory goes, step by step, as the app loads and uses its models. Each line:
+// footprint (Activity Monitor's), Neural Engine memory (the speech models; outside the footprint), malloc in use and
+// what its zones hold (in use + freed but still dirty), MLX's active, buffer cache and peak, system-wide wired.
+//   --speech v2,v3,ultra: each recognizer loaded alone, one after another, timed (load, first and second transcription
+//     of a bench case's audio), then the CTC boost model and the VAD, then all released and the first reloaded.
+//   --idle N: at the end, waits N s before transcribing again with the recognizer still loaded (the first of --speech).
+//   --ocr: Vision's accurate OCR loaded as the app's launch prewarm does.
+//   --llm off: skips the language model. Otherwise it loads and warms the cleanup model (--cleanup-model) and runs
+//     --rounds rounds of --per-kind dictation and edit cases (bench/cases.jsonl, every nth) and half as many format cases
+//     (bench/format-cases.jsonl, the format adapter swapped in as in the app), printing memory and the prefix caches'
+//     MB per round, then median seconds and the largest transient MLX peak (KV cache and activations) per call kind.
+//   --cache-limit MB sets MLX's buffer cache cap (Memory.cacheLimit) first; `clear` empties the cache after each call.
+//   --per-call: each call's kind, ms and transient MLX peak (the token counts are in the timing log).
+//   --relief: at the end, malloc_zone_pressure_relief, to see how much freed malloc memory the zones give back.
+// Bench inputs only, never history. Run with no other GPU job.
+//   PoptalkBench --memory-probe [--speech v2,v3,ultra] [--ocr] [--llm off] [--cache-limit MB|clear] [--rounds 3] [--per-kind 10] [--per-call] [--idle N] [--relief]
+if args.contains("--memory-probe") {
+    func mb(_ b: some BinaryInteger) -> Int { Int(b) >> 20 }
+    func mem(_ step: String) {
+        var info = task_vm_info_data_t()
+        var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
+        }
+        var z = malloc_statistics_t()
+        malloc_zone_statistics(nil, &z)
+        let m = Memory.snapshot()
+        print("\(step): footprint \(mb(info.phys_footprint)), neural \(mb(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_footprint)), "
+              + "malloc \(mb(z.size_in_use))/\(mb(z.size_allocated)), MLX active \(mb(m.activeMemory)) cache \(mb(m.cacheMemory)) "
+              + "peak \(mb(m.peakMemory)), wired \(wiredMB()) (MB)")
+        fflush(stdout)
+    }
+    func secs(_ t: Date) -> String { String(format: "%.2fs", Date().timeIntervalSince(t)) }
+    func median(_ xs: [Double]) -> Double { xs.isEmpty ? .nan : xs.sorted()[xs.count / 2] }
+    let clearEach = opt("--cache-limit") == "clear"
+    if let v = opt("--cache-limit"), !clearEach {
+        guard let n = Int(v) else { fail("--cache-limit takes MB or clear") }
+        Memory.cacheLimit = n << 20
+    }
+    do {
+        let cases = try BenchCase.load(jsonl: String(contentsOfFile: "bench/cases.jsonl", encoding: .utf8))
+        mem("start")
+        let s = cases.first { $0.id == "s-priya-q3" }!
+        let audio = try Speech.synthesize(s.speak!, voice: s.voice, rate: s.rate, cache: URL(fileURLWithPath: "bench/audio-cache"))
+        func hear(_ m: AsrManager) async throws -> String {
+            let t = Date()
+            var state = TdtDecoderState.make(decoderLayers: await m.decoderLayerCount)
+            _ = try await m.transcribe(audio, decoderState: &state)
+            return secs(t)
+        }
+        var loaded: [AsrManager] = []
+        if let ids = opt("--speech")?.split(separator: ",").map(String.init) {
+            for id in ids {
+                guard let v = Transcriber.version(id) else { fail("unknown speech model \(id)") }
+                let t = Date()
+                let m = AsrManager()
+                try await m.loadModels(try await AsrModels.downloadAndLoad(version: v))
+                let load = secs(t)
+                mem("+ \(id) (load \(load))")
+                let (first, second) = (try await hear(m), try await hear(m))
+                mem("  \(id) after transcribing \(String(format: "%.1f", Double(audio.count) / 16_000))s audio (first \(first), second \(second))")
+                loaded.append(m)
+            }
+            var t = Date()
+            let ctc = try await CtcModels.downloadAndLoad(variant: .ctc110m)
+            mem("+ CTC boost model (load \(secs(t)))")
+            t = Date()
+            let vad = try await VadManager()
+            _ = try await vad.process([Float](repeating: 0, count: VadManager.chunkSize))
+            mem("+ VAD (load \(secs(t)))")
+            for m in loaded { await m.cleanup() }
+            loaded = []
+            try await Task.sleep(for: .seconds(2))
+            mem("recognizers released")
+            if let id = ids.first, let v = Transcriber.version(id) {
+                t = Date()
+                let m = AsrManager()
+                try await m.loadModels(try await AsrModels.downloadAndLoad(version: v))
+                let load = secs(t)
+                mem("\(id) reloaded (load \(load), first transcription \(try await hear(m)))")
+                loaded.append(m)
+            }
+            withExtendedLifetime((ctc, vad)) {}
+        }
+        if args.contains("--ocr") {
+            let t = Date()
+            let ctx = CGContext(data: nil, width: 240, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 60))
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSAttributedString(string: "Poptalk", attributes: [.font: NSFont.systemFont(ofSize: 32)]).draw(at: CGPoint(x: 10, y: 10))
+            NSGraphicsContext.current = nil
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: ctx.makeImage()!).perform([request])
+            mem("+ Vision OCR prewarm (\(secs(t)))")
+        }
+        if opt("--llm") != "off" {
+            let model = opt("--cleanup-model") ?? ModelSettings.fineTune
+            var t = Date()
+            try await MLXProvider.prepare(model) { _ in }
+            mem("+ \(model) loaded and warmed (\(secs(t)))\(clearEach ? ", cache cleared after each call" : opt("--cache-limit").map { ", cache limit \($0) MB" } ?? "")")
+            let per = opt("--per-kind").flatMap(Int.init) ?? 10
+            func every<T>(_ xs: [T], _ k: Int) -> [T] { stride(from: 0, to: xs.count, by: max(1, xs.count / max(k, 1))).prefix(k).map { xs[$0] } }
+            let ds = every(cases.filter { $0.id.hasPrefix("d-") }, per), es = every(cases.filter { $0.id.hasPrefix("e-") }, per)
+            let fs = every(try FormatCase.load(jsonl: String(contentsOfFile: "bench/format-cases.jsonl", encoding: .utf8)), max(1, per / 2))
+            let calls = ModelCallRecorder()
+            let pipeline = Pipeline(complete: calls.wrap(try await MLXProvider.make(preload: []).0),
+                                    vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("poptalk-mem-\(UUID()).json")),
+                                    cleanupModel: model, editModel: model)
+            let format = MLXProvider.formatComplete(adapter: ModelSettings.formatFineTune)
+            var seconds: [String: [Double]] = [:], transient: [String: Int] = [:]
+            func call(_ kind: String, _ body: () async -> Void) async {
+                let before = Memory.activeMemory
+                Memory.peakMemory = 0
+                t = Date()
+                await body()
+                seconds[kind, default: []].append(Date().timeIntervalSince(t))
+                transient[kind] = max(transient[kind] ?? 0, mb(Memory.peakMemory - before))
+                if args.contains("--per-call") { print(String(format: "  %@ %.0f ms, transient %d MB", kind, seconds[kind]!.last! * 1000, max(0, mb(Memory.peakMemory - before)))) }
+                if clearEach { Memory.clearCache() }
+            }
+            let start = Date()
+            for round in 1...(opt("--rounds").flatMap(Int.init) ?? 3) {
+                for c in ds + es {
+                    let (k, before) = (c.id.hasPrefix("d-") ? "dictation" : "edit", calls.call)
+                    await call(k) { _ = await pipeline.run(c.request) }
+                    // Rule-handled (a bare phrase over a selection, a spelled word, …): no model call.
+                    if calls.call == before { seconds[k + " (no model)", default: []].append(seconds[k]!.removeLast()) }
+                }
+                for f in fs { await call("format") { _ = await Pipeline.format(f.input, style: f.formatStyle, keep: f.keep ?? [], model: model, call: format, minWords: 0) } }
+                let p = await MLXProvider.prefixCacheBytes(model)
+                mem("round \(round): prefix caches \(mb(p.prompts)) + scores \(mb(p.scores)) + format \(mb(p.format)) MB")
+            }
+            for k in ["dictation", "edit", "format", "dictation (no model)", "edit (no model)"] where seconds[k] != nil {
+                let xs = seconds[k] ?? []
+                print(String(format: "%@: %d calls, median %.0f ms, largest transient MLX peak %d MB", k, xs.count, median(xs) * 1000, transient[k] ?? 0))
+            }
+            print(String(format: "workload %.1fs", Date().timeIntervalSince(start)))
+        }
+        // The recognizer still loaded, after the LLM's work and --idle seconds: whether its Neural Engine memory was
+        // reclaimed meanwhile, and what the next transcription costs then.
+        if let m = loaded.first {
+            if let idle = opt("--idle").flatMap(Double.init) { try await Task.sleep(for: .seconds(idle)) }
+            mem("before transcribing again")
+            let (first, second) = (try await hear(m), try await hear(m))
+            mem("transcribed again (first \(first), second \(second))")
+        }
+        if args.contains("--relief") {
+            let freed = malloc_zone_pressure_relief(nil, 0)
+            mem("after malloc pressure relief (\(mb(freed)) MB returned)")
+        }
+    } catch { fail(error) }
+    exit(0)
+}
+
 // Two adapters on one base (#156), as an adapter per cleanup level would run; B may be a copy of A. Loads and warms
 // A as the app does, then B's weights beside it, printing footprint and system-wide wired memory (compare the steps'
 // deltas) at each step; then --rounds rounds of a dictation with B made active, with A made active, and with A again
@@ -281,14 +452,6 @@ if let dir = opt("--format-swap-check") {
 if let i = args.firstIndex(of: "--adapter-swap") {
     guard i + 2 < args.count else { fail("usage: PoptalkBench --adapter-swap DIR_A DIR_B") }
     let (a, b) = (args[i + 1], args[i + 2])
-    func wiredMB() -> Int {
-        var s = vm_statistics64_data_t()
-        var n = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &s) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &n) }
-        }
-        return kr == KERN_SUCCESS ? Int(s.wire_count) * Int(getpagesize()) / 1_048_576 : -1
-    }
     func mem(_ step: String) { print("\(step): footprint \(MLXProvider.footprintMB()) MB, wired \(wiredMB()) MB") }
     func ms(_ s: Double) -> String { String(format: "%.0f ms", s * 1000) }
     do {
