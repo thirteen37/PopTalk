@@ -28,18 +28,6 @@ import Testing
     #expect(cue(true, 9, false) == .cue)
 }
 
-// #223: the "⌘ say it again" keycap while the hold has a target and Command isn't down, until three re-says;
-// "Always show key hints" ignores the count.
-@Test func resayHintWithATargetUntilThreeUses() {
-    let hint = { LivePreview.resayHint(target: $0, commanded: $1, uses: $2, always: $3) }
-    #expect([0, 2, 3, 9].map { hint(true, false, $0, false) } == [true, true, false, false])
-    #expect(hint(false, false, 0, false) == false)  // no target: Command does nothing
-    #expect(hint(true, true, 0, false) == false)  // Command down: the note says it
-    #expect(hint(true, false, 9, true) == true)
-    #expect(hint(false, false, 9, true) == false)
-    #expect(hint(true, true, 9, true) == false)
-}
-
 // #43: speculative cleanup while the key is held.
 
 private func words(_ s: String, _ ranges: [Range<String.Index>]) -> [String] { ranges.map { String(s[$0]) } }

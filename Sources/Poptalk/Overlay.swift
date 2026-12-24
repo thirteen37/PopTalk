@@ -89,15 +89,13 @@ final class Overlay {
 
     /// The "⇧ hold for raw" keycap in the recording footer (#131).
     private var rawHint = false
-    /// The "⌘ say it again" keycap (#223), once the hold's target is known (`showResayHint`).
-    private var resayHint = false
     /// Hands-free (#238, `showHandsFree`): the footer's note, with keycaps to finish and cancel; nil while held.
     private var handsFree: String?
 
     /// `raw` (#131): the Shift hint or cue, if any.
     func showRecording(note: String? = nil, raw: LivePreview.RawCue = .none) {
         self.note = raw == .cue ? LivePreview.rawNote(note) : note
-        (rawHint, resayHint, handsFree) = (raw == .hint, false, nil)
+        (rawHint, handsFree) = (raw == .hint, nil)
         preview = nil
         fieldRead = false  // a new press
         sparkles = .init()
@@ -108,31 +106,20 @@ final class Overlay {
         (note, rawHint) = (LivePreview.rawNote(note), false)
         redraw()
     }
-    /// A Command re-say (#221): `s` replaces the note (under the raw cue, if up) and the ⌘ keycap, redrawn now.
-    func showNote(_ s: String) {
-        note = note?.hasPrefix(LivePreview.rawNote(nil)) == true ? LivePreview.rawNote(s) : s
-        resayHint = false
-        redraw()
-    }
     /// Hands-free is on (#238): `note` in the footer and keycaps to finish and cancel, redrawn now.
     func showHandsFree(_ note: String = "Hands-free") {
         handsFree = note
         redraw()
     }
-    /// The hold's target is known (#223, `LivePreview.resayHint`): the ⌘ keycap, redrawn now.
-    func showResayHint() {
-        resayHint = true
-        redraw()
-    }
     private func redraw() {
         if let preview { showPreview(preview) }
-        else { show(Self.recordingHUD(preview: nil, note: note, hint: rawHint, resay: resayHint, handsFree: handsFree, strip: statusStrip()), for: nil) }
+        else { show(Self.recordingHUD(preview: nil, note: note, hint: rawHint, handsFree: handsFree, strip: statusStrip()), for: nil) }
     }
     /// Provisional live transcript; long text keeps its tail so the latest words stay visible. `cleaned` (#43): the
     /// latest speculative result, run on `input`; stale (greyed) once the transcript has moved on from it.
     func showPreview(_ text: String, cleaned: LivePreview.Shown? = nil, input: String? = nil) {
         preview = text
-        var h = Self.recordingHUD(preview: text, cleaned: cleaned, input: input, note: note, hint: rawHint, resay: resayHint, handsFree: handsFree, strip: statusStrip())
+        var h = Self.recordingHUD(preview: text, cleaned: cleaned, input: input, note: note, hint: rawHint, handsFree: handsFree, strip: statusStrip())
         h.sparkles = sparkles.sweeping(h.mainMarks, in: h.main, now: CACurrentMediaTime())
         show(h, for: nil)
     }
@@ -269,11 +256,10 @@ final class Overlay {
     /// the cleanup changed underlined, then any words heard since; what came before the sentence being spoken is
     /// grey. An edit: the instruction small on top, the planned change below ("Correct →"), old words struck through.
     static func recordingHUD(preview: String?, cleaned: LivePreview.Shown? = nil, input: String? = nil, note: String?,
-                             hint: Bool = false, resay: Bool = false, handsFree: String? = nil, strip: [StatusBadge]) -> HUD {
+                             hint: Bool = false, handsFree: String? = nil, strip: [StatusBadge]) -> HUD {
         var h = HUD(glyph: .levels, tint: .systemRed, note: note, strip: strip)
-        let key = TriggerKey.current(.standard)  // #251: left ⇧ or ⌘ when the trigger is the right one
+        let key = TriggerKey.current(.standard)  // #251: left ⇧ when the trigger is right ⇧
         if hint { h.keys = [(key.shiftName, "hold for raw")] }
-        if resay { h.keys.append((key.commandName, "say it again")) }  // #223
         if let handsFree {  // #238: in place of the hold's hints
             h.note = [handsFree, note].compactMap { $0 }.joined(separator: " · ")
             h.keys = [(triggerCap, "tap to finish"), ("esc", "cancel")]

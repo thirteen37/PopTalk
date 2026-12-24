@@ -73,12 +73,8 @@ public enum TriggerKey: String, CaseIterable, Sendable {
     /// Shift for a raw dictation (#131): either side, but left ⇧ only when right ⇧ is the trigger.
     public func shift(_ flags: UInt64) -> Bool { self == .rightShift ? flags & 0x02 != 0 : flags & 0x2_0000 != 0 }
 
-    /// Command to say it again (#221): either side, but left ⌘ only when right ⌘ is the trigger.
-    public func command(_ flags: UInt64) -> Bool { self == .rightCommand ? flags & 0x08 != 0 : flags & 0x10_0000 != 0 }
-
-    /// The raw and re-say keys as hints name them (#251): the left one when the trigger is the right.
+    /// The raw key as hints name it (#251): the left one when the trigger is the right.
     public var shiftName: String { self == .rightShift ? "left ⇧" : "⇧" }
-    public var commandName: String { self == .rightCommand ? "left ⌘" : "⌘" }
 
     /// Settings' warning for Fn: a lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to"
     /// (`AppleFnUsageType` in com.apple.HIToolbox: 0 Do Nothing, 1 Change Input Source, 2 Show Emoji & Symbols,
@@ -98,7 +94,7 @@ public enum TriggerKey: String, CaseIterable, Sendable {
 }
 
 /// The trigger key's gestures, in Settings → General's list (#251); Setup's practice steps start from the same keys.
-public enum TriggerGesture: CaseIterable, Sendable { case hold, tapThenHold, doubleTap, tap, raw, resay, handsFree }
+public enum TriggerGesture: CaseIterable, Sendable { case hold, tapThenHold, doubleTap, tap, raw, handsFree }
 
 extension TriggerKey {
     /// What to press, as an action: "Double-tap right ⌥".
@@ -109,7 +105,6 @@ extension TriggerKey {
         case .doubleTap: "Double-tap \(name)"
         case .tap: "Tap \(name)"
         case .raw: "Hold \(shiftName) too"
-        case .resay: "Hold \(commandName) too"
         case .handsFree: "Hold \(name), press Space"
         }
     }
@@ -122,7 +117,6 @@ extension TriggerKey {
         case .doubleTap: "Undo"
         case .tap: "Accept an offer, or cancel a recording"
         case .raw: "Insert exactly as heard"
-        case .resay: "Say it again, replacing the selection or last insert"
         case .handsFree: "Hands-free: tap \(name) to finish, Esc to cancel"
         }
     }

@@ -18,9 +18,6 @@ public struct HotkeyGesture {
     public private(set) var pressedAt: Date?
     /// Shift was down at some point in the current press, or the last one once released (#131): insert it raw.
     public private(set) var shifted = false
-    /// Command was down at some point in the current press, or the last one once released (#221): say it again over the
-    /// hold's target (`Resay`).
-    public private(set) var commanded = false
     private var cancelled = false
     /// Hands-free (#238): Space during a press locked recording on, until a press finishes it or `unlock`.
     public private(set) var locked = false
@@ -39,14 +36,14 @@ public struct HotkeyGesture {
     public var isPressed: Bool { pressedAt != nil }
 
     /// The key went down; ignored while already down. True if it came soon after a tap: a double tap or a
-    /// tap-then-hold, which its release decides. While locked, it's the press that finishes, keeping Shift and Command.
+    /// tap-then-hold, which its release decides. While locked, it's the press that finishes, keeping Shift.
     @discardableResult
     public mutating func press(at now: Date) -> Bool {
         guard pressedAt == nil else { return false }
         pressedAt = now
         (cancelled, finishing) = (false, locked)
         if locked { tappedAt = nil; second = false; return false }
-        (shifted, commanded) = (false, false)
+        shifted = false
         second = tappedAt.map { now.timeIntervalSince($0) < doubleTapGap } ?? false
         tappedAt = nil
         return second
@@ -67,15 +64,6 @@ public struct HotkeyGesture {
     public mutating func modifiers(shift: Bool) -> Bool {
         guard shift, pressedAt != nil, !shifted else { return false }
         shifted = true
-        return true
-    }
-
-    /// Likewise for Command (either side, #221): true when this made the press a re-say, once per press. A modifier, so
-    /// never the other key that cancels.
-    @discardableResult
-    public mutating func modifiers(command: Bool) -> Bool {
-        guard command, pressedAt != nil, !commanded else { return false }
-        commanded = true
         return true
     }
 

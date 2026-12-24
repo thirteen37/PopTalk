@@ -12,7 +12,7 @@ Everything runs from one key, right ⌥ by default. Hold it to talk; tap it to a
 
 Settings → General → "Trigger key" picks another (#245): left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe (`TriggerKey`). Every gesture below moves with it, and the overlay's keycaps, Settings and the menu name it. Each is a modifier, read from the event tap's modifier-change events by its own side's flag, so the same key on the other side can't hide its release. A tap of one reaches the app as a lone modifier press, which apps ignore. F13–F19 aren't offered: a tap would reach the app as a key press (a terminal can print an escape sequence for one), and keeping them out would take an active event tap on every keystroke.
 
-- **Clashes.** Raw is Shift and say it again is Command, on either side but never the trigger itself: with right ⇧ as the trigger, raw is left ⇧; with right ⌘, say it again is left ⌘.
+- **Clashes.** Raw is Shift, on either side but never the trigger itself: with right ⇧ as the trigger, raw is left ⇧.
 - **Fn/Globe.** A lone Fn press also runs System Settings › Keyboard › "Press 🌐 key to" (the emoji picker, the input source or Dictation), and the event tap only listens, so it can't stop that. Settings warns next to the option unless that setting (`AppleFnUsageType` in `com.apple.HIToolbox`) is Do Nothing.
 - The examples below say right ⌥.
 
@@ -22,7 +22,6 @@ Settings → General → "Trigger key" picks another (#245): left ⌥, right ⌘
 | Tap | Accept the showing offer, or cancel a recording |
 | Double tap | Undo |
 | Tap, then hold | Edit the last insert |
-| Hold with ⌘ | Say it again over the selection or the last insert |
 | Hold, then Space | Hands-free: recording stays on after release; tap to finish, Esc to cancel |
 
 The timings, with their defaults. The first two change in Settings → Advanced ([ranges](settings.md#advanced)).
@@ -69,6 +68,8 @@ Two taps undo the showing result. The undo runs on the second release, so ⌥ is
 
 Undo works only while the overlay is up. Typing in the field closes the overlay, so undo can't take back your typing. In a terminal, undo works differently ([Terminals](#terminals)).
 
+To replace a bad take, undo it and dictate again; when the new take is similar, it counts as a redictation of the undone one (#95, [History](#history)), with its vocabulary offer (#97).
+
 ### Accept an offer
 
 A tap accepts the offer showing in the overlay, such as remembering a corrected word as vocabulary. It acts 0.4 s later, once it can't be the start of a double tap; a second press in that time drops the accept.
@@ -84,25 +85,13 @@ Hold Shift (either one) at any point in a hold, even before ⌥, to insert the r
 - The outcome says "Raw" and undo works as usual. History records the outcome as "Raw" with no model call.
 - Shift is a modifier, so it doesn't cancel.
 
-### Say it again, with Command
-
-Hold Command (either one) at any point in a hold, even before ⌥, to replace the hold's target with a fresh take (#221). The target is the selection, or the last insert on a tap, then hold. What you say runs as a plain dictation: prepass, cleanup model, guards and format, never the edit model. The result replaces the target. Command is next to right ⌥, so one hand can hold both.
-
-- The dictation sees the screen without the target, so it's spaced and cased for the gap it fills. If the target isn't at the cursor (the cursor moved, or there's no cursor), it goes in as is.
-- While recording, the footer says "Saying it again" once the target is known (a selection, once read). A cleaned preview made for an edit goes, and the next pause previews the dictation.
-- Until your third re-say, a hold with a target and no Command shows a "⌘ say it again" keycap, beside the ⇧ one when both apply, from when the target is known until Command goes down (`resayHintUses`; #223). It shows in degraded mode too, where a re-say goes in raw. "Always show key hints" keeps it past three.
-- With Shift too, the transcript goes in as heard, still replacing the target.
-- With no target (nothing selected, a plain hold), Command changes nothing.
-- History records it as a dictation, not an edit. Said again over the last insert, it counts as a redictation of it (#95), with the same vocabulary offer (#97).
-- Command is a modifier, so it doesn't cancel. A key pressed with it (⌘Tab) still does.
-
 ### Hands-free
 
 Press Space while the key is down, at any point in a hold (even within the first 300 ms) or a tap, then hold, and recording stays on after you let go (#238). The Space is kept from the app.
 
-- **Finish.** The next press of the key, a tap or a hold, finishes at its release: it runs the release path as a hold's release does (Best of, cleanup, format, the outcome and undo). Shift or Command during the first hold or the finishing press work as usual.
+- **Finish.** The next press of the key, a tap or a hold, finishes at its release: it runs the release path as a hold's release does (Best of, cleanup, format, the outcome and undo). Shift during the first hold or the finishing press works as usual.
 - **Cancel.** Esc. While hands-free, it is the one key PopTalk catches and keeps from the app; the recording is dropped and the overlay goes. Other keys and mouse clicks don't cancel, so a stray key doesn't lose a long dictation. A double tap wasn't used to cancel: the finish would have had to wait out the double-tap window first.
-- **Overlay.** The recording footer says "Hands-free", with keycaps for the trigger key (tap to finish) and esc (cancel) in place of the ⇧ and ⌘ hints. Tink plays at the lock, unless the recording bubble isn't up yet (it plays then anyway).
+- **Overlay.** The recording footer says "Hands-free", with keycaps for the trigger key (tap to finish) and esc (cancel) in place of the ⇧ hint. Tink plays at the lock, unless the recording bubble isn't up yet (it plays then anyway).
 - **Time limit.** 10 minutes from the lock (`GestureTiming.handsFreeLimit`), then it finishes and inserts as a tap would. 30 s before, the footer says "Hands-free · stops in 30 s" and Tink plays.
 - **Selection.** As with a hold: with text selected (or on a tap, then hold), what you say is an edit of it.
 - **Live preview.** Each preview re-transcribes the whole recording, so it runs less often as the recording grows (`LivePreview.interval`: every 0.5 s up to 30 s, then every 1/60 of its length, 2 s at 2 minutes and 10 s at 10), which keeps the work linear. The cleaned preview still runs at pauses, and is dropped when new words come.
@@ -111,7 +100,7 @@ Press Space while the key is down, at any point in a hold (even within the first
 
 ### Edit the last insert
 
-Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back, and that text becomes the last insert again, so another tap, then hold edits it anew (#236). Hold Command too to replace it with a fresh take instead ([Say it again](#say-it-again-with-command)).
+Tap, then press again and hold, to edit the text PopTalk just inserted. It runs as if that text were selected (live preview included) and is applied in place; undo puts the previous text back, and that text becomes the last insert again, so another tap, then hold edits it anew (#236).
 
 It needs the insert untouched: its field focused with the same text and not a password field, or, in a terminal, nothing typed since. Otherwise the overlay says "Nothing to edit" and nothing is inserted.
 
@@ -309,7 +298,7 @@ A snippet is a trigger phrase and a saved text (#239). When a dictation is only 
 
 - **Matching.** The whole dictation must be the trigger. Case, punctuation, spacing, hyphens and hesitations (um, uh) don't count, so "Um, office address." matches; "my office address is on Main Street" doesn't, and goes through the pipeline as usual. A trigger inside a longer dictation never fires.
 - **When.** Right after hesitations are stripped, before anything else, on the transcript the cleanup would get (with Best of, the picked one). The live preview shows the snippet text too.
-- **Over a selection** (or on a tap, then hold, over the last insert) the text replaces it, as a dictation would, rather than being read as an instruction. With ⌘ it replaces it too.
+- **Over a selection** (or on a tap, then hold, over the last insert) the text replaces it, as a dictation would, rather than being read as an instruction.
 - **Raw.** With Shift held, nothing is expanded: you get the words as heard.
 - **Recognition.** Triggers aren't added to the recognizer's boost list: they are everyday words Parakeet already hears, and boosting them would pull other dictations toward them.
 - **Storage.** `snippets.json` next to `vocabulary.json`, on this Mac only (no iCloud sync yet). Snippet text is never logged; with history on, a snippet dictation is recorded like any other, with its inserted text and no model call.
@@ -348,8 +337,7 @@ flowchart TD
     Sh -- no --> Sn{"Only a snippet trigger?"}
     Sn -- yes --> SnI["Insert the snippet text"]
     Sn -- no --> Sel{"Text selected,<br/>or tap-then-hold?"}
-    Sel -- "yes, without ⌘" --> Ed["The edit path"]
-    Sel -- "yes, with ⌘:<br/>said again in its place" --> Pre
+    Sel -- yes --> Ed["The edit path"]
     Sel -- no --> Pre["Prepass: hesitations, casing fix,<br/>spoken commands, numbers"]
     Pre --> LLM["Cleanup model"]
     Ctx -.-> LLM
