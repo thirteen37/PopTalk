@@ -112,3 +112,11 @@ import Testing
     #expect(TextOnlyModel.shards(in: src) == nil)
     #expect(throws: (any Error).self) { try TextOnlyModel.make(from: src, to: dst) }
 }
+
+@Test func textOnlyModelsFolderIsExcludedFromBackup() throws {
+    let appSupport = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try TextOnlyModel.excludeFromBackup(appSupport: appSupport)
+    let models = TextOnlyModel.download(appSupport: appSupport).deletingLastPathComponent()
+    #expect(try models.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    try TextOnlyModel.excludeFromBackup(appSupport: appSupport)  // already there: no throw
+}

@@ -65,6 +65,7 @@ public enum MLXProvider {
             return try await loadModelContainer(from: local, using: #huggingFaceTokenizerLoader(), progress: progress)
         }
         if let dir = TextOnlyModel.directory(for: id, appSupport: appSupport) {
+            try? TextOnlyModel.excludeFromBackup(appSupport: appSupport)  // every load, so existing installs get it too
             try await textOnly.make(id, dir, progress.download)
             // The registry's settings for `id`'s family (e.g. Gemma's extra `<turn|>` EOS; it lists only the 4-bit
             // ids, #161), with the weights from `dir`.
