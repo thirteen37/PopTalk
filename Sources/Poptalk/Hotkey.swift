@@ -30,8 +30,8 @@ enum PasteLastKey {
 /// and once the double-tap window passes with nothing else pressed, `onTapSettled`, which accepts a showing offer
 /// (#111). A second tap soon after (`HotkeyGesture`) calls `onTap` and then `onDoubleTap` (undo, #109), on its
 /// release so ⌥ is up before any keystrokes are sent. A press soon after a tap is `onPress(true)`: held, it's a
-/// tap-then-hold, which edits the last insert (#110). Shift during a hold (`shifted`) makes it raw (#131); Command
-/// (`commanded`) says it again over the hold's target (#221). Modifiers never cancel: only a key-down does.
+/// tap-then-hold, which edits the last insert (#110). Shift during a hold (`shifted`) makes it raw (#131). Modifiers
+/// never cancel: only a key-down does.
 /// Space during a press locks recording on (#238, `onLock`): the release keeps recording, and the next press finishes
 /// through `onRelease`, at its release; Esc cancels through `onCancel`. A second, active tap (`grab`) keeps those Spaces
 /// and that Esc from the app; it is on only while the key is down or hands-free is, so the rest of the time no
@@ -52,10 +52,6 @@ final class Hotkey {
     var shifted: Bool { gesture.shifted }
     /// Shift made the held press raw, once per press; not called when Shift was already down at the press.
     var onShift: () -> Void = {}
-    /// Command (either side, but not the trigger itself) during this hold, or the last one (#221): a re-say over its target (`Resay`).
-    var commanded: Bool { gesture.commanded }
-    /// Command made the held press a re-say, once per press; not called when Command was already down at the press.
-    var onCommand: () -> Void = {}
     /// Space locked recording on (#238): hands-free until the next press of the key, or Esc.
     var onLock: () -> Void = {}
     /// Hands-free is on (`unlock` ends it).
@@ -165,7 +161,6 @@ final class Hotkey {
                 let afterTap = gesture.press(at: Date())
                 syncGrab()
                 gesture.modifiers(shift: trigger.shift(event.flags.rawValue))  // Shift already down
-                gesture.modifiers(command: trigger.command(event.flags.rawValue))  // likewise Command (#221)
                 if !finishing { onPress(afterTap) }
             } else if !down {
                 let now = Date(), held = gesture.pressedAt.map { now.timeIntervalSince($0) }
@@ -189,9 +184,8 @@ final class Hotkey {
                 case nil: break
                 }
             }
-        case .flagsChanged:  // another modifier, never a cancel: Shift makes the hold raw (#131), Command re-says (#221)
+        case .flagsChanged:  // another modifier, never a cancel: Shift makes the hold raw (#131)
             if gesture.modifiers(shift: trigger.shift(event.flags.rawValue)) { onShift() }
-            if gesture.modifiers(command: trigger.command(event.flags.rawValue)) { onCommand() }
         default:
             break
         }

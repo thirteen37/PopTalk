@@ -6,7 +6,7 @@ Every PopTalk setting, tab by tab. Tuning details and experimental features are 
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Trigger key | Right ⌥ | The key every gesture runs from ([the hotkey](how-it-works.md#the-hotkey)): right ⌥, left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe. Below it, one line per gesture: the keys, then what they do (hold, tap then hold, double-tap, tap, ⇧, ⌘, hands-free). With right ⇧, raw is left ⇧; with right ⌘, say it again is left ⌘. With Fn it warns while System Settings › Keyboard › "Press 🌐 key to" isn't Do Nothing, since each tap would also run that. |
+| Trigger key | Right ⌥ | The key every gesture runs from ([the hotkey](how-it-works.md#the-hotkey)): right ⌥, left ⌥, right ⌘, right ⌃, right ⇧ or Fn/Globe. Below it, one line per gesture: the keys, then what they do (hold, tap then hold, double-tap, tap, ⇧, hands-free). With right ⇧, raw is left ⇧. With Fn it warns while System Settings › Keyboard › "Press 🌐 key to" isn't Do Nothing, since each tap would also run that. |
 | Input device | System default | The microphone PopTalk records from. Also in the menu bar's Input submenu. A chosen mic that isn't connected falls back to the system default. |
 | Live cleanup preview | On | Cleans up what you've said at each pause while you hold the key ([live preview](how-it-works.md#live-preview)). It uses the GPU at each pause. |
 | Play sounds | On | Quiet macOS system sounds: Tink when recording starts (after the longest tap, so taps stay silent), Pop when the result is in, Basso on an error or when nothing was heard ([sounds](how-it-works.md#sounds)). |
@@ -48,7 +48,7 @@ The installed version is in the menu bar's "About PopTalk", with the copyright a
 | Match sound-alike terms (experimental) | Off | | Shown under the casing fix, with it on. See [sound-alike terms](matching-terms.md#sound-alike-terms-experimental). |
 | Show speech model details | Off | | Shown with Best of and MLX. When the recognizers heard different words, the outcome adds a row per place they differ, marks the one picked, and stays up 1.5 times as long (#172). |
 | Skip cleanup for clean dictations (experimental) | Off | | Inserts a dictation with no fillers or corrections as heard, without the model. See [skip-cleanup gate](how-it-works.md#skip-cleanup-gate-experimental). |
-| Always show key hints | Off | | Keeps the "⇧ hold for raw" and "⌘ say it again" keycaps in the recording footer past their three uses (#223). |
+| Always show key hints | Off | | Keeps the "⇧ hold for raw" keycap in the recording footer past its three uses (#223). |
 
 ## Apps
 

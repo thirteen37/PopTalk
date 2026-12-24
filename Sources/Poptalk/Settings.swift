@@ -348,7 +348,7 @@ struct SettingsView: View {
                 Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Always show key hints", isOn: $alwaysHints)
-                Text("Keeps the \"\(triggerKey.shiftName) hold for raw\" and \"\(triggerKey.commandName) say it again\" keycaps while recording, which otherwise go after you've used each three times.")
+                Text("Keeps the \"\(triggerKey.shiftName) hold for raw\" keycap while recording, which otherwise goes after you've used it three times.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

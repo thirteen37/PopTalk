@@ -153,7 +153,7 @@ struct SetupView: View {
                 Label(s.task(triggerKey), systemImage: done.contains(s) ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(done.contains(s) ? .green : .primary)
             }
-            Text("A tap accepts an offer or cancels a recording. Hold \(triggerKey.commandName) too to say it again in place of the selection or last insert. Every app works the same way.")
+            Text("A tap accepts an offer or cancels a recording. Every app works the same way.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -106,7 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onTapSettled: { [weak self] in self?.tapSettled() },
                         onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
-        hotkey.onCommand = { [weak self] in self?.commanded() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
@@ -330,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             selectionTask = if let text = editTarget?.text.trimmingCharacters(in: .whitespacesAndNewlines) { Task { text } }
                 else { Task { await TextIO.selectedText(terminal: terminal) } }
             prefillTask = mode == .full ? holdPrefill(contextTask!, selectionTask) : nil
-            overlay.showRecording(note: editTarget != nil ? hotkey.commanded ? Resay.note : "Editing the last insert"
+            overlay.showRecording(note: editTarget != nil ? "Editing the last insert"
                                   : { if case .raw(let note) = mode { note } else { nil } }(),
                                   raw: LivePreview.rawCue(shifted: hotkey.shifted,
                                                           uses: UserDefaults.standard.integer(forKey: LivePreview.rawHintKey),
@@ -341,22 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // #248: other audio goes down first; Tink is played louder by as much.
             Ducking.lower()
             Sounds.play(.start)
-            // #223: the ⌘ keycap once the target is known (the last insert at once; a selection once read).
-            if let sel = selectionTask {
-                let last = editTarget?.text
-                Task {
-                    let target = Resay.target(commanded: true, lastInsert: last, selection: await sel.value) != nil
-                    guard recording, selectionTask == sel,
-                          LivePreview.resayHint(target: target, commanded: hotkey.commanded,
-                                                uses: UserDefaults.standard.integer(forKey: LivePreview.resayHintKey),
-                                                always: UserDefaults.standard.bool(forKey: LivePreview.alwaysHintsKey))
-                    else { return }
-                    overlay.showResayHint()
-                }
-            }
             // Live cleanup (#43) only with the model ready: degraded mode (#39) previews the raw transcript alone.
             startPreview(live: mode == .full && LivePreview.enabled(.standard))
-            if hotkey.commanded { commanded() }  // Command already down (#221)
         }
         startWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + GestureTiming.tap(.standard), execute: work)
@@ -393,22 +378,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay.showRaw()
     }
 
-    /// Command during the hold (#221), or already down at the delayed start (which calls this; before it, nothing is
-    /// up yet). Once the target is known (the last insert, or a selection once read): say so, drop a preview made for an
-    /// edit so the next pause previews the re-say, and prefill its dictation prompt.
-    private func commanded() {
-        guard recording, let ctx = contextTask, let sel = selectionTask else { return }
-        let last = editTarget?.text
-        Task {
-            guard let target = Resay.target(commanded: true, lastInsert: last, selection: await sel.value),
-                  recording, selectionTask == sel else { return }
-            speculation?.task.cancel()
-            (speculation, cleaned) = (nil, nil)
-            overlay.showNote(Resay.note)
-            if runMode == .full { prefillTask?.cancel(); prefillTask = holdPrefill(ctx, sel, over: target) }
-        }
-    }
-
     /// Space during the hold (#238): recording stays on after the release, until a press of the key finishes it
     /// (`released`), Esc cancels it, or `GestureTiming.handsFreeLimit` passes (finished, with a warning before).
     private func lockedOn() {
@@ -442,7 +411,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startWork = nil
         let editing = editTarget
         let asHeard = hotkey.shifted  // #131: Shift during the hold
-        let resay = hotkey.commanded  // #221: Command during the hold
         let preview = previewTask
         previewTask = nil
         preview?.cancel()
@@ -480,10 +448,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timing.mark("release: context awaited", since: t0)
             let selection = await sel?.value
             Timing.mark("release: selection awaited", since: t0)
-            // #221: a dictation said again in place of the last insert or the selection.
-            let target = Resay.target(commanded: resay, lastInsert: editing?.text, selection: selection)
-            // Counts re-says for the ⌘ keycap (#223), which stops at `LivePreview.rawHintLimit`.
-            if target != nil { UserDefaults.standard.set(UserDefaults.standard.integer(forKey: LivePreview.resayHintKey) + 1, forKey: LivePreview.resayHintKey) }
             // An in-flight preview must not interleave with the final pass on the actor. Its terms are this press's (#149).
             let live = await preview?.value ?? nil
             Timing.mark("release: preview drained", since: t0)
@@ -494,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var heard: Transcription
             // #164, Best-of (#172): dictations only, with the MLX cleanup model ready.
             let models = Settings.selection
-            let picking = !transcriberExtras.isEmpty && !asHeard && (target != nil || (selection ?? "").isEmpty)
+            let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
                 && modelStatus[models.cleanupModel] == .ready
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
@@ -536,7 +500,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             request.terms = terms
             request.format = formatStyle(profile)
             request.conventions = conventions.conventions(sources)
-            request = request.resaying(target)
             // #43: the speculative run already saw this exact request: insert its result (waiting if still running).
             // #175: or it heard the same words, decoded a little differently now, with nothing said since: apply what it
             // showed, as heard then. Not when Best-of picked another recognizer's hearing (#164), on purpose.
@@ -553,7 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await prefill?.value  // its entry must be stored before the final pass plans its prompt
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
-                          app: app, editing: editing, replacing: target, reused: reused, asHeard: asHeard, candidates: candidates,
+                          app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates,
                           pick: pick, since: t0, system: system)
         }
     }
@@ -562,10 +525,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// earlier raw insert, whose text is replaced in place rather than inserted again. `reused`: a speculative run's
     /// result and model call for this exact request (#43), applied without running the pipeline. `sources`: the press's
     /// resolved sources (#96). `editing` (#110, tap-then-hold): the last insert, which `request` edits as its selection.
-    /// `replacing` (#221, a Command re-say): the target (that insert, or the selection) `request` is dictated in place of.
     private func process(_ request: Request, raw: String, boost: [String], sources: ContextSources, samples: [Float]?, started: Date,
                          app: NSRunningApplication?, cleanup: RawInsert? = nil, editing: LastInsert<AXUIElement>? = nil,
-                         replacing: String? = nil,
                          reused: (result: PipelineResult, calls: ModelCallRecorder)? = nil, asHeard: Bool = false,
                          candidates: [HypCandidate] = [], pick: StageRecord? = nil, since t0: ContinuousClock.Instant,
                          system: SystemSample = .now()) async {
@@ -605,13 +566,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timing.log.info("format \(f.style.rawValue, privacy: .public) \(Int((f.seconds ?? 0) * 1000)) ms, check \(check, privacy: .public)")
         }
         let shown = if let cleanup { await replaceRaw(cleanup, with: result, id: id) }
-            else if let editing {
-                await editInsert(editing, with: result, transcript: request.transcript, id: id,
-                                 resay: replacing.map { _ in (raw, request.context.cursorOffset != nil) })
-            } else {
+            else if let editing { await editInsert(editing, with: result, transcript: request.transcript, id: id) } else {
             await apply(result, cursorKnown: request.context.cursorOffset != nil, id: id,
-                        raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources), replacing: replacing,
-                        candidates: candidates)
+                        raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources), candidates: candidates)
         }
         Timing.mark("release: applied", since: t0)
         let system = Timing.summary(system, since: t0)
@@ -691,10 +648,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Applies a tap-then-hold edit (#110) to `last` in place (`replaceLast`): the edit of its text, as if selected.
-    /// `resay` (#221): a dictation said again in its place, its raw transcript kept for `redictated`; `fitted`: run on the
-    /// screen without it (`ScreenSnapshot.removing`), so it brings its own spacing.
     private func editInsert(_ last: LastInsert<AXUIElement>, with result: PipelineResult, transcript: String,
-                            id: UUID, resay: (raw: String, fitted: Bool)? = nil) async -> String {
+                            id: UUID) async -> String {
         let core = last.text.trimmingCharacters(in: .whitespacesAndNewlines)  // the selection it was edited as
         let edited: String, label: String
         switch result.outcome {
@@ -706,7 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let lead = String(last.text.prefix(while: \.isWhitespace))
         let trail = String(last.text.reversed().prefix(while: \.isWhitespace).reversed())
-        let text = resay?.fitted == true ? edited : lead + edited + trail
+        let text = lead + edited + trail
         let (terminal, axUndo) = (terminalStamp(after: last.terminal?.after ?? 0), axUndoStamp())
         guard await replaceLast(last, with: last.prefix + text) else { overlay.showError(Self.editFailed); return Self.editFailed }
         PracticeField.practiced { $0.record(.editLast) }  // #243
@@ -714,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !gone.isEmpty { Timing.log.info("edit: forgot \(self.learned.forget(gone)) learned terms") }
         let field = TextIO.focusedElement() ?? last.target
         var now = LastInsert(target: field, text: text, requestID: id, prefix: last.prefix,
-                             terminal: terminal, axUndo: axUndo, rawTranscript: resay?.raw)
+                             terminal: terminal, axUndo: axUndo)
         now.written = last.written  // for a further edit
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
         lastInsert = now
@@ -960,9 +915,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     request.terms = fixed.terms
                     request.format = fixed.format
                     request.conventions = fixed.conventions
-                    // #221: as release builds it, so a Command re-say's preview can be reused.
-                    request = request.resaying(Resay.target(commanded: hotkey.commanded, lastInsert: editTarget?.text,
-                                                            selection: fixed.selection))
                     if LivePreview.shouldRun(text, lastRun: speculation?.request.transcript, previous: previous,
                                              paused: LivePreview.paused(samples), edit: request.selection != nil) {
                         speculate(request, fixed, heard: samples.count, since: tick)
@@ -977,19 +929,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// #139: once capture is done, prefills the prompt of a long dictation up to `<transcript>` (system prompt and
     /// screen) and stores it, so release prefills only the transcript. MLX only; skipped for an edit (a selection).
     /// Wasted when the press turns out a dictation of `Pipeline.shortDictationWords` or fewer, whose prompt has no
-    /// screen text, or a Shift hold. Release and the first speculative run await it. `target` (#221): a Command re-say's,
-    /// which runs as a dictation on the screen without it.
-    private func holdPrefill(_ ctx: Task<ScreenContext.Captured, Never>, _ sel: Task<String?, Never>?,
-                             over target: String? = nil) -> Task<Void, Never>? {
+    /// screen text, or a Shift hold. Release and the first speculative run await it.
+    private func holdPrefill(_ ctx: Task<ScreenContext.Captured, Never>, _ sel: Task<String?, Never>?) -> Task<Void, Never>? {
         let models = Settings.selection
         let store = store
         return Task {
             let (context, profile) = await ctx.value
             // Verbatim never calls the cleanup model (#96).
-            let selection = await sel?.value
-            guard target != nil || (selection ?? "").isEmpty, profile.cleanup != .verbatim, !Task.isCancelled else { return }
+            guard (await sel?.value ?? "").isEmpty, profile.cleanup != .verbatim, !Task.isCancelled else { return }
             let p = Pipeline(complete: { _, _, _, _ in "" }, vocabulary: store, cleanupModel: models.cleanupModel, editModel: models.editModel)
-            let (a, b) = p.dictationPrefix(context: target.map(context.removing) ?? context, cleanup: profile.cleanup)
+            let (a, b) = p.dictationPrefix(context: context, cleanup: profile.cleanup)
             try? await MLXProvider.prefill(models.cleanupModel, a, b)  // logs "hold prefill" when it stored one
         }
     }
@@ -1163,8 +1112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Applies the outcome and returns the label shown, for history.
     /// `raw`: kept on `lastInsert` for a later cleanup when the result was a raw insert while the model loaded.
-    /// `replacing` (#221): the selection a Command re-say's dictation is pasted over.
-    private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert, replacing: String? = nil,
+    private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert,
                        candidates: [HypCandidate] = []) async -> String {
         let text: String
         // An edit of the selection: an error quotes the instruction and says how to retry (#184).
@@ -1188,7 +1136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var (terminal, axUndo) = (terminalStamp(), axUndoStamp())
         // #232: a terminal selection (only ever one on the input line, `TextIO.selectedText`) is edited by keys, since a
         // paste lands at the cursor and leaves it. Its insert is the whole new selection, `after` characters back.
-        let lineEdit = terminal != nil ? (raw.request.selection ?? replacing).flatMap { $0.isEmpty ? nil : $0 } : nil
+        let lineEdit = terminal != nil ? raw.request.selection.flatMap { $0.isEmpty ? nil : $0 } : nil
         var lastText = text
         switch result.outcome {
         case _ where lineEdit != nil:
@@ -1208,7 +1156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             label = switch result.outcome { case .replaceSelection(_, let l), .insert(_, let l): l; default: "Inserted" }
         case .insert(let s, let l):
             // With a known cursor the pipeline already spaced it.
-            space = cursorKnown || replacing != nil ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
+            space = cursorKnown ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
             pasted = await TextIO.insert(space + s)
             label = pasted ? l : "No text field found — copied to clipboard"
         case .replaceSelection(let s, let l): await TextIO.replaceSelection(s); label = l
@@ -1242,18 +1190,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // What a deleting undo (#93) puts back: the selection an edit replaced. ⌘Z restores it by itself.
         var replaced = ""
         if case .replaceSelection = result.outcome, inserted?.axUndo != nil { replaced = raw.request.selection ?? "" }
-        if let replacing, inserted?.axUndo != nil { replaced = replacing }
         if let lineEdit { replaced = lineEdit }  // #232: by keys again (`replaceLast`)
         let undo: (() async -> Bool)? = pasted && undoable(inserted) ? { [weak self, replaced, wrote] in
             await self?.undo(inserted, previous: replaced, id: id, unlearn: wrote) ?? false
         } : nil
         // An edit shows the selection and what became of it (#184).
-        let sel = raw.request.selection ?? replacing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sel = raw.request.selection ?? ""
         let (before, after): (String?, String) = switch result.outcome {
         case .replaceSelection: (sel, text)
         case .insertBefore: (sel, text + sel)
         case .insertAfter: (sel, sel + text)
-        default: (replacing != nil ? sel : nil, text)  // #221: a re-say shows what it replaced
+        default: (nil, text)
         }
         return showOutcome(result, label: label, heard: raw.request.transcript, text: after, before: before,
                            edit: before != nil, candidates: candidates, undo: undo, id: id)
