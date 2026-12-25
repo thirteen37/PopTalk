@@ -650,7 +650,8 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
     ("change ferrence to Ferenc, F E R E N C", "The tour is led by Ferrens on Mondays.", "The tour is led by Ferenc on Mondays."),
     ("it's Priya, P R I Y A", "Please ask pria about the rollout.", "Please ask Priya about the rollout."),
     ("it's Priya, P R I Y A", "Please ask priya about the rollout.", "Please ask Priya about the rollout."),
-    ("change the jinger to J I N J A", "We render it with jinger on the server.", "We render it with Jinja on the server."),
+    ("change the jinjer to J I N J A", "We render it with jinjer on the server.", "We render it with Jinja on the server."),
+    ("change ab C to capital A capital B capital C", "Send the abc file today.", "Send the ABC file today."),
 ])
 func spelledChangeOfAWordNotThereAsSaidSwapsItsSoundAlike(_ said: String, _ selection: String, _ expected: String) async {
     let calls = Calls()

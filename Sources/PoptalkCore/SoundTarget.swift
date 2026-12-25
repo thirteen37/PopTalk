@@ -289,7 +289,10 @@ extension Pipeline {
         let word = said.flatMap { writtenAs($0.y, x: $0.x) } ?? word
         // As said ("change the ginger to …" over "some ginger tea"; "it's Priya, P R I Y A" over "ask priya"), else by sound.
         let x = said.map { droppingPointer($0.x) } ?? word
-        guard let span = occurrences(of: x, in: selection) > 0 ? x : soundSpan(x, word, in: selection) ?? soundSpan(word, word, in: selection),
+        // The word there already, X only spaced differently ("change ab C to capital A capital B capital C" over "abc"): its casing.
+        let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let there = [x] + (squash(x) == squash(word) ? [word] : [])
+        guard let span = there.first(where: { occurrences(of: $0, in: selection) > 0 }) ?? soundSpan(x, word, in: selection) ?? soundSpan(word, word, in: selection),
               let text = replacingWord(span, with: word, in: selection), text != selection else { return nil }
         return (text, span, word)
     }
