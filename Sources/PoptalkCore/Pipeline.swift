@@ -703,11 +703,14 @@ extension Pipeline {
     }
 
     /// An utterance that opens with a verb for rewriting text, on the selection as a whole. Not "add", "put", "make",
-    /// "move" or "cut": "Put it in the fridge" is as likely new text.
+    /// "move" or "cut": "Put it in the fridge" is as likely new text. Or up to 5 words opening with "change", "replace"
+    /// or "swap": a "change X to Y" whose "to" wasn't heard. Short new text like that is turned down too; "literally"
+    /// before it puts it in.
     private static let editsSelection = try! NSRegularExpression(
         pattern: #"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|just|now|okay|ok)[\s,]+)*"#
             + #"(?:fix|correct|change|replace|swap|rewrite|rephrase|reword|shorten|lengthen|expand|summari[sz]e|translate"#
-            + #"|capitali[sz]e|uppercase|lowercase|bulleti[sz]e|format|turn|convert)\s+(?:this|that|it|these|those|them)\b"#,
+            + #"|capitali[sz]e|uppercase|lowercase|bulleti[sz]e|format|turn|convert)\s+(?:this|that|it|these|those|them)\b"#
+            + #"|^\s*(?:change|replace|swap)\s+(?!of\b)\S+(?:\s+\S+){0,3}\s*$"#,
         options: .caseInsensitive)
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers

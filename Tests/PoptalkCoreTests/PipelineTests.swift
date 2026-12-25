@@ -650,7 +650,7 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
     ("change ferrence to Ferenc, F E R E N C", "The tour is led by Ferrens on Mondays.", "The tour is led by Ferenc on Mondays."),
     ("it's Priya, P R I Y A", "Please ask pria about the rollout.", "Please ask Priya about the rollout."),
     ("it's Priya, P R I Y A", "Please ask priya about the rollout.", "Please ask Priya about the rollout."),
-    ("change the ginger to J I N J A", "We render it with ginger on the server.", "We render it with Jinja on the server."),
+    ("change the jinger to J I N J A", "We render it with jinger on the server.", "We render it with Jinja on the server."),
 ])
 func spelledChangeOfAWordNotThereAsSaidSwapsItsSoundAlike(_ said: String, _ selection: String, _ expected: String) async {
     let calls = Calls()
@@ -676,6 +676,7 @@ func spelledChangeWithNoSoundAlikeLeavesThePassage(_ said: String, _ selection: 
     let sel = "The survey was run by Dalvena last spring."
     #expect(Pipeline.changeBySound("change dalvenna to K A F K A", selection: sel) == "The survey was run by Kafka last spring.")
     #expect(Pipeline.changeBySound("change dalvenna to K A I space L E E", selection: sel) == "The survey was run by Kai Lee last spring.")
+    #expect(Pipeline.changeBySound("change dalvenna to capital S capital Q capital L", selection: sel) == "The survey was run by SQL last spring.")
     #expect(Pipeline.changeBySound("change dalvenna to vitamin C", selection: sel) == "The survey was run by vitamin C last spring.")
 }
 
@@ -684,8 +685,10 @@ func spelledChangeWithNoSoundAlikeLeavesThePassage(_ said: String, _ selection: 
     let r = await pipeline(reply: edit("replace", "Rewrite this as a haiku.")).run(req("Rewrite this as a haiku.", selection: harbor))
     #expect(r.outcome == .nothing)
     #expect(Pipeline.echoesInstruction("Change that into French", utterance: "change that into French", selection: harbor))
+    // A short "change X Y" whose "to" wasn't heard.
+    #expect(Pipeline.echoesInstruction("Change ginger jinja team", utterance: "Change ginger jinja team.", selection: harbor))
     // New text that only opens with such a verb.
-    for text in ["Change management is hard.", "Put it in the fridge.", "Format specs are due Friday."] {
+    for text in ["Change of plans for lunch.", "Change management is hard but worth doing.", "Put it in the fridge.", "Format specs are due Friday."] {
         #expect(!Pipeline.echoesInstruction(text, utterance: text, selection: harbor), "\(text)")
     }
 }
