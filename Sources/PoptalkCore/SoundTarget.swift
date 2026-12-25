@@ -261,6 +261,49 @@ extension Pipeline {
         return replacingWord(x, with: words, in: selection, followCase: true)
     }
 
+    /// #188: a Y that is only spelled letters ("K A F K A", "all caps S Q L") as the word, cased as `spelledWord` does.
+    static func bareSpelling(_ y: String) -> String? {
+        let letters = SpeechMetrics.words(y)
+        guard letters.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }) else { return nil }
+        return spelledWord(y, selection: letters.filter { $0.count == 1 }.joined())
+    }
+
+    private static let onSelection = try! NSRegularExpression(
+        pattern: #"\b(?:change|replace|swap)d?\s+(?:(?:this|that|it|these|those|them|everything|all|the\s+(?:selection|text))\b|(?:with|to|for)\b)"#,
+        options: .caseInsensitive)
+
+    /// Whether an utterance ending in a spelling is about one word of a longer `selection`, not all of it: "change X
+    /// to …" with an X shorter than the selection, or no X ("it's Priya, P R I Y A") over 4+ words. "Replace this
+    /// with …" is about all of it.
+    static func spelledNamesAWord(_ utterance: String, selection: String) -> Bool {
+        let shown = SpeechMetrics.words(selection).count
+        if let x = changeParts(utterance)?.x { return shown > SpeechMetrics.words(x).count }
+        return shown >= 4 && onSelection.firstMatch(in: utterance, range: NSRange(location: 0, length: (utterance as NSString).length)) == nil
+    }
+
+    /// The selection with the run that sounds like the utterance's X, or else like the spelled `word`, replaced by the
+    /// spelling, plus that run and what went in; nil when no run clearly wins. In "change lee to K A I space L E E"
+    /// `word` is only the last word spelled, so Y `writtenAs` goes first.
+    static func spelledBySound(_ utterance: String, word: String, selection: String) -> (text: String, span: String, word: String)? {
+        let said = changeParts(utterance)
+        let word = said.flatMap { writtenAs($0.y, x: $0.x) } ?? word
+        // As said ("change the ginger to …" over "some ginger tea"; "it's Priya, P R I Y A" over "ask priya"), else by sound.
+        let x = said.map { droppingPointer($0.x) } ?? word
+        guard let span = occurrences(of: x, in: selection) > 0 ? x : soundSpan(x, word, in: selection) ?? soundSpan(word, word, in: selection),
+              let text = replacingWord(span, with: word, in: selection), text != selection else { return nil }
+        return (text, span, word)
+    }
+
+    /// X without the words that only point at it: "the", "where it says" (#218).
+    static func droppingPointer(_ x: String) -> String {
+        let words = x.split(separator: " ")
+        return words.dropFirst(pointers(words)).joined(separator: " ")
+    }
+
+    private static func pointers(_ words: [Substring]) -> Int {
+        words.dropLast().prefix { ["the", "where", "it", "says", "said"].contains($0.lowercased()) }.count
+    }
+
     /// #233: a `literalChange` of an X the selection has more than once, the reply still having every X and other
     /// words changed: the model changed a word next to X. Not when Y holds X ("draft" to "final draft").
     static func keepsEveryX(_ reply: String, utterance: String, selection: String) -> Bool {
@@ -270,15 +313,17 @@ extension Pipeline {
     }
 
     /// #176: "change X to Y" whose X isn't a word of the selection to change (absent, or only already spelled Y),
-    /// with the `soundSpan` of X replaced by Y; nil when it isn't one, X is there, or no span clearly wins. Words that
-    /// only point at X ("the", "where it says") are dropped first, and from Y too when it opens with them (#218).
+    /// with the `soundSpan` of X replaced by Y (a spelled Y as its word); nil when it isn't one, X is there, or no span
+    /// clearly wins. Words that only point at X ("the", "where it says") are dropped first, and from Y too when it opens with them (#218).
     static func changeBySound(_ utterance: String, selection: String) -> String? {
         guard let said = changeParts(utterance), !said.y.isEmpty else { return nil }
         let (xw, yw) = (said.x.split(separator: " "), said.y.split(separator: " "))
-        let k = xw.dropLast().prefix { ["the", "where", "it", "says", "said"].contains($0.lowercased()) }.count
-        let (x, y) = (xw.dropFirst(k).joined(separator: " "),
+        let k = pointers(xw)
+        let (x, heard) = (xw.dropFirst(k).joined(separator: " "),
                       yw.count > k && yw.prefix(k).map { $0.lowercased() } == xw.prefix(k).map { $0.lowercased() }
                           ? yw.dropFirst(k).joined(separator: " ") : said.y)
+        // A spelled Y goes in as the word, not as its letters.
+        let y = bareSpelling(heard) ?? writtenAs(heard, x: x) ?? heard
         // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
         guard replacingWord(x, with: y, in: selection) == nil,
               let span = soundSpan(x, y, in: selection) else { return nil }

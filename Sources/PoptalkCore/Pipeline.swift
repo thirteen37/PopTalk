@@ -320,6 +320,15 @@ public struct Pipeline: Sendable {
             let x = Self.changeParts(transcript)?.x
             let spliced = x.flatMap { x in SpeechMetrics.words(selection).count > SpeechMetrics.words(x).count
                 ? Self.replacingWord(x, with: word, in: selection) : nil }
+            // A passage without X as said: only the run that sounds like it, never the whole passage for one word.
+            if spliced == nil, Self.spelledNamesAWord(transcript, selection: selection) {
+                guard let found = Self.spelledBySound(transcript, word: word, selection: selection) else {
+                    return PipelineResult(outcome: .error(Self.notFound))
+                }
+                let offer = found.word.caseInsensitiveCompare(found.span) == .orderedSame ? nil
+                    : VocabTerm(text: found.word, aliases: [found.span.lowercased()])
+                return PipelineResult(outcome: .replaceSelection(found.text, label: "Corrected"), vocabularyOffer: offer)
+            }
             let was = spliced == nil ? selection : x!
             let offer = word.caseInsensitiveCompare(was) == .orderedSame ? nil : VocabTerm(text: word, aliases: [was.lowercased()])
             return PipelineResult(outcome: .replaceSelection(spliced ?? word, label: "Corrected"), vocabularyOffer: offer)
@@ -624,10 +633,7 @@ extension Pipeline {
         guard let said = changeParts(utterance) else { return reply }
         // #188: a Y spelled out ("to K A F K A", "all caps S Q L") is the word, cased as `spelledWord` cases it, in
         // place of X whatever the reply did with it.
-        let letters = SpeechMetrics.words(said.y)
-        if letters.allSatisfy({ $0.count == 1 || ["capital", "all", "caps"].contains($0) }),
-           let word = spelledWord(said.y, selection: letters.filter { $0.count == 1 }.joined()),
-           let spliced = replacingWord(said.x, with: word, in: selection) { return spliced }
+        if let word = bareSpelling(said.y), let spliced = replacingWord(said.x, with: word, in: selection) { return spliced }
         // A change-shaped reply is an echo if its X is the utterance's, or it's mostly the utterance's words (reworded).
         let echo = changeParts(reply).map { r in
             let words = SpeechMetrics.words(reply)
@@ -685,14 +691,24 @@ extension Pipeline {
     /// #188: the reply is the instruction itself, word for word ("Remove roughly" over a passage), so the edit
     /// wasn't done. Only for an utterance that `readsAsInstruction` whose first word (the edit verb, or
     /// "please") the selection lacks and that names a word of 4+ letters the selection has: new text that opens
-    /// with an edit verb names nothing there, and a re-dictation of the selection has its first word.
+    /// with an edit verb names nothing there, and a re-dictation of the selection has its first word. An edit verb on
+    /// "this", "that" or "it" ("Rewrite this as a haiku") names the selection itself, so it needs no such word.
     /// ponytail: a word match; an echo reworded or with a word added passes. Score similarity if history shows those.
     static func echoesInstruction(_ reply: String, utterance: String, selection: String) -> Bool {
         let said = SpeechMetrics.words(utterance), shown = Set(SpeechMetrics.words(selection))
         guard SpeechMetrics.words(reply) == said, let first = said.first, !shown.contains(first),
               readsAsInstruction(utterance) else { return false }
         return said.dropFirst().contains { $0.count > 3 && shown.contains($0) }
+            || editsSelection.firstMatch(in: utterance, range: NSRange(location: 0, length: (utterance as NSString).length)) != nil
     }
+
+    /// An utterance that opens with a verb for rewriting text, on the selection as a whole. Not "add", "put", "make",
+    /// "move" or "cut": "Put it in the fridge" is as likely new text.
+    private static let editsSelection = try! NSRegularExpression(
+        pattern: #"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|just|now|okay|ok)[\s,]+)*"#
+            + #"(?:fix|correct|change|replace|swap|rewrite|rephrase|reword|shorten|lengthen|expand|summari[sz]e|translate"#
+            + #"|capitali[sz]e|uppercase|lowercase|bulleti[sz]e|format|turn|convert)\s+(?:this|that|it|these|those|them)\b"#,
+        options: .caseInsensitive)
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers
     /// ("like", "basically", "you know") are left to the LLM, since they can be real words.
