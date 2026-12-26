@@ -61,6 +61,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
+    public var nearest: NearestChange?
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
     public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
@@ -140,6 +142,10 @@ public struct Pipeline: Sendable {
     public func run(_ r: Request) async -> PipelineResult {
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
+        if res.outcome == .error(Self.notFound), let selection = r.selection {
+            res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
+            trace.append(StageRecord("nearest", fired: res.nearest != nil))
+        }
         res.trace = trace
         return res
     }
