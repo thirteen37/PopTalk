@@ -1,25 +1,25 @@
-# mlx_lm.lora config for the spoken-instruction pass (meta1), v10's LoRA shape so MLXProvider can swap it in for v10's weights.
+# mlx_lm.lora config for the spoken-instruction pass (meta2), v10's LoRA shape so MLXProvider can swap it in for v10's weights.
 #   1. uv run --script training/meta_data.py write, check, build   Claude, no GPU
-#   2. uv run --project training mlx_lm.lora --config training/lora-meta1.yaml   holds the GPU
-#   3. uv run --project training python training/meta_pass.py e2b --adapter training/out/adapters-meta1 --cases training/meta_heldout.jsonl --show
+#   2. uv run --project training mlx_lm.lora --config training/lora-meta2.yaml   holds the GPU
+#   3. uv run --project training python training/meta_pass.py e2b --adapter training/out/adapters-meta2 --cases training/meta_heldout.jsonl --show
 #   Loads unfused; never fuse into the 4-bit base (#103).
 model: mlx-community/gemma-4-e2b-it-4bit
 train: true
-data: training/out/meta1/data
-adapter_path: training/out/adapters-meta1
+data: training/out/meta2/data
+adapter_path: training/out/adapters-meta2
 fine_tune_type: lora
 mask_prompt: true          # loss on the assistant turn only
 num_layers: 22             # as v10 (22 layers): the swap needs the same layers
 batch_size: 1
 grad_accumulation_steps: 4   # effective batch 4, as v7
-iters: 5148                # two epochs (meta_data.py build syncs this and the two below)
+iters: 8196                # two epochs (meta_data.py build syncs this and the two below)
 learning_rate: 1.0e-4
 lr_schedule:
   name: cosine_decay
   warmup: 10
-  arguments: [1.0e-4, 1287, 1.0e-6]   # decay over the optimizer steps
+  arguments: [1.0e-4, 2049, 1.0e-6]   # decay over the optimizer steps
 steps_per_report: 100
-steps_per_eval: 2574
+steps_per_eval: 4098
 val_batches: 60
 save_every: 300
 max_seq_length: 1024   # one dictation and its edits

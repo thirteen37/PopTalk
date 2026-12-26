@@ -8,9 +8,9 @@ form keeps ordinary dictations cheap (a two-token reply) and safe (code can only
 
   meta_data.py write   Claude writes rows (said, written), one file per call in out/write/; only missing calls run
   meta_data.py check   a second, blind Claude call writes each `said` again; rows where the two disagree are dropped
-  meta_data.py build   → out/items.jsonl, out/data/{train,valid}.jsonl, training/meta_heldout.jsonl (h-* calls only),
-                       samples-meta1.jsonl; edits are derived from (said, written) in code and checked by applying them.
-                       Syncs lora-meta1.yaml's iters to EPOCHS.
+  meta_data.py build   → out/items.jsonl, out/data/{train,valid}.jsonl, meta_dev.jsonl and meta_heldout.jsonl (never trained on),
+                       samples-meta2.jsonl; edits are derived from (said, written) in code and checked by applying them.
+                       Syncs lora-meta2.yaml's iters to EPOCHS.
   meta_data.py test    self-test, no Claude
 Run from the repo root, outside the sandbox. Env: META_JOBS (calls at once, 6), CC_PERSONAL (gen.py cc_personal)."""
 import difflib
@@ -28,13 +28,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contamination import BLOCK, BLOCK_RE  # noqa: E402
 from gen import R, cc_personal, cc_text, claude_json, jl, write  # noqa: E402
 
-OUT = Path("training/out/meta1")
-HELDOUT = Path("training/meta_heldout.jsonl")
-CONFIG = Path("training/lora-meta1.yaml")
-SAMPLES = Path("training/samples-meta1.jsonl")
+OUT = Path("training/out/meta2")
+HELDOUT = Path("training/meta_heldout.jsonl")   # g-* calls: scored once, for the final numbers
+DEV = Path("training/meta_dev.jsonl")           # h-* calls: meta1's held-out set, whose misses shaped this data
+CONFIG = Path("training/lora-meta2.yaml")
+SAMPLES = Path("training/samples-meta2.jsonl")
 ROWS, EPOCHS, CHECK_BATCH = 24, 2, 40
 CALLS = {"symbol": 30, "how": 14, "mention": 22, "pair": 14, "plain": 18, "fragment": 8, "mixed": 14,
-         "h-symbol": 2, "h-how": 1, "h-mention": 2, "h-pair": 1, "h-plain": 2, "h-fragment": 1, "h-mixed": 1}
+         "h-symbol": 2, "h-how": 1, "h-mention": 2, "h-pair": 1, "h-plain": 2, "h-fragment": 1, "h-mixed": 1,
+         # meta2: rows with several instructions (85% of meta1's had one edit, and the model stopped after one)
+         "multi": 36, "how2": 14, "files": 14, "scope": 10,
+         "g-symbol": 3, "g-multi": 2, "g-how": 2, "g-mention": 3, "g-pair": 1, "g-plain": 3, "g-fragment": 1, "g-mixed": 2}
 
 # The adapter's whole prompt. The app must send it byte for byte.
 PROMPT = ('Find words in this dictation that are said about the text rather than being part of it: a spoken symbol or '
@@ -45,7 +49,7 @@ RULES = """The dictation tool types what a person says. Nearly everything said i
 are said ABOUT the text, as an instruction to the tool, and the tool carries them out:
 - a symbol or punctuation mark by its name, meant as the symbol: "shopping colon eggs" → "shopping: eggs", "cook slash \
 driver" → "cook/driver". Spacing follows normal writing: no space before a colon, none around a slash, underscore or \
-in-word hyphen, a space on both sides of a dash or an ampersand between words. Web addresses, emails, paths, times \
+in-word hyphen, a space on both sides of an ampersand between words. A dash between two parts of a sentence is " — "; inside a word, a range of numbers or a command option it is "-". Web addresses, emails, paths, times \
 ("six colon fifteen" → "6:15") and commands are written whole.
 - how to write something: in quotes, in parentheses, in caps, with a capital, as one word, hyphenated, as digits, or \
 spelled out letter by letter ("joan that's j o a n" → "joan"). The instruction's own words go.
@@ -92,6 +96,14 @@ ASK = {
     "fragment": "every row is a fragment of 1 to 6 words, the new text someone says to put in place of a selected word. About half have a spoken "
                 "symbol or an instruction, some being only that (\"slash\" → \"/\", \"docs slash api\", \"colon\", \"in caps urgent\"); the rest are ordinary words, "
                 "some with a symbol's name as an ordinary word next to its object. Symbols: {symbols}.",
+    "multi": "every row has TWO to FOUR instructions, each its own place in the text: several symbols, the same one twice, two or three line breaks, "
+             "a colon and then another symbol, quotes and a line break. 8 to 60 words. Symbols for this batch: {symbols}, new line, new paragraph.",
+    "how2": "every row has one or two instructions on how to write something, with the ordinary words around it kept whole: in caps, all caps, capital letters "
+            "(\"capital c corner\"), as digits or figures, with a hyphen, one word, in quotes, in parentheses, spelled letter by letter, \"with a k\". The instruction may come before or after its words.",
+    "files": "every row names a file, path, email address, web address, command with options, hashtag, handle or code name by its spoken symbols: dot, slash, "
+             "underscore, dash, dash dash, at sign, tilde, pipe, colon, equals sign, hashtag. Most have two or more symbols, some two such names. Write each whole.",
+    "scope": "every row has one instruction whose words to change are two to five words, not just the last one (a title put in quotes, a phrase in caps, a phrase in "
+             "parentheses, a name spelled over several words), the rest of the sentence kept word for word.",
     "mixed": "every row is a dictation of 30 to 90 words with one or two instructions somewhere in it, the rest ordinary text; in a third of the "
              "rows, also use a symbol's name elsewhere as an ordinary word. Symbols for this batch: {symbols}.",
 }
@@ -99,7 +111,7 @@ ASK = {
 
 def ask(kind, k):
     r = R(f"meta1-{kind}-{k}")
-    body = ASK[kind.removeprefix("h-")]
+    body = ASK[re.sub("^[hg]-", "", kind)]
     syms = ["colon", "slash"] * (r.random() < 0.6) + r.sample(SYMBOLS[2:], 5)
     return (f"Write {ROWS} rows. In this batch, " + body.format(symbols=", ".join(syms)) + f"\nTopics to draw on: {', '.join(r.sample(TOPICS, 5))}."
             + '\nReply: {"rows": [{"said": "...", "written": "..."}, ...]}')
@@ -139,38 +151,47 @@ def loose(s):
 
 
 def applied(said, reply):
-    """The text with the reply's edits in; None when a line isn't an edit or its left side isn't there exactly once."""
-    if reply.strip() == "NONE": return said
-    out = said
-    for line in reply.strip().split("\n"):
+    """The text with the reply's edits in, made left to right: each line changes the first place its left side is found
+    after the edit before it. None when a line isn't an edit or its left side isn't there."""
+    lines = [l for l in reply.strip().split("\n") if l.strip() != "NONE"]
+    out, at = "", 0
+    for line in lines:
         x, sep, y = line.partition(" => ")
-        pat = rf"(?<!\w){re.escape(x)}(?!\w)"
-        if not sep or not x or len(re.findall(pat, out)) != 1: return None
-        out = re.sub(pat, lambda _: y.replace("\\n", "\n"), out)
-    return re.sub(r"[ \t]*(\n+)[ \t]*", r"\1", out)
+        m = re.compile(rf"(?<!\w){re.escape(x)}(?!\w)").search(said, at) if sep and x else None
+        if not m: return None
+        out += said[at:m.start()] + y.replace("\\n", "\n")
+        at = m.end()
+    return re.sub(r"[ \t]*(\n+)[ \t]*", r"\1", out + said[at:]) if lines else said
 
 
 def edits(said, written):
-    """The reply that turns `said` into `written`: a line per changed run of words, widened until it is there once."""
+    """The reply that turns `said` into `written`: a line per changed run of words, widened until its left side is the
+    first such words after the edit before it."""
     if norm(said) == norm(written): return "NONE"
     a, b = said.split(), re.findall(r"\n+|[^\s]+", written)
     runs = [list(o[1:]) for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
-    text = " ".join(a)
-    once = lambda r: r[0] < r[1] and len(re.findall(rf"(?<!\w){re.escape(' '.join(a[r[0]:r[1]]))}(?!\w)", text)) == 1
+    def first(r, lo):
+        if r[0] == r[1] or r[2] == r[3]: return False  # a side can't be empty
+        text = " ".join(a[lo:])
+        m = re.compile(rf"(?<!\w){re.escape(' '.join(a[r[0]:r[1]]))}(?!\w)").search(text)
+        return m is not None and m.start() == len(" ".join(a[lo:r[0]])) + (r[0] > lo)
     i = 0
     while i < len(runs):
-        r, left = runs[i], True
-        while not once(r) and (r[0] > 0 or r[1] < len(a)):
-            if left and r[0] > 0: r[0] -= 1; r[2] -= 1
-            elif r[1] < len(a): r[1] += 1; r[3] += 1
+        r, lo, left = runs[i], runs[i - 1][1] if i else 0, True
+        hi = runs[i + 1][0] if i + 1 < len(runs) else len(a)
+        while not first(r, lo) and (r[0] > lo or r[1] < hi):
+            if left and r[0] > lo or r[1] >= hi: r[0] -= 1; r[2] -= 1
+            else: r[1] += 1; r[3] += 1
             left = not left
-            if i and r[0] < runs[i - 1][1]: break
-            if i + 1 < len(runs) and r[1] > runs[i + 1][0]: break
-        if i + 1 < len(runs) and r[1] >= runs[i + 1][0]: runs[i:i + 2] = [[r[0], runs[i + 1][1], r[2], runs[i + 1][3]]]
-        elif i and r[0] <= runs[i - 1][1]: runs[i - 1:i + 1] = [[runs[i - 1][0], r[1], runs[i - 1][2], r[3]]]; i -= 1
+        if not first(r, lo) and i + 1 < len(runs): runs[i:i + 2] = [[r[0], runs[i + 1][1], r[2], runs[i + 1][3]]]
         else: i += 1
     side = lambda t: re.sub(r" *(\n+) *", r"\1", " ".join(t)).replace("\n", "\\n")
     return "\n".join(f"{' '.join(a[r[0]:r[1]])} => {side(b[r[2]:r[3]])}" for r in runs)
+
+
+def dashes(said, written):
+    """One style for a spoken dash between words: meta1's writers used three."""
+    return re.sub(r" (?:-|–|--) (?=\w)", " — ", written) if re.search(r"(?i)\bdash\b", said) and " - " not in said else written
 
 
 def written_rows():
@@ -181,7 +202,7 @@ def written_rows():
             said = " ".join(r["said"].split())
             if said and loose(said) not in seen:
                 seen.add(loose(said))
-                yield f"{f.stem}-{i:02}", f.stem.rsplit("-", 1)[0], said, r["written"].strip()
+                yield f"{f.stem}-{i:02}", f.stem.rsplit("-", 1)[0], said, dashes(said, r["written"].strip())
 
 
 def check():
@@ -212,21 +233,22 @@ def build():
         for r in jl(p): known |= grams(r.get("transcript") or r.get("speak") or r.get("said") or "")
     drops, kept = Counter(), []
     rows = list(written_rows())
-    held_grams = set().union(*(grams(r[2]) for r in rows if r[1].startswith("h-")))
+    held_grams = set().union(*(grams(r[2]) for r in rows if r[1][:2] in ("h-", "g-")))
     for id_, kind, said, want in rows:
-        held = kind.startswith("h-")
+        held = kind[:2] in ("h-", "g-")
         reply = edits(said, want)
-        why = ("unchecked" if id_ not in second else "disagree" if loose(second[id_]) != loose(want)
+        why = ("unchecked" if id_ not in second else "disagree" if loose(dashes(said, second[id_])) != loose(want)
                else "personal" if personal.search(said + " " + want) else "blocked" if BLOCK_RE.search(said)
                else "bench" if grams(said) & known else "held" if not held and grams(said) & held_grams
                else "edits" if (applied(said, reply) is None or norm(applied(said, reply)) != norm(want))
-               else "changed-plain" if kind.removeprefix("h-") in ("mention", "plain") and reply != "NONE" else None)
+               else "changed-plain" if re.sub("^[hg]-", "", kind) in ("mention", "plain") and reply != "NONE" else None)
         if why: drops[f"{kind}:{why}"] += 1
         else: kept.append({"id": id_, "kind": kind, "said": said, "want": want, "reply": reply})
     write(OUT / "items.jsonl", kept)
-    write(HELDOUT, [{"id": r["id"], "set": "held2", "kind": r["kind"][2:], "said": r["said"], "want": [r["want"]]} for r in kept if r["kind"].startswith("h-")])
+    for path, mark in ((DEV, "h-"), (HELDOUT, "g-")):
+        write(path, [{"id": r["id"], "set": "held2", "kind": r["kind"][2:], "said": r["said"], "want": [r["want"]]} for r in kept if r["kind"].startswith(mark)])
     chats = [{"messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": r["said"]}, {"role": "assistant", "content": r["reply"]}]}
-             for r in kept if not r["kind"].startswith("h-")]
+             for r in kept if r["kind"][:2] not in ("h-", "g-")]
     R("meta1-train").shuffle(chats)
     n = max(1, len(chats) // 20)
     write(OUT / "data" / "valid.jsonl", chats[:n]); write(OUT / "data" / "train.jsonl", chats[n:])
@@ -243,12 +265,14 @@ def build():
 def test():
     for said, want in [("shopping colon eggs", "shopping: eggs"), ("a slash b and a slash c", "a/b and a/c"), ("soon new line lena", "soon\nlena"),
                        ("Hi, new paragraph, bye", "Hi\n\nbye"), ("slash", "/"), ("the the slash the", "the the/the"), ("put stop in caps", "put STOP"),
-                       ("no change here.", "no change here."), ("ends with colon", "ends with:"), ("new line start", "\nstart"),
+                       ("no change here.", "no change here."), ("a slash b slash c or a slash", "a/b/c or a slash"), ("a drop this b", "a b"), ("ends with colon", "ends with:"), ("new line start", "\nstart"),
                        ("one colon two colon three", "one: two: three"), ("he said open quote hi close quote", 'he said "hi"')]:
         r = edits(said, want)
         assert applied(said, r) is not None and norm(applied(said, r)) == norm(want), (said, r, applied(said, r))
     assert edits("same text", "same text.") == "NONE"
-    assert applied("a b a", "a => c") is None and applied("a b", "x") is None
+    assert edits("a new line b new line c", "a\nb\nc").count("new line => ") == 2
+    assert edits("no colon here colon yes", "no colon here: yes") == "here colon => here:"
+    assert applied("a b", "x") is None and applied("a b", "c => d") is None and applied("a b", "b => c\nNONE") == "a c"
     print("ok")
 
 

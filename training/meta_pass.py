@@ -121,7 +121,7 @@ if __name__ == "__main__":
     ends = {tok.convert_tokens_to_ids(t) for t in ("<turn|>", "<end_of_turn>", tok.eos_token)} - {None, tok.unk_token_id}
     gen = TokenizerWrapper(tok, eos_token_ids=ends)
     rows = [json.loads(l) for l in Path(a.cases).read_text().splitlines()]
-    rows = [r for r in rows if a.set in ("all", r["set"]) or a.cases.endswith("heldout.jsonl")]
+    rows = [r for r in rows if a.set in ("all", r["set"]) or not a.cases.endswith("meta_cases.jsonl")]
     right, total, ms, void = defaultdict(int), defaultdict(int), [], 0
     generate(model, gen, enc("warm up"), max_tokens=4)
     for r in rows:
