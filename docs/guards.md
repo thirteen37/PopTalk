@@ -19,7 +19,8 @@ flowchart TD
     S -- no --> R["Casing fix and sound-alike terms<br/>E2B fine-tunes, setting on"]
     R --> P["Prepass: spokenFormatting, spokenMarks, spokenCancel,<br/>spokenNumbers, correctedUnit"]
     P -- all cancelled --> N2(["Nothing"])
-    P --> G{"Verbatim, or skip gate on<br/>and skipsLLM holds?"}
+    P --> I["Spoken instructions, a model pass<br/>(not for Verbatim)"]
+    I --> G{"Verbatim, or skip gate on<br/>and skipsLLM holds?"}
     G -- yes --> K["As heard: skippedLLM"]
     G -- no --> M["Cleanup model, replyLimit = maxCleanupLength<br/>timeout 4 s + 20 ms/word<br/>5 words or fewer: no screen text"]
     M -- ModelLoading --> L["Raw: model loading, degraded"]
@@ -42,7 +43,7 @@ flowchart TD
 1. `stripHesitations`. If nothing is left: **nothing** is inserted.
 2. With a selection, the [edit path](#edits) runs instead; the rest of this list is dictation only.
 3. The [casing fix and, if on, sound-alike terms](#before-the-prepass).
-4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedUnit`. If everything was cancelled: **nothing**.
+4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedUnit`. If everything was cancelled: **nothing**. Then, except for Verbatim, the [spoken-instruction pass](how-it-works.md#spoken-instructions) (`spokenInstructions`), a model call for what the prepass has no rule for.
 5. Verbatim (#96), or the [skip gate](#skip-gate) if on and `skipsLLM` holds: the pre-passed transcript goes in, **skipped LLM**.
 6. The cleanup model, with [`replyLimit`](#reply-limit) set and the [timeout](#timeout-and-time-budget).
    - A dictation of 5 words or fewer gets [no screen text](#short-dictations-get-no-screen-text) in its prompt (#116).
@@ -305,6 +306,8 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `changeAsSpelled` | "change X to Y" with X in the text once and Y spelled after the word ("Jinja, J I N J A", "file F I L E"), spelled with "space" between words ("K A I space L E E" → "Kai Lee"), or with how to write it ("in caps", "one word", "with a capital F"): X becomes those words, in code. The spelling wins; it is cased as the word said when they spell the same, else each word capitalized. "one word" drops spaces, caps uppercases, "with a capital F" lowercases all but the first F ("Fairprice"). Two letters heard as one token next to a single letter count as two ("Fi L E"), X said again before its spelling lets the spelling win ("change ginger to Ginger, J I N J A" → "Jinja"), and "or caps" right after a letter is "all caps". Other words that don't spell about the same as the letters, other instructions, a bare spelling, or X there more or less than once: as before. | #234 |
 | `spelledWord` | A trailing spelling replaces the selection with that word, in code. The word is all the letters, unless the first few sound like the rest (a name heard as letters: "R J A J A Y" is "Ajay"). "change X to <spelling>" over a passage with X in it swaps only X, as `spliceChange` does. Over a passage without X as said, or with no X named ("it's Priya, P R I Y A" over 4+ words), only the run that sounds like X or the spelled word is swapped, and with no clear run nothing changes ("Couldn't find which word to change"). "Replace this with A J A Y" still replaces it all. | #50, #159, #211 |
 | `replaceWith` | "replace this with" replaces the selection with what follows, in code | #53, #157 |
+| `spokenInstructions` | The [spoken-instruction pass](how-it-works.md#spoken-instructions) on the text `replaceWith` puts in, or on the Y of "change X to Y" alone ("slash" → "/", "docs slash api" → "docs/api"). "Literally" first keeps the words. | |
+| `changeToMarks` | "change X to Y" with Y written as marks only and X there once, as said or as the mark it names ("change dash to slash" over "red-blue"), in code | |
 | `changeBySound` | "change X to Y" with X not in the text: the run that sounds like X, in code. A run split into a different number of words than X may differ more in length, may start with X, and scores with b/d/g/v as p/t/k/f when it joins X's words. "the" and "where it says" before X are dropped. A run opening with "the", "a" or "an" that X lacks ("the Zorvex") is no target, and X there as said (even X = Y) leaves the edit to the model. The run must lead every other spot by 0.2, or by 0.1 over a dictionary word when the run has no dictionary word in it (a name the recognizer spelled its own way). `spliceChange` doesn't look by sound again: it sees the same X and the same scores, so a change this misses stays "Couldn't find". Y said lowercase takes the run's name capitals: word by word when the word counts match ("by Dalvena" → "by Dalvenna"), or a one-word Y when every word of the run is capitalized; otherwise Y as said. A spelled Y goes in as the word ("K A F K A" → "Kafka"). A capital that only opens a sentence counts for none, and Y with capitals of its own is kept. | #176, #218, #220 |
 | `editModel` | The model's reply must parse as an edit. Its text is unescaped as in `stripChatter`. | #54, #145 |
 | `asksToInsert` | An insert the instruction didn't ask for becomes a replace | |
@@ -327,8 +330,8 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | --- | --- |
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
-| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
-| The edit rules | `literally`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe`, `nearest` |
+| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `spokenInstructions`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
+| The edit rules | `literally`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeToMarks`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe`, `nearest` |
 | Records and tags | `commandCue`, `commandTags` |
 
 - `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text.

@@ -1,0 +1,80 @@
+{"id": "dev-00", "set": "dev", "kind": "symbol", "said": "note colon buy milk", "want": ["note: buy milk"]}
+{"id": "dev-01", "set": "dev", "kind": "symbol", "said": "things to pack colon tent stove and lantern", "want": ["things to pack: tent stove and lantern"]}
+{"id": "dev-02", "set": "dev", "kind": "symbol", "said": "put it in the kitchen slash dining area", "want": ["put it in the kitchen/dining area", "put it in the kitchen / dining area"]}
+{"id": "dev-03", "set": "dev", "kind": "symbol", "said": "the page is at docs slash api slash errors", "want": ["the page is at docs/api/errors"]}
+{"id": "dev-04", "set": "dev", "kind": "symbol", "said": "open https colon slash slash gravlynx dot dev slash guide", "want": ["open https://gravlynx.dev/guide"]}
+{"id": "dev-05", "set": "dev", "kind": "symbol", "said": "the file is called draft underscore two", "want": ["the file is called draft_two", "the file is called draft_2"]}
+{"id": "dev-06", "set": "dev", "kind": "symbol", "said": "salt ampersand pepper", "want": ["salt & pepper"]}
+{"id": "dev-07", "set": "dev", "kind": "symbol", "said": "use the hashtag spring sale", "want": ["use the #spring sale", "use the #springsale", "use the #SpringSale"]}
+{"id": "dev-08", "set": "dev", "kind": "symbol", "said": "he said open quote not today close quote and left", "want": ["he said \"not today\" and left"]}
+{"id": "dev-09", "set": "dev", "kind": "symbol", "said": "is the pool open on sunday question mark i want to swim", "want": ["is the pool open on sunday? i want to swim"]}
+{"id": "dev-10", "set": "dev", "kind": "symbol", "said": "bring rope semicolon leave the ladder", "want": ["bring rope; leave the ladder"]}
+{"id": "dev-11", "set": "dev", "kind": "symbol", "said": "the meeting is at seven colon forty", "want": ["the meeting is at 7:40", "the meeting is at seven:forty"]}
+{"id": "dev-12", "set": "dev", "kind": "plain", "said": "we slash prices every january", "want": ["we slash prices every january"]}
+{"id": "dev-13", "set": "dev", "kind": "plain", "said": "retailers slash hours in winter", "want": ["retailers slash hours in winter"]}
+{"id": "dev-14", "set": "dev", "kind": "plain", "said": "she had colon cancer in her forties", "want": ["she had colon cancer in her forties"]}
+{"id": "dev-15", "set": "dev", "kind": "plain", "said": "put a colon after the name", "want": ["put a colon after the name"]}
+{"id": "dev-16", "set": "dev", "kind": "plain", "said": "there is a dash of salt in it", "want": ["there is a dash of salt in it"]}
+{"id": "dev-17", "set": "dev", "kind": "plain", "said": "the period after lunch is quiet", "want": ["the period after lunch is quiet"]}
+{"id": "dev-18", "set": "dev", "kind": "plain", "said": "i lost the hash browns", "want": ["i lost the hash browns"]}
+{"id": "dev-19", "set": "dev", "kind": "plain", "said": "the slash on the tent needs a patch", "want": ["the slash on the tent needs a patch"]}
+{"id": "dev-20", "set": "dev", "kind": "plain", "said": "my doctor checked my colon last week", "want": ["my doctor checked my colon last week"]}
+{"id": "dev-21", "set": "dev", "kind": "plain", "said": "we have a new line of coats", "want": ["we have a new line of coats"]}
+{"id": "dev-22", "set": "dev", "kind": "plain", "said": "a star is just a ball of gas", "want": ["a star is just a ball of gas"]}
+{"id": "dev-23", "set": "dev", "kind": "plain", "said": "can you ask bo to bring the blue chairs", "want": ["can you ask bo to bring the blue chairs"]}
+{"id": "dev-24", "set": "dev", "kind": "plain", "said": "the train was late so we walked home along the river", "want": ["the train was late so we walked home along the river"]}
+{"id": "dev-25", "set": "dev", "kind": "plain", "said": "i think the third option is the best one because it costs less and we can start on monday", "want": ["i think the third option is the best one because it costs less and we can start on monday"]}
+{"id": "dev-26", "set": "dev", "kind": "plain", "said": "please make the soup less salty next time", "want": ["please make the soup less salty next time"]}
+{"id": "dev-27", "set": "dev", "kind": "plain", "said": "tell ana to delete the old photos", "want": ["tell ana to delete the old photos"]}
+{"id": "dev-28", "set": "dev", "kind": "plain", "said": "change the filter in the car before the trip", "want": ["change the filter in the car before the trip"]}
+{"id": "dev-29", "set": "dev", "kind": "plain", "said": "could you write a short note to the landlord about the heating", "want": ["could you write a short note to the landlord about the heating"]}
+{"id": "dev-30", "set": "dev", "kind": "meta", "said": "send it to priya that's spelled p r i y a", "want": ["send it to priya"]}
+{"id": "dev-31", "set": "dev", "kind": "meta", "said": "buy flour in all caps", "want": ["buy FLOUR", "BUY FLOUR"]}
+{"id": "dev-32", "set": "dev", "kind": "meta", "said": "the band is called night river put that in quotes", "want": ["the band is called \"night river\""]}
+{"id": "dev-33", "set": "dev", "kind": "meta", "said": "we leave on friday no wait make that saturday", "want": ["we leave on saturday"]}
+{"id": "dev-34", "set": "dev", "kind": "meta", "said": "lunch is at noon scratch that lunch is at one", "want": ["lunch is at one"]}
+{"id": "dev-35", "set": "dev", "kind": "meta", "said": "thanks for coming new line bo", "want": ["thanks for coming\nbo"]}
+{"id": "dev-36", "set": "dev", "kind": "meta", "said": "meet me at the harbour harbour with a u", "want": ["meet me at the harbour"]}
+{"id": "dev-37", "set": "dev", "kind": "meta", "said": "the hotel is the grand one word grandview sorry the hotel is grandview", "want": ["the hotel is grandview"]}
+{"id": "dev-38", "set": "dev", "kind": "meta", "said": "bring the red one actually the green one", "want": ["bring the green one"]}
+{"id": "dev-39", "set": "dev", "kind": "meta", "said": "the code is seven four two written as digits", "want": ["the code is 742", "the code is 7 4 2"]}
+{"id": "held-00", "set": "held", "kind": "symbol", "said": "reminder colon call the plumber", "want": ["reminder: call the plumber"]}
+{"id": "held-01", "set": "held", "kind": "symbol", "said": "three things to check colon brakes tyres and lights", "want": ["three things to check: brakes tyres and lights"]}
+{"id": "held-02", "set": "held", "kind": "symbol", "said": "the subject line is budget colon second draft", "want": ["the subject line is budget: second draft"]}
+{"id": "held-03", "set": "held", "kind": "symbol", "said": "we need a singer slash guitarist for june", "want": ["we need a singer/guitarist for june", "we need a singer / guitarist for june"]}
+{"id": "held-04", "set": "held", "kind": "symbol", "said": "bring tea and slash or coffee", "want": ["bring tea and/or coffee"]}
+{"id": "held-05", "set": "held", "kind": "symbol", "said": "then type slash help in the box", "want": ["then type /help in the box"]}
+{"id": "held-06", "set": "held", "kind": "symbol", "said": "the log is in slash var slash log slash kiln", "want": ["the log is in /var/log/kiln"]}
+{"id": "held-07", "set": "held", "kind": "symbol", "said": "go to riverfest dot org slash schedule", "want": ["go to riverfest.org/schedule"]}
+{"id": "held-08", "set": "held", "kind": "symbol", "said": "the ratio is three colon two", "want": ["the ratio is 3:2", "the ratio is three:two"]}
+{"id": "held-09", "set": "held", "kind": "symbol", "said": "it is on for tuesday open paren weather permitting close paren", "want": ["it is on for tuesday (weather permitting)"]}
+{"id": "held-10", "set": "held", "kind": "symbol", "said": "the discount is twenty percent sign", "want": ["the discount is 20%", "the discount is twenty%"]}
+{"id": "held-11", "set": "held", "kind": "symbol", "said": "are you coming to the hike question mark", "want": ["are you coming to the hike?"]}
+{"id": "held-12", "set": "held", "kind": "plain", "said": "companies slash jobs when sales fall", "want": ["companies slash jobs when sales fall"]}
+{"id": "held-13", "set": "held", "kind": "plain", "said": "airlines slash fares after the holidays", "want": ["airlines slash fares after the holidays"]}
+{"id": "held-14", "set": "held", "kind": "plain", "said": "the colon is part of the gut", "want": ["the colon is part of the gut"]}
+{"id": "held-15", "set": "held", "kind": "plain", "said": "he always forgets the slash in the address", "want": ["he always forgets the slash in the address"]}
+{"id": "held-16", "set": "held", "kind": "plain", "said": "a slash means either one works", "want": ["a slash means either one works"]}
+{"id": "held-17", "set": "held", "kind": "plain", "said": "use a comma there and a colon before the list", "want": ["use a comma there and a colon before the list"]}
+{"id": "held-18", "set": "held", "kind": "plain", "said": "she made a dash for the bus", "want": ["she made a dash for the bus"]}
+{"id": "held-19", "set": "held", "kind": "plain", "said": "the victorian period was long", "want": ["the victorian period was long"]}
+{"id": "held-20", "set": "held", "kind": "plain", "said": "i need to quote for the roof job by friday", "want": ["i need to quote for the roof job by friday"]}
+{"id": "held-21", "set": "held", "kind": "plain", "said": "he is the star of the show and she wrote the music", "want": ["he is the star of the show and she wrote the music"]}
+{"id": "held-22", "set": "held", "kind": "plain", "said": "the kids want to plant beans and peas along the back fence", "want": ["the kids want to plant beans and peas along the back fence"]}
+{"id": "held-23", "set": "held", "kind": "plain", "said": "could you check whether the bakery still opens at six on saturdays", "want": ["could you check whether the bakery still opens at six on saturdays"]}
+{"id": "held-24", "set": "held", "kind": "plain", "said": "i finished the report last night and sent it to the whole team", "want": ["i finished the report last night and sent it to the whole team"]}
+{"id": "held-25", "set": "held", "kind": "plain", "said": "make that cake again for my birthday", "want": ["make that cake again for my birthday"]}
+{"id": "held-26", "set": "held", "kind": "plain", "said": "remove the stones before you mow the lawn", "want": ["remove the stones before you mow the lawn"]}
+{"id": "held-27", "set": "held", "kind": "plain", "said": "replace the bulb in the hall when you get a chance", "want": ["replace the bulb in the hall when you get a chance"]}
+{"id": "held-28", "set": "held", "kind": "plain", "said": "please put the names in bold on the poster and print ten copies", "want": ["please put the names in bold on the poster and print ten copies"]}
+{"id": "held-29", "set": "held", "kind": "plain", "said": "no i don't think we should wait for them", "want": ["no i don't think we should wait for them"]}
+{"id": "held-30", "set": "held", "kind": "meta", "said": "ask for kasia spelled k a s i a", "want": ["ask for kasia"]}
+{"id": "held-31", "set": "held", "kind": "meta", "said": "the sign should say closed all caps closed", "want": ["the sign should say CLOSED"]}
+{"id": "held-32", "set": "held", "kind": "meta", "said": "her book is called slow tides put the title in quotes", "want": ["her book is called \"slow tides\""]}
+{"id": "held-33", "set": "held", "kind": "meta", "said": "pick me up at five no six", "want": ["pick me up at six", "pick me up at 6"]}
+{"id": "held-34", "set": "held", "kind": "meta", "said": "order two pizzas delete that order three pizzas", "want": ["order three pizzas"]}
+{"id": "held-35", "set": "held", "kind": "meta", "said": "all the best new line mira", "want": ["all the best\nmira"]}
+{"id": "held-36", "set": "held", "kind": "meta", "said": "dear team new paragraph the office is shut on monday", "want": ["dear team\n\nthe office is shut on monday"]}
+{"id": "held-37", "set": "held", "kind": "meta", "said": "take the first left i mean the second left", "want": ["take the second left"]}
+{"id": "held-38", "set": "held", "kind": "meta", "said": "the project is called blue jay that's one word", "want": ["the project is called bluejay"]}
+{"id": "held-39", "set": "held", "kind": "meta", "said": "we grew beets that's b e e t s not beats", "want": ["we grew beets"]}
