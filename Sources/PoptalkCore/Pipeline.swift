@@ -337,8 +337,8 @@ public struct Pipeline: Sendable {
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
             var text = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
-            text = Self.symbolsWritten(text)
             if !Self.isBlank(text) {
+                text = Self.symbolsWritten(text)  // after the check: "/" alone counts as blank
                 mark("replaceWith", true)
                 return PipelineResult(outcome: .replaceSelection(cased(text), label: "Replaced"))
             }
