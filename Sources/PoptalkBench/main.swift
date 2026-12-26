@@ -899,9 +899,10 @@ case let id?: id
 let formatAdapter = opt("--format-adapter") ?? (opt("--format-model") == nil ? ModelSettings.formatFineTune : nil)
 /// The format call: `formatAdapter` swapped in on the cleanup model; else the LoRA-off base call.
 let formatCall = formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete
-/// The spoken-instruction pass, as the app runs it: --instructions off skips it, --instructions DIR runs another adapter.
-let instructionCall: Pipeline.Complete? = opt("--instructions") == "off" ? nil
-    : MLXProvider.instructionComplete(adapter: opt("--instructions") ?? ModelSettings.instructionFineTune)
+/// The spoken-instruction pass, as the app runs it: --instructions off skips it, on (the default) runs the app's adapter, DIR another one.
+let instructionAdapter = opt("--instructions").flatMap { $0 == "on" ? nil : $0 } ?? ModelSettings.instructionFineTune
+if instructionAdapter != "off", !FileManager.default.fileExists(atPath: instructionAdapter + "/adapter_config.json") { fail("no adapter at \(instructionAdapter)") }
+let instructionCall: Pipeline.Complete? = instructionAdapter == "off" ? nil : MLXProvider.instructionComplete(adapter: instructionAdapter)
 if formatModel != nil, opt("--format-adapter") != nil { fail("--format-model and --format-adapter don't go together") }
 if let path = opt("--format-cases") {
     struct Run: Encodable {
@@ -1013,13 +1014,23 @@ if let path = opt("--span-pairs") {
     exit(0)
 }
 
+/// The spoken-instruction pass in a replay's output: whether it changed the text, its seconds, and why it didn't ("failed", "void", "left out:N").
+struct InstructionRun: Encodable {
+    var changed: Bool, seconds: Double, note: String?
+    init?(_ trace: [StageRecord]) {
+        let runs = trace.filter { $0.name == "spokenInstructions" }
+        guard !runs.isEmpty else { return nil }
+        (changed, seconds, note) = (runs.contains(where: \.fired), runs.compactMap(\.seconds).reduce(0, +), runs.compactMap(\.note).first)
+    }
+}
+
 // #182 step 0: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID [--edit-prompt-file F]
 // The edit pass of the replay (scripts/replay.zsh --edits): each history edit (a selection, or a tap-then-hold edit of
 // the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
-// out: {id, action, label, output, modelAction?, fired, seconds}. Prints progress only: inputs and outputs are history content.
+// out: {id, action, label, output, modelAction?, fired, seconds, instructions?}. Prints progress only: inputs and outputs are history content.
 if let i = args.firstIndex(of: "--replay-edits") {
     struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String] }
-    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double }
+    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun? }
     guard i + 2 < args.count, let model = opt("--edit-model") else { fail("usage: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
@@ -1036,6 +1047,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             for t in r.vocabulary { try store.add(saved.terms.first { $0.text == t } ?? VocabTerm(text: t)) }
             var p = Pipeline(complete: complete, vocabulary: store, cleanupModel: model, editModel: model)
             p.remembers = false
+            p.instructionComplete = instructionCall
             let t = Date()
             let res = await p.run(Request(transcript: r.transcript, selection: r.selection,
                                           context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
@@ -1050,7 +1062,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
                         fired: res.trace.filter(\.fired).map(\.name),
-                        seconds: Date().timeIntervalSince(t))
+                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace))
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }
@@ -1097,6 +1109,7 @@ if let i = args.firstIndex(of: "--replay") {
         var fired: [String]?
         var cues: String?
         var lexicon: [String]?
+        var instructions: InstructionRun?
     }
     let formatOn = opt("--format") == "on"
     let fidelity = opt("--fidelity") ?? "on"
@@ -1200,7 +1213,8 @@ if let i = args.firstIndex(of: "--replay") {
                         format: res.format?.style.rawValue, formatCalled: res.format.map { $0.messages != nil },
                         formatPassed: res.format?.passed, formatSeconds: res.format?.messages == nil ? nil : res.format?.seconds,
                         fired: res.trace.filter(\.fired).map(\.name),
-                        cues: res.trace.first { $0.name == "commandCue" }?.note, lexicon: feed == nil ? nil : res.lexicon)
+                        cues: res.trace.first { $0.name == "commandCue" }?.note, lexicon: feed == nil ? nil : res.lexicon,
+                        instructions: InstructionRun(res.trace))
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s footprint \(MLXProvider.footprintMB()) MB") }
         }

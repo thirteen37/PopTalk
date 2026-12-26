@@ -37,12 +37,23 @@ extension Pipeline {
                   let r = re.firstMatch(in: said, options: .withTransparentBounds, range: NSRange(location: at, length: ns.length - at))?.range
             else { return nil }
             out += ns.substring(with: NSRange(location: at, length: r.location - at))
-            if showsInstruction(x, y) { out += y } else { (out, left) = (out + ns.substring(with: r), left + 1) }
+            if showsInstruction(x, y) { out += x.contains("\"") ? y : curled(y, after: out.last) } else { (out, left) = (out + ns.substring(with: r), left + 1) }
             at = NSMaxRange(r)
         }
         out += ns.substring(from: at)
         return (out.replacingOccurrences(of: #"[ \t]*(\n+)[ \t]*"#, with: "$1", options: .regularExpression), left)
     }
+
+    /// The straight quotes the adapter writes as the ones the prepass writes: opening at the start of a word, closing elsewhere.
+    private static func curled(_ y: String, after before: Character?) -> String {
+        var last = before
+        return String(y.map { c in
+            defer { last = c }
+            return c != "\"" ? c : last.map { $0.isWhitespace || "([{—/".contains($0) } ?? true ? "“" : "”"
+        })
+    }
+
+    static func isSpelledOut(_ s: String) -> Bool { spelledOut.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
 
     private static let spelledOut = try! NSRegularExpression(pattern: #"(?<!\w)(?:[^\W\d_][ ,-]+){2,}[^\W\d_](?!\w)"#)
 
@@ -73,7 +84,7 @@ extension Pipeline {
         func stops(_ s: String) -> Int { s.count(where: { ",.".contains($0) }) }
         func capitals(_ s: String) -> Int { s.count(where: \.isUppercase) }
         return marks(y).contains { $1 > had[$0, default: 0] } || joined || capitals(y) > capitals(x) || stops(y) > stops(x)
-            || spelledOut.firstMatch(in: x, range: NSRange(x.startIndex..., in: x)) != nil
+            || isSpelledOut(x)
     }
 
     /// "change X to Y" with Y written as marks only ("/", "://") and X there exactly once: the marks in its place, a

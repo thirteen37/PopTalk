@@ -358,7 +358,8 @@ public struct Pipeline: Sendable {
         mark("replaceWith", false)
         // "change X to slash": from here on the edit reads Y as it is to be written.
         var utterance = transcript
-        if instructionComplete != nil, let (x, said) = Self.changeParts(transcript), !Self.isBlank(said) {
+        // A Y said letter by letter stays: the edit knows its casing from X, and the pass would write "KAFKA".
+        if instructionComplete != nil, let (x, said) = Self.changeParts(transcript), !Self.isBlank(said), !Self.isSpelledOut(said) {
             let y = await carryOut(said)
             var marks = Self.changeToMarks(Self.droppingPointer(x), y, selection: selection)
             // X can be a mark's name too ("change dash to slash").

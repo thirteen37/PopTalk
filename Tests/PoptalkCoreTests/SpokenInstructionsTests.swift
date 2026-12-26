@@ -21,6 +21,7 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().a
     ("a slash b then c slash d", "a slash b => a/b\nc slash d => c/d", "a/b then c/d"),
     ("see you soon new line lena", #"soon new line lena => soon\nlena"#, "see you soon\nlena"),
     ("write to joan that's j o a n", "joan that's j o a n => joan", "write to joan"),
+    ("she said open quote come back close quote and left", "said open quote come => said \"come\nback close quote => back\"", "she said “come back” and left"),
     // An edit that only drops words is left out; the one beside it stays.
     ("the the red slash blue one", "the the => the\nred slash blue => red/blue", "the the red/blue one"),
 ])
@@ -108,4 +109,11 @@ func editsWriteWhatWasSaid(_ said: String, _ selection: String, _ want: String) 
         Issue.record("\(said): not replaced"); return
     }
     #expect(text == want, "\(said)")
+}
+
+// The edit writes a spelled word itself, with X's casing: the pass doesn't see it.
+@Test func aSpelledChangeSkipsThePass() async {
+    let seen = Seen()
+    _ = await pipeline([:], seen: seen).run(Request(transcript: "change cough car to K A F K A", selection: "Events go through cough car first.", context: ScreenSnapshot()))
+    #expect(await seen.said.isEmpty)
 }
