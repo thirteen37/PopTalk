@@ -84,5 +84,6 @@ extension Pipeline {
         Rule("echoesInstruction", .edit, .reject, 188),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
+        Rule("nearest", .edit, .parse),
     ]
 }

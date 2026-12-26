@@ -134,6 +134,14 @@ final class Overlay {
         show(Self.errorHUD(msg, heard: heard, retry: retry, fix: fix), for: fix != nil ? 6 : heard == nil ? 3 : 4)
         Sounds.play(.problem)
     }
+    /// An edit that found no word, with the nearest one offered: a right-⌥ tap runs `onAccept`, otherwise it times out.
+    func showNearest(_ msg: String, _ near: NearestChange, heard: String, onAccept: @escaping () -> Void) {
+        let seconds = max(Self.outcomeSeconds, 6)
+        show(Self.nearestHUD(msg, near, heard: heard, seconds: seconds), for: seconds)
+        Sounds.play(.problem)
+        tapAccept = onAccept
+        hidesOnTyping = true
+    }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
 
     /// "Clean up now" after a raw insert. A right-⌥ tap (`tapAccept`) runs `onAccept` if `isValid()` still holds;
@@ -319,6 +327,13 @@ final class Overlay {
         var h = HUD(glyph: .symbol("exclamationmark.triangle"), tint: .systemOrange, act: msg, label: fix)
         if let heard = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty { h.heard = "“\(heard)”" }
         if let retry { (h.label, h.keys) = ("Nothing changed", [(triggerCap, retry)]) }
+        return h
+    }
+
+    static func nearestHUD(_ msg: String, _ near: NearestChange, heard: String, seconds: TimeInterval) -> HUD {
+        var h = errorHUD(msg, heard: heard)
+        h.main = "Change “\(near.from)” to “\(near.to)”?"
+        (h.keys, h.timer) = ([(triggerCap, "tap to change it")], seconds)
         return h
     }
 

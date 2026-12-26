@@ -657,7 +657,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .insertBefore(let s): (edited, label) = (s + core, "Inserted")
         case .insertAfter(let s): (edited, label) = (core + s, "Inserted")
         case .nothing: nothing(result, heard: transcript, retry: Self.retryLast); return "Nothing"
-        case .error(let msg): overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg
+        case .error(let msg):
+            guard let near = result.nearest else { overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg }
+            offerNearest(near, msg, heard: transcript, id: id) { [weak self] fixed in
+                guard let self else { return false }
+                return await editInsert(last, with: fixed, transcript: transcript, id: id) != Self.editFailed
+            }
+            return msg
         }
         let lead = String(last.text.prefix(while: \.isWhitespace))
         let trail = String(last.text.reversed().prefix(while: \.isWhitespace).reversed())
@@ -680,6 +686,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return showOutcome(result, label: label, heard: transcript, text: edited, before: core, edit: true, undo: undo, id: id)
     }
 
+    /// Offers the nearest word to an edit that found none. `apply` runs the change; false: it couldn't, and said so.
+    private func offerNearest(_ near: NearestChange, _ msg: String, heard: String, id: UUID,
+                              apply: @escaping (PipelineResult) async -> Bool) {
+        overlay.showNearest(msg, near, heard: heard) { [weak self] in
+            guard let self, !busy, !recording else { return }
+            busy = true
+            Task {
+                defer { self.busy = false }
+                guard await apply(PipelineResult(outcome: .replaceSelection(near.text, label: "Corrected"))) else { return }
+                self.history.append(HistoryEvent(.nearestAccepted, id: id))
+            }
+        }
+    }
+
+    static let selectionChanged = "Selection changed — nothing replaced"
     static let editFailed = "Couldn't edit the last dictation"
     static let noChange = "No change — say it another way"
     /// How to try a failed edit again (#184): over the selection, or of the last insert.
@@ -1119,7 +1140,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let edit = (raw.request.selection ?? "").isEmpty ? nil : (heard: raw.request.transcript, retry: Self.retrySelection)
         switch result.outcome {
         case .nothing: nothing(result, heard: raw.request.transcript, retry: edit?.retry); return "Nothing"
-        case .error(let msg): overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
+        case .error(let msg):
+            guard let near = result.nearest, let selection = raw.request.selection else {
+                overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
+            }
+            let pid = targetPID
+            offerNearest(near, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
+                guard let self else { return false }
+                // Only over the same selection, still there: the paste goes wherever the selection is now.
+                guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
+                      await TextIO.selectedText(terminal: isTerminal(front)) == selection else {
+                    overlay.showError(Self.selectionChanged); return false
+                }
+                targetPID = pid
+                _ = await apply(fixed, cursorKnown: cursorKnown, id: id, raw: raw)
+                return lastInsert?.requestID == id
+            }
+            return msg
         case .insert(let s, _), .replaceSelection(let s, _), .insertBefore(let s), .insertAfter(let s): text = s
         }
         remember(text)

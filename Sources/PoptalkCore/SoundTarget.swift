@@ -1,5 +1,11 @@
 import Foundation
 
+/// The change offered when an edit's word wasn't found (`Pipeline.nearestChange`): `from`, as written in the
+/// selection, becoming `to`, and the whole selection with that done.
+public struct NearestChange: Equatable, Sendable {
+    public var from: String, to: String, text: String
+}
+
 /// #176: finding the word an edit means by how it sounds. Saying the misheard word ("change X to Y") is often heard
 /// as the word meant, so X comes out as Y ("change sync to sync" over "sink") or as some other spelling.
 extension Pipeline {
@@ -319,6 +325,15 @@ extension Pipeline {
     /// with the `soundSpan` of X replaced by Y (a spelled Y as its word); nil when it isn't one, X is there, or no span
     /// clearly wins. Words that only point at X ("the", "where it says") are dropped first, and from Y too when it opens with them (#218).
     static func changeBySound(_ utterance: String, selection: String) -> String? {
+        guard let (x, y) = spokenChange(utterance) else { return nil }
+        // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
+        guard replacingWord(x, with: y, in: selection) == nil,
+              let span = soundSpan(x, y, in: selection) else { return nil }
+        return replacingWord(span, with: y, in: selection, followCase: true)
+    }
+
+    /// `changeParts` without the words that only point at X, and with a spelled Y as its word.
+    static func spokenChange(_ utterance: String) -> (x: String, y: String)? {
         guard let said = changeParts(utterance), !said.y.isEmpty else { return nil }
         let (xw, yw) = (said.x.split(separator: " "), said.y.split(separator: " "))
         let k = pointers(xw)
@@ -326,11 +341,49 @@ extension Pipeline {
                       yw.count > k && yw.prefix(k).map { $0.lowercased() } == xw.prefix(k).map { $0.lowercased() }
                           ? yw.dropFirst(k).joined(separator: " ") : said.y)
         // A spelled Y goes in as the word, not as its letters.
-        let y = bareSpelling(heard) ?? writtenAs(heard, x: x) ?? heard
-        // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
-        guard replacingWord(x, with: y, in: selection) == nil,
-              let span = soundSpan(x, y, in: selection) else { return nil }
-        return replacingWord(span, with: y, in: selection, followCase: true)
+        return (x, bareSpelling(heard) ?? writtenAs(heard, x: x) ?? heard)
+    }
+
+    /// A run this close may be offered: under `soundSpanMin`, since the user confirms it.
+    static let nearestMin = 0.5, nearestSpelled = 0.4
+    /// The offered run must lead every other spot by this much, sound and spelling added: a tie offers nothing.
+    static let nearestMargin = 0.05
+
+    /// For an edit whose word wasn't found: the run of 1–3 words of `selection` closest to X (or to Y, when X sounds
+    /// like it; or to a spelled word said without an X), and the selection with it changed. Only ever offered, never
+    /// applied, so it needs less than `soundSpan`: `nearestMin` by sound, `nearestSpelled` by spelling, at most twice
+    /// the length, and no close second. Nil too when X is there as said (which one is the question then) or Y is an
+    /// instruction rather than words.
+    static func nearestChange(_ utterance: String, selection: String) -> NearestChange? {
+        func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let said = spokenChange(utterance)
+        guard let (x, y) = said ?? spelledWord(utterance, selection: selection).map({ (x: $0, y: $0) }), isPlainWords(y) else { return nil }
+        let (sx, sy) = (squash(x), squash(y))
+        guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
+        let targets = sx == sy || soundSimilarity(sx, sy) < soundSpanMin ? [(sx, x)] : [(sx, x), (sy, y)]
+        let articles = ["the", "a", "an"]
+        let ns = selection as NSString
+        let tokens = token.matches(in: selection, range: NSRange(location: 0, length: ns.length)).map(\.range)
+        typealias Run = (range: NSRange, text: String, score: Double)
+        let runs = (1...3).flatMap { n -> [Run] in tokens.count < n ? [] : (0...(tokens.count - n)).compactMap { i -> Run? in
+            let range = NSUnionRange(tokens[i], tokens[i + n - 1])
+            let text = ns.substring(with: range), s = squash(text), words = SpeechMetrics.words(text)
+            guard s.count >= 3, words != SpeechMetrics.words(y) else { return nil }
+            let score = targets.compactMap { t, heard -> Double? in
+                if n > 1, let f = words.first, articles.contains(f), f != SpeechMetrics.words(heard).first { return nil }
+                guard 2 * Swift.min(s.count, t.count) >= Swift.max(s.count, t.count) else { return nil }
+                let (sound, spelling) = (soundSimilarity(s, t), spelled(s, t))
+                return sound >= nearestMin && spelling >= nearestSpelled ? sound + spelling : nil
+            }.max()
+            return score.map { (range, text, $0) }
+        } }
+        // Ties at one spot: the shorter run.
+        guard let best = runs.max(by: { ($0.score, -$0.range.length) < ($1.score, -$1.range.length) }) else { return nil }
+        let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
+        guard runs.allSatisfy({ r in
+            same.contains { NSIntersectionRange($0, r.range).length > 0 } || best.score - r.score >= nearestMargin
+        }), let text = replacingWord(best.text, with: y, in: selection, followCase: true), text != selection else { return nil }
+        return NearestChange(from: best.text, to: y, text: text)
     }
 
     private static let bare = try! NSRegularExpression(pattern: #"^(?:(?:it|that)\s+should\s+(?:be|say|read)\s+(\S+(?:\s+\S+){0,2})|(\S+(?:\s+\S+)?))$"#,

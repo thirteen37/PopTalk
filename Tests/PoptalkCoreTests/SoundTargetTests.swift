@@ -255,3 +255,32 @@ private func offering(_ text: String, _ term: String) -> String {
     #expect(r.vocabularyOffer?.text == "Yarrowly")
 }
 
+
+// An edit that finds no word offers the closest one, and changes nothing by itself.
+@Test(arguments: [
+    ("change tram to bus", "The train leaves at noon.", "bus", "train", "The bus leaves at noon."),
+    ("change blanket to towel", "Put the bracket by the door.", "towel", "bracket", "Put the towel by the door."),
+])
+func notFoundOffersTheNearestWord(_ said: String, _ selection: String, _ reply: String, _ from: String, _ text: String) async {
+    let r = await run(said, over: selection, reply: correct(reply))
+    #expect(r.outcome == .error(Pipeline.notFound))
+    #expect(r.nearest == NearestChange(from: from, to: reply, text: text))
+    #expect(r.trace.last?.name == "nearest" && r.trace.last?.fired == true)
+}
+
+@Test(arguments: [
+    ("change the Kestrava to Kestrel", "We booked a table at the harbor for Friday."),  // nothing close
+    ("change Monday to Friday", "See you on Tuesday after lunch."),
+    ("change tram to bus", "The tram leaves at noon."),  // there as said
+    ("change tram to uppercase", "The train leaves at noon."),  // an instruction
+    ("make it shorter", "The train leaves at noon."),
+])
+func nothingCloseOffersNothing(_ said: String, _ selection: String) {
+    #expect(Pipeline.nearestChange(said, selection: selection) == nil)
+}
+
+@Test func aChangeThatWorksOffersNothing() async {
+    let r = await run("change noon to one", over: "The train leaves at noon.")
+    #expect(r.outcome == .replaceSelection("The train leaves at one.", label: "Corrected"))
+    #expect(r.nearest == nil)
+}
