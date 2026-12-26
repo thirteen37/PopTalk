@@ -643,6 +643,57 @@ private let harbor = "The harbor tour is roughly two hours and leaves from the n
     #expect(calls.models.isEmpty)
 }
 
+// A spelled change over a passage without X as said swaps the run that sounds like it, never the whole passage.
+@Test(arguments: [
+    ("change jinja to J I N J A", "Please ask the ginja team about it.", "Please ask the Jinja team about it."),
+    ("change dalvena to D A L V E N N A", "The survey was run by Dalvenah last spring.", "The survey was run by Dalvenna last spring."),
+    ("change ferrence to Ferenc, F E R E N C", "The tour is led by Ferrens on Mondays.", "The tour is led by Ferenc on Mondays."),
+    ("it's Priya, P R I Y A", "Please ask pria about the rollout.", "Please ask Priya about the rollout."),
+    ("it's Priya, P R I Y A", "Please ask priya about the rollout.", "Please ask Priya about the rollout."),
+    ("change the jinjer to J I N J A", "We render it with jinjer on the server.", "We render it with Jinja on the server."),
+    ("change ab C to capital A capital B capital C", "Send the abc file today.", "Send the ABC file today."),
+])
+func spelledChangeOfAWordNotThereAsSaidSwapsItsSoundAlike(_ said: String, _ selection: String, _ expected: String) async {
+    let calls = Calls()
+    #expect(await pipeline(calls: calls).run(req(said, selection: selection)).outcome == .replaceSelection(expected, label: "Corrected"))
+    #expect(calls.models.isEmpty)
+}
+
+@Test(arguments: [
+    ("change jinja to J I N J A", "The bus leaves at noon from the north pier."),
+    ("it's Priya, P R I Y A", "The bus leaves at noon from the north pier."),
+])
+func spelledChangeWithNoSoundAlikeLeavesThePassage(_ said: String, _ selection: String) async {
+    #expect(await pipeline().run(req(said, selection: selection)).outcome == .error(Pipeline.notFound))
+}
+
+@Test func spellingForTheWholeSelectionStillReplacesIt() async {
+    let r = await pipeline().run(req("Replace this with R J A J A Y.", selection: "The name on the badge"))
+    #expect(r.outcome == .replaceSelection("Ajay", label: "Corrected"))
+}
+
+// A Y spelled unlike anything said (so not `spelledWord`'s) goes in by sound as the word, not letter by letter.
+@Test func changeBySoundJoinsASpelledY() {
+    let sel = "The survey was run by Dalvena last spring."
+    #expect(Pipeline.changeBySound("change dalvenna to K A F K A", selection: sel) == "The survey was run by Kafka last spring.")
+    #expect(Pipeline.changeBySound("change dalvenna to K A I space L E E", selection: sel) == "The survey was run by Kai Lee last spring.")
+    #expect(Pipeline.changeBySound("change dalvenna to capital S capital Q capital L", selection: sel) == "The survey was run by SQL last spring.")
+    #expect(Pipeline.changeBySound("change dalvenna to vitamin C", selection: sel) == "The survey was run by vitamin C last spring.")
+}
+
+// An instruction on the selection as a whole, pasted back, shares no word with it.
+@Test func instructionOnTheWholeSelectionPastedBackIsAnEcho() async {
+    let r = await pipeline(reply: edit("replace", "Rewrite this as a haiku.")).run(req("Rewrite this as a haiku.", selection: harbor))
+    #expect(r.outcome == .nothing)
+    #expect(Pipeline.echoesInstruction("Change that into French", utterance: "change that into French", selection: harbor))
+    // A short "change X Y" whose "to" wasn't heard.
+    #expect(Pipeline.echoesInstruction("Change ginger jinja team", utterance: "Change ginger jinja team.", selection: harbor))
+    // New text that only opens with such a verb.
+    for text in ["Change of plans for lunch.", "Change management is hard but worth doing.", "Put it in the fridge.", "Format specs are due Friday."] {
+        #expect(!Pipeline.echoesInstruction(text, utterance: text, selection: harbor), "\(text)")
+    }
+}
+
 // #233: "change X to Y" with X once in the selection, as whole words, is spliced without the model, which can change
 // the wrong word ("is there any rough final left?") and still pass the guards since Y is in its reply.
 @Test(arguments: [
