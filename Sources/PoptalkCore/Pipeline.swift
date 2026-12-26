@@ -337,26 +337,35 @@ public struct Pipeline: Sendable {
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
             var text = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
+            text = Self.symbolsWritten(text)
             if !Self.isBlank(text) {
                 mark("replaceWith", true)
                 return PipelineResult(outcome: .replaceSelection(cased(text), label: "Replaced"))
             }
         }
         mark("replaceWith", false)
+        // From here on the edit reads the symbols, not their names ("change X to slash").
+        let utterance = Self.symbolsInChange(transcript)
+        mark("changeSymbols", utterance != transcript)
+        let toSymbol = Self.changeToSymbol(utterance, selection: selection)
+        mark("changeToSymbol", toSymbol != nil)
+        if let text = toSymbol {
+            return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
+        }
         // #233: "change X to Y" with X there once, as said: no model, which can change the word next to X instead.
-        let asSaid = Self.changeAsSaid(transcript, selection: selection)
+        let asSaid = Self.changeAsSaid(utterance, selection: selection)
         mark("changeAsSaid", asSaid != nil)
         if let text = asSaid {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
         // #176: "change X to Y" with X misheard as Y, or as a word the selection lacks: the span that sounds like it.
-        let bySound = Self.changeBySound(transcript, selection: selection)
+        let bySound = Self.changeBySound(utterance, selection: selection)
         mark("changeBySound", bySound != nil)
         if let text = bySound {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
 
-        let messages = Prompts.edit(instruction: transcript, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
+        let messages = Prompts.edit(instruction: utterance, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String
         let called = Date()
         do { raw = try await complete(editModel, messages, true, editTimeout) }
@@ -379,7 +388,7 @@ public struct Pipeline: Sendable {
 
         // A bare phrase over a selection replaces it; models sometimes pick insert anyway.
         var action = edit.action
-        if action == .insertBefore || action == .insertAfter, !Self.asksToInsert(transcript) { action = .replace }
+        if action == .insertBefore || action == .insertAfter, !Self.asksToInsert(utterance) { action = .replace }
         mark("asksToInsert", action != edit.action)
         // An empty replacement would silently delete the selection.
         let blank = action != .insertBefore && action != .insertAfter && Self.isBlank(edit.text)
@@ -389,28 +398,28 @@ public struct Pipeline: Sendable {
         }
         if action == .correct || action == .replace || action == .edit {
             // #176: a change that names no word here, or changes nothing, says so rather than guess.
-            let changes = Self.changeParts(transcript) != nil
-            let spliced = Self.spliceChange(edit.text, utterance: transcript, selection: selection, shortReplies: action != .edit)
+            let changes = Self.changeParts(utterance) != nil
+            let spliced = Self.spliceChange(edit.text, utterance: utterance, selection: selection, shortReplies: action != .edit)
             mark("spliceChange", spliced != edit.text)
             guard let text = spliced,
                   !(changes && text.trimmingCharacters(in: .whitespacesAndNewlines) == selection.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 return PipelineResult(outcome: changes ? .error(Self.notFound) : .nothing, modelAction: edit.action.rawValue)
             }
             // #233: X repeated, every X kept and another word changed: as a change that changed nothing.
-            let keeps = Self.keepsEveryX(text, utterance: transcript, selection: selection)
+            let keeps = Self.keepsEveryX(text, utterance: utterance, selection: selection)
             mark("keepsEveryX", keeps)
             guard !keeps else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
             mark("doublesSelection", Self.doublesSelection(text, selection: selection))
             guard !Self.doublesSelection(text, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
-            mark("echoesInstruction", Self.echoesInstruction(text, utterance: transcript, selection: selection))
-            guard !Self.echoesInstruction(text, utterance: transcript, selection: selection) else {
+            mark("echoesInstruction", Self.echoesInstruction(text, utterance: utterance, selection: selection))
+            guard !Self.echoesInstruction(text, utterance: utterance, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
-            edit.text = action == .correct ? Self.bareCorrection(text, utterance: transcript, selection: selection) ?? text : text
+            edit.text = action == .correct ? Self.bareCorrection(text, utterance: utterance, selection: selection) ?? text : text
             // #185: a bare correction the model called `replace`.
-            let bareReplace = action == .replace ? Self.bareReplace(text, utterance: transcript, selection: selection) : nil
+            let bareReplace = action == .replace ? Self.bareReplace(text, utterance: utterance, selection: selection) : nil
             mark("bareReplace", bareReplace != nil)
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
         }
@@ -541,6 +550,7 @@ extension Pipeline {
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
         ("correctedUnit", correctUnits),  // #182 step 8
+        ("spokenSymbols", spokenSymbols),  // after the numbers, so a port is digits
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
     static let selfCorrections: Set = ["spokenCancel", "correctedUnit"]

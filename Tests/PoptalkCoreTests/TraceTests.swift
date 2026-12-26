@@ -33,7 +33,7 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
     #expect(r.trace.first { $0.name == "commandTags" }?.note == "layout:1,correction:1")
     // Every step it reached is there, fired or not, in run order, and every name is a registered rule.
     let names = r.trace.map(\.name)
-    #expect(names == ["stripHesitations", "commandCue", "spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedUnit", "commandTags", "shortScreen", "cleanup",
+    #expect(names == ["stripHesitations", "commandCue", "spokenFormatting", "spokenMarks", "spokenCancel", "spokenNumbers", "correctedUnit", "spokenSymbols", "commandTags", "shortScreen", "cleanup",
                       "stripChatter", "restoreMarks", "openingCue", "opener", "restoreSpoken", "empty", "echoesContext", "length", "dropsContent",
                       "dropsCorrection", "dropsProtected", "swapsScreenTerm", "fitToCursor"])
     #expect(Set(names).isSubset(of: Pipeline.rules.map(\.name)))
@@ -55,7 +55,7 @@ private func fired(_ r: PipelineResult) -> [String] { r.trace.filter(\.fired).ma
     let insert = await run("see you soon", reply: #"{"action":"insertAfter","text":" See you soon.","vocabulary":null,"remember":false}"#, selection: "Bye.")
     #expect(insert.outcome == .replaceSelection("See you soon.", label: "Replaced"))
     #expect(fired(insert) == ["editModel", "asksToInsert"])
-    #expect(insert.trace.map(\.name) == ["stripHesitations", "literally", "changeAsSpelled", "spelledWord", "replaceWith", "changeAsSaid", "changeBySound", "editModel",
+    #expect(insert.trace.map(\.name) == ["stripHesitations", "literally", "changeAsSpelled", "spelledWord", "replaceWith", "changeSymbols", "changeToSymbol", "changeAsSaid", "changeBySound", "editModel",
                                           "asksToInsert", "blankReplacement", "spliceChange", "keepsEveryX", "doublesSelection", "echoesInstruction", "bareReplace"])
     let change = await run("change Tuesday to Thursday", reply: #"{"action":"correct","text":"Thursday","vocabulary":null,"remember":false}"#,
                            selection: "Let's meet on Tuesday at the usual place.")

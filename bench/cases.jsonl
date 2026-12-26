@@ -610,3 +610,7 @@
 {"id":"e-change-spelling-or-caps","kind":"edit","transcript":"change book to B-O-O-X or caps","selection":"I keep my reading notes on the book so they sync overnight.","expectAction":"correct","expectExact":"I keep my reading notes on the BOOX so they sync overnight.","expectVocabOffer":null}
 {"id":"e-change-spelled-sound-alike-in-passage","kind":"edit","transcript":"change dalvena to D A L V E N N A","selection":"The survey was run by Dalvenah last spring.","expectAction":"correct","expectExact":"The survey was run by Dalvenna last spring."}
 {"id":"e-spelled-name-in-passage","kind":"edit","transcript":"it's Priya, P R I Y A","selection":"Please ask pria about the rollout.","expectAction":"correct","expectExact":"Please ask Priya about the rollout."}
+{"id":"d-url-colon-slash","kind":"dictation","transcript":"the docs are at https colon slash slash gravlynx dot dev slash guide","mustContain":["https://gravlynx.dev/guide"],"mustNotContain":["slash","colon"],"maxLengthRatio":1.5}
+{"id":"d-path-slashes","kind":"dictation","transcript":"the log is in slash var slash log slash kiln","mustContain":["/var/log/kiln"],"mustNotContain":["slash"],"maxLengthRatio":1.5}
+{"id":"d-slash-verb","kind":"dictation","transcript":"we slash prices every january","mustContain":["slash prices"],"maxLengthRatio":1.5}
+{"id":"e-change-to-slash","kind":"edit","transcript":"change dash to slash","selection":"The red-blue scarf is mine.","expectAction":"correct","expectExact":"The red/blue scarf is mine."}
