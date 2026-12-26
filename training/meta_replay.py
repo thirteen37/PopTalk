@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from meta_data import PROMPT, SYMBOLS, applied
+from meta_data import PROMPT, SYMBOLS, applied, fits
 
 NAMES = {w for s in SYMBOLS for w in s.split()} - {"in", "or", "and", "file", "names", "domains", "than", "at"}
 KNOWN = re.compile(r"\b(colon|slash)\b", re.I)
@@ -52,6 +52,16 @@ def label(said, x, y, typed):
     return kind + ("+instruction-near" if near and kind not in ("symbol", "how") else "") + ("=app" if same else "")
 
 
+def verdict(tags, shape):
+    """A guess from labels and masked shape: no one has read the text."""
+    real = [t for t in tags if t != "none"]
+    if not real: return "no change"
+    if re.search(r"\$|> *$|•|^w mark", shape) or all("case" in t for t in real): return "unclear"
+    if any(re.match("drop-word|reworded|number|drop-corr", t) and "=app" not in t for t in real): return "likely wrong"
+    if all(re.match("symbol|how", t) for t in real): return "right, app " + ("did the same" if all("=app" in t for t in real) else "didn't")
+    return "no instruction, app did the same"
+
+
 def runner(adapter):
     import mlx.core as mx
     from decider_features import copy_cache, load, prefill
@@ -90,25 +100,32 @@ def history(adapter, days=30):
                 if r.get("type") == "request" and r.get("rawTranscript", "").strip(): rows[r["id"]] = r
     since = (datetime.now(timezone.utc) - timedelta(days=int(days))).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = sorted((r for r in rows.values() if r["at"] >= since), key=lambda r: r["at"])
-    run, count, kinds, ms, none_ms, shapes = runner(adapter), Counter(), Counter(), [], [], []
+    run, ms, none_ms, shapes = runner(adapter), [], [], []
+    count, passed, left, moves = Counter(), Counter(), Counter(), Counter()
     for r in rows:
         said, known, edit = " ".join(r["rawTranscript"].split()), bool(KNOWN.search(r["rawTranscript"])), bool(r.get("selection"))
         if edit and not known: continue
         reply, t = run(said)
         out = applied(said, reply, check=True)
         how = "void" if out is None else "unchanged" if out == said else "changed"
-        shape = f"[{len(said.split())} words] " + (" | ".join(f"{mask(x)} => {mask(y, x)}" for x, _, y in (l.partition(" => ") for l in reply.split("\n"))) if how != "unchanged" else "")
-        pairs = [(x, y.replace("\\n", "\n")) for x, _, y in (l.partition(" => ") for l in reply.split("\n"))] if how == "changed" else []
-        tags = [label(said, x, y, r.get("text") or "") for x, y in pairs]
-        shape = " ".join(tags) + " " + shape
-        if known: print(f"known {r['at'][:10]} {'edit' if edit else 'dictation'}: {how} {shape[:300]}")
+        pairs = [(x, y.replace("\\n", "\n")) for x, _, y in (l.partition(" => ") for l in reply.split("\n") if l.strip() != "NONE")]
+        tagged = [(label(said, x, y, r.get("text") or ""), f"{mask(x)} => {mask(y, x)}", fits(x, y)) for x, y in pairs]
+        def show(some): return " ".join(t[0] for t in some) + f" [{len(said.split())} words] " + " | ".join(t[1] for t in some)
+        def judge(some): return verdict([t[0] for t in some], " | ".join(t[1] for t in some))
+        kept = [t for t in tagged if t[2]]
+        if known: print(f"known {r['at'][:10]} {'edit' if edit else 'dictation'}: {how} {show(kept if how == 'changed' else tagged)[:300]}")
         if edit: continue
-        kinds.update(tags); count[how] += 1; ms.append(t)
-        if how == "unchanged": none_ms.append(t)
-        elif not known: shapes.append(f"{how} {shape[:300]}")
+        count[how] += 1; ms.append(t)
+        if how == "void": print("void", show(tagged)[:300])
+        else:
+            if how == "unchanged": none_ms.append(t)
+            if applied(said, reply) != said: moves[judge(tagged), judge(kept) if how == "changed" else "left as heard"] += 1
+            passed.update(t[0] for t in kept); left.update(t[0] for t in tagged if not t[2])
+            if how == "changed": shapes.append(f"{judge(kept)}: {show(kept)[:300]}")
     print(f"dictations {sum(count.values())}: {dict(count)}, ms {pct(ms)}, unchanged ms {pct(none_ms)}")
-    print("edits by label:", dict(kinds.most_common()))
-    print("\n".join(shapes[:SHOW]))
+    print("edits that passed fits, by label:", dict(passed.most_common()), "\nedits left out, by label:", dict(left.most_common()))
+    for (was, now), n in sorted(moves.items()): print(f"  {n:3} without the check: {was} -> with it: {now}")
+    print("\n".join(sorted(shapes)[:SHOW]))
     if len(shapes) > SHOW: print(f"... {len(shapes) - SHOW} more")
 
 
@@ -127,6 +144,7 @@ def test():
     assert not re.search(r"[a-z]{2,}", re.sub("|".join(NAMES), "", mask("secret don't-say naïve_x at in the file names")))
     assert label("to lee slash kim", "lee slash kim", "lee/kim", "") == "symbol" and label("put stop in caps", "stop in caps", "STOP", "") == "how"
     assert label("the the cat", "the the", "the", "The cat") == "drop-repeat=app" and label("ten cats", "ten", "10", "ten cats") == "number"
+    assert verdict(["symbol", "none"], "") == "right, app didn't" and verdict(["symbol=app", "drop-word"], "") == "likely wrong"
     print("ok")
 
 
