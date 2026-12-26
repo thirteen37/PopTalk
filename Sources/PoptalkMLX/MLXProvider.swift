@@ -238,11 +238,15 @@ public enum MLXProvider {
     /// other model work sees the layers off or swapped, so the cleanup prefix caches stay valid. Its prompt prefix
     /// comes from and goes to its own `side` cache only. Stops at `timeout` (throws), at `Pipeline.replyLimit`, or when
     /// the calling task is cancelled (throws).
-    public static func formatComplete(adapter: String?) -> Pipeline.Complete {
+    public static func formatComplete(adapter: String?) -> Pipeline.Complete { sideComplete(adapter: adapter, required: false) }
+
+    /// `formatComplete`; `required`: throws instead of running with LoRA off, for a prompt only the adapter knows.
+    private static func sideComplete(adapter: String?, required: Bool) -> Pipeline.Complete {
         { model, messages, _, timeout in
         let deadline = Date().addingTimeInterval(timeout)
         let (container, _, _, gate, _, side) = try await models.container(model)
         let swap: AdapterSwap? = if let adapter { await swapAdapters(model, to: adapter) } else { nil }
+        if required, swap == nil { throw LLMError(description: "mlx: \(adapter ?? "no adapter") doesn't fit \(model)") }
         let base = side(swap == nil ? "base" : adapter!)
         let name = (model as NSString).lastPathComponent
         let tokens = try await container.prepare(input: input(messages)).text.tokens.asArray(Int.self)
@@ -289,6 +293,11 @@ public enum MLXProvider {
         if stop == "cancelled" { throw CancellationError() }
         return reply
         }
+    }
+
+    /// The spoken-instruction pass's call (`Pipeline.instructionComplete`), on `model` (the cleanup model).
+    public static func instructionComplete(adapter: String = ModelSettings.instructionFineTune) -> Pipeline.Complete {
+        sideComplete(adapter: adapter, required: true)
     }
 
     /// A format adapter in place of a model's own LoRA adapter, and back (#170). Both stay resident (`adapters`).

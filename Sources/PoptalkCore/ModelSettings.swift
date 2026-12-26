@@ -13,6 +13,9 @@ public enum ModelSettings {
     /// The format fine-tune (#170), the default format model: a LoRA adapter on `e2b` shaped like `fineTune`'s, swapped
     /// in for the cleanup model's own adapter for each format call (`MLXProvider.formatComplete(adapter:)`).
     public static let formatFineTune = "adapters/gemma-4-e2b-poptalk-format2"
+    /// The adapter of the spoken-instruction pass (`Pipeline.instructionComplete`), swapped in the same way: "colon" and
+    /// "slash" said as symbols, how to write or spell something, line breaks (training/lora-meta2.yaml).
+    public static let instructionFineTune = "adapters/gemma-4-e2b-poptalk-instructions"
     /// format1 (16 layers, v7's and v8's shape; no longer bundled), saved by the picker before format2: read as
     /// `formatFineTune`, since v9's and v10's 22 layers can't take it.
     static let oldFormatFineTune = "adapters/gemma-4-e2b-poptalk-format1"
