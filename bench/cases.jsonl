@@ -616,3 +616,4 @@
 {"id":"e-change-to-slash","kind":"edit","transcript":"change dash to slash","selection":"The red-blue scarf is mine.","expectAction":"correct","expectExact":"The red/blue scarf is mine."}
 {"id":"d-lone-colon","kind":"dictation","transcript":"things to pack colon tent stove and lantern","mustContain":["pack:"],"mustNotContain":["colon"],"maxLengthRatio":1.5}
 {"id":"d-lone-slash","kind":"dictation","transcript":"put it in the kitchen slash dining area","mustContain":["kitchen/dining"],"mustNotContain":["slash"],"maxLengthRatio":1.5}
+{"id":"d-time-colon","kind":"dictation","transcript":"the bus leaves at seven colon forty","mustContain":["7:40"],"mustNotContain":["colon"],"maxLengthRatio":1.5}

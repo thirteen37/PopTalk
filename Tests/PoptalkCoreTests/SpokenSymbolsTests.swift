@@ -34,7 +34,7 @@ func spokenSymbolsAreWrittenWhereClear(_ said: String, _ want: String) {
     "Type colon slash to show the sad face.", "The separator is colon slash.", "Add a colon, slash, and then the name.",
     "He wrote colon slash after the message.", "We slash prices every January.", "They slash prices and slash costs.",
     "Put a slash then slash again.", "The colon is part of the gut.", "Companies slash prices in May.", "They want to slash the budget.", "Add colon after the name.", "She had colon cancer.",
-    "Colon goes here.", "Type slash to open the menu.", "Email billing at thistlelabs dot dev.",
+    "Colon goes here.", "The bus leaves at seven colon 40.", "The bus leaves at seven colon five.", "Type slash to open the menu.", "Email billing at thistlelabs dot dev.",
     "There's a slash and another slash here.",
 ])
 func unclearSymbolNamesStayWords(_ said: String) {

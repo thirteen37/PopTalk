@@ -98,6 +98,8 @@ extension Pipeline {
             guard !["a", "an", "the", "each", "every", "another", "no", "type", "to", "of", "in"].contains(before), !naming.contains(before),
                   !notAfterColon.contains(after)
             else { return nil }
+            // "seven colon 40": the model writes the time, but drops the hour from "seven: 40".
+            if isNumberWord(before), after.first?.isNumber == true || isNumberWord(after) { return nil }
             let clock = before.last?.isNumber == true && after.first?.isNumber == true
             return g[1] + ":" + (clock ? "" : g[2]) + g[3]
         }
