@@ -560,15 +560,18 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
 }
 
 // #170: the format fine-tune swaps in place of the cleanup fine-tune's LoRA weights (`MLXProvider.AdapterSwap`), so it
-// needs the same base and shape; with another it would run as the base (LoRA off).
-@Test func theFormatFineTuneIsShapedLikeTheCleanupFineTune() throws {
+// needs the same base and shape; with another it would run as the base (LoRA off). The spoken-instruction adapter too.
+@Test func theSwappedFineTunesAreShapedLikeTheCleanupFineTune() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..")
     func config(_ id: String) throws -> [String: Any] {
         let (_, dir) = try #require(ModelSettings.adapter(id, roots: [root]), "\(id) missing")
         return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("adapter_config.json"))) as? [String: Any])
     }
-    let (a, b) = (try config(ModelSettings.fineTune), try config(ModelSettings.formatFineTune))
-    for key in ["model", "fine_tune_type", "num_layers"] { #expect("\(a[key] ?? "")" == "\(b[key] ?? "")", "\(key)") }
-    let (pa, pb) = (try #require(a["lora_parameters"] as? [String: Any]), try #require(b["lora_parameters"] as? [String: Any]))
-    for key in ["rank", "scale", "keys"] { #expect("\(pa[key] ?? "")" == "\(pb[key] ?? "")", "\(key)") }
+    let a = try config(ModelSettings.fineTune)
+    for id in [ModelSettings.formatFineTune, ModelSettings.instructionFineTune] {
+        let b = try config(id)
+        for key in ["model", "fine_tune_type", "num_layers"] { #expect("\(a[key] ?? "")" == "\(b[key] ?? "")", "\(id) \(key)") }
+        let (pa, pb) = (try #require(a["lora_parameters"] as? [String: Any]), try #require(b["lora_parameters"] as? [String: Any]))
+        for key in ["rank", "scale", "keys"] { #expect("\(pa[key] ?? "")" == "\(pb[key] ?? "")", "\(id) \(key)") }
+    }
 }

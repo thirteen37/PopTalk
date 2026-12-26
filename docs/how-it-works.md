@@ -517,6 +517,19 @@ The held-out set is 93 Claude-written cases in styles the training never saw (`t
 
 **Benching.** `PoptalkBench --format-cases bench/format-cases.jsonl` runs the step alone on invented cases (a case can carry an edited or added style's prompt), scored by `FormatCase.score`, with the app's default format model. `--format-model base-e2b` or `base-e4b` runs it on a base, `--format-adapter DIR` on another adapter. `scripts/replay.zsh --format on` replays history with the format fine-tune, `--format base` or `e4b` with a base.
 
+## Spoken instructions
+
+Some words of a dictation are about the text instead of part of it: "colon" and "slash" said for the symbol, "put that in quotes", "all caps", a word spelled out, "new line". The same words can also be ordinary text ("we slash prices", "colon cancer"). A separate model pass decides which, before cleanup reads the dictation (`Sources/PoptalkCore/SpokenInstructions.swift`).
+
+- **The model.** `adapters/gemma-4-e2b-poptalk-instructions`, a LoRA adapter for base E2B, swapped in on the cleanup model for the call as the format fine-tune is (`ModelSettings.instructionFineTune`). With a cleanup model it doesn't fit (E4B), the pass is skipped.
+- **The reply** is a list of edits, one per line (`docs slash api => docs/api`), or NONE. Code puts them in, so the model can't touch words it doesn't name.
+- **The check.** An edit goes in only if it has the form of an instruction carried out (`Pipeline.showsInstruction`): no new words, and a mark, line break, joined words, capitals or a spelled word to show for it. That looks at form only, with no list of command words. A reply that isn't edits of what was said is dropped whole. Straight quotes it adds become curly ones, as elsewhere.
+- **When it fails** or runs out of time (1 s plus 20 ms a word), the text goes on as said.
+- **Self-corrections** ("no, Tuesday") are left to the cleanup model.
+- **Edits.** With a selection, the pass runs only on the text of "replace this with …" and on the Y of "change X to Y", unless Y is spelled letter by letter: the edit writes that itself, with X's casing.
+- **Training.** Rows, inputs and targets, come from the Claude teacher, checked by a second blind pass (`training/meta_data.py`, `training/lora-meta2.yaml`). `training/meta_pass.py` scores it on `training/meta_heldout.jsonl`; `training/meta_replay.py` counts what it changes on local history, printing masked shapes only.
+- **Benching.** `PoptalkBench --instructions off` skips the pass, `--instructions DIR` runs another adapter.
+
 ## Speed
 
 On an M-series Mac, the time from releasing the key to inserted text is usually under a second.

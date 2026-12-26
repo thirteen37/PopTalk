@@ -109,6 +109,9 @@ public struct Pipeline: Sendable {
     public var formatComplete: Complete?
     /// The model `formatComplete` runs (#170); nil: the cleanup model.
     public var formatModel: String?
+    /// The spoken-instruction pass (`SpokenInstructions.swift`), on the cleanup model: nil skips it. Not wrapped by a
+    /// `ModelCallRecorder` either.
+    public var instructionComplete: Complete?
     /// Saved snippets (#239): a dictation that is only a trigger inserts its text, before any other step.
     public var snippets: [Snippet] = []
 
@@ -155,15 +158,24 @@ public struct Pipeline: Sendable {
         let snippet = Self.snippet(r, snippets)
         if !snippets.isEmpty { mark("snippet", snippet != nil) }
         if let snippet { return snippet }
+        /// Spoken instructions in `s` carried out; `s` itself without the pass.
+        func carryOut(_ s: String) async -> String {
+            guard let instructionComplete else { return s }
+            let (text, seconds, note) = await Self.instructionsCarriedOut(s, model: cleanupModel, call: instructionComplete)
+            mark("spokenInstructions", text != s, seconds: seconds, note: note)
+            return text
+        }
 
         guard let selection = r.selection, !selection.isEmpty else {
+            // First, so every step and guard after it takes the text as written for what was said. Verbatim needs no model.
+            let said = r.cleanup == .verbatim ? transcript : await carryOut(transcript)
             let screen = r.context.titleAndDomain + "\n" + Prompts.trimmedContext(r.context)
             let saved = vocabulary.terms.map(\.text)
             let terms = (r.terms ?? Self.boostTerms(saved: vocabulary.terms, learned: learned, context: r.context)).map(\.text)
             let recase = Self.recaseOverride ?? (features.recaseTerms && Self.recasesTerms(cleanupModel))
             let recaseWith = features.screenTerms ? terms : saved + learned.map(\.text).filter { !Self.isDictionaryPhrase($0) }
-            var recased = !recase ? transcript : Self.recaseTerms(transcript, terms: recaseWith, screen: screen)
-            if recase { mark("recaseTerms", recased != transcript) }
+            var recased = !recase ? said : Self.recaseTerms(said, terms: recaseWith, screen: screen)
+            if recase { mark("recaseTerms", recased != said) }
             if recase, features.soundAlikeTerms, let termScore {
                 let (before, start) = (recased, Date())
                 recased = await Self.soundAlikeTerms(recased, terms: Self.recaseCandidates(recaseWith)) {
@@ -171,7 +183,7 @@ public struct Pipeline: Sendable {
                 }
                 mark("soundAlikeTerms", recased != before, seconds: Date().timeIntervalSince(start))
             }
-            let fixed = !recase ? [] : Self.termsWritten(from: transcript, to: recased, terms: Self.recaseCandidates(recaseWith),
+            let fixed = !recase ? [] : Self.termsWritten(from: said, to: recased, terms: Self.recaseCandidates(recaseWith),
                                                          saved: saved + Self.recaseCandidates(saved))
             let off = features.guardsOff
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
@@ -338,19 +350,25 @@ public struct Pipeline: Sendable {
             var text = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
             if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
             if !Self.isBlank(text) {
-                text = Self.symbolsWritten(text)  // after the check: "/" alone counts as blank
+                text = await carryOut(text)  // after the check: "/" alone counts as blank
                 mark("replaceWith", true)
                 return PipelineResult(outcome: .replaceSelection(cased(text), label: "Replaced"))
             }
         }
         mark("replaceWith", false)
-        // From here on the edit reads the symbols, not their names ("change X to slash").
-        let utterance = Self.symbolsInChange(transcript)
-        mark("changeSymbols", utterance != transcript)
-        let toSymbol = Self.changeToSymbol(utterance, selection: selection)
-        mark("changeToSymbol", toSymbol != nil)
-        if let text = toSymbol {
-            return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
+        // "change X to slash": from here on the edit reads Y as it is to be written.
+        var utterance = transcript
+        // A Y said letter by letter stays: the edit knows its casing from X, and the pass would write "KAFKA".
+        if instructionComplete != nil, let (x, said) = Self.changeParts(transcript), !Self.isBlank(said), !Self.isSpelledOut(said) {
+            let y = await carryOut(said)
+            var marks = Self.changeToMarks(Self.droppingPointer(x), y, selection: selection)
+            // X can be a mark's name too ("change dash to slash").
+            if marks == nil, y != said, Self.isBlank(y), Self.occurrences(of: Self.droppingPointer(x), in: selection) == 0 {
+                marks = Self.changeToMarks(await carryOut(Self.droppingPointer(x)).trimmingCharacters(in: .whitespaces), y, selection: selection)
+            }
+            mark("changeToMarks", marks != nil)
+            if let marks { return PipelineResult(outcome: .replaceSelection(marks, label: "Corrected")) }
+            if y != said, let r = transcript.range(of: said, options: .backwards) { utterance = transcript.replacingCharacters(in: r, with: y) }
         }
         // #233: "change X to Y" with X there once, as said: no model, which can change the word next to X instead.
         let asSaid = Self.changeAsSaid(utterance, selection: selection)
@@ -550,7 +568,6 @@ extension Pipeline {
         ("spokenCancel", spokenCancel),  // #98
         ("spokenNumbers", spokenNumbers),  // #59
         ("correctedUnit", correctUnits),  // #182 step 8
-        ("spokenSymbols", spokenSymbols),  // after the numbers, so a port is digits
     ]
     /// The prepass steps that apply a self-correction or cancel: Verbatim (#96) skips them.
     static let selfCorrections: Set = ["spokenCancel", "correctedUnit"]
