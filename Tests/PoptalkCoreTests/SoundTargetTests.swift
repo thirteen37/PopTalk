@@ -279,6 +279,13 @@ func nothingCloseOffersNothing(_ said: String, _ selection: String) {
     #expect(Pipeline.nearestChange(said, selection: selection) == nil)
 }
 
+// The word before or after that makes the letters fit a little better isn't offered with it.
+@Test func theNearestWordComesWithoutItsNeighbour() {
+    let near = Pipeline.nearestChange("change banister to railing", selection: "Paint the ban sister green.")
+    #expect(near?.from == "ban sister")  // split in two: far closer than either word
+    #expect(Pipeline.nearestChange("change trams to buses", selection: "The train is late.")?.from == "train")
+}
+
 @Test func aChangeThatWorksOffersNothing() async {
     let r = await run("change noon to one", over: "The train leaves at noon.")
     #expect(r.outcome == .replaceSelection("The train leaves at one.", label: "Corrected"))
