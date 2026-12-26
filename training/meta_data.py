@@ -153,22 +153,23 @@ def loose(s):
 def fits(x, y):
     """Whether `x` => `y` has the form of an instruction carried out, whatever its words are: `y` says nothing `x` didn't
     (its letters are words of `x`, in order, perhaps joined), and it shows something the words can't say themselves: a mark, symbol
-    or line break `x` lacks, words joined, capitals, or a word `x` spells out. So an edit that only drops, repeats or
+    or line break `x` lacks, words joined, capitals, or a word `x` spells out. An instruction carried out also uses up the
+    words that said it, so but for a spelled word `y` has fewer. So an edit that only drops, repeats or
     rewords what was said doesn't pass: on real speech that was the adapter's common mistake."""
     low = lambda t: re.findall(r"[^\W\d_]+", t.lower().replace("’", "'"))
     said, new = low(x), low(y)
-    at = 0
+    at = used = 0
     joined = False
     for w in new:
         for i in range(at, len(said)):
             n = next((n for n in range(1, len(said) - i + 1) if "".join(said[i:i + n]) == w), None)
-            if n: at, joined = i + n, joined or n > 1; break
+            if n: at, used, joined = i + n, used + n, joined or n > 1; break
         else: return False
     marks = lambda t: Counter(c for c in t if not c.isalnum() and c not in " ,.")
     caps = sum(c.isupper() for c in y) > sum(c.isupper() for c in x)
     comma = lambda t: sum(c in ",." for c in t)
     spelled = re.search(r"(?<!\w)(?:[^\W\d_][ ,-]+){2,}[^\W\d_](?!\w)", x)
-    return bool(marks(y) - marks(x)) or joined or caps or bool(spelled) or comma(y) > comma(x)
+    return bool(spelled) or used < len(said) and (bool(marks(y) - marks(x)) or joined or caps or comma(y) > comma(x))
 
 
 def applied(said, reply, check=False):

@@ -60,11 +60,12 @@ extension Pipeline {
     /// Whether `x` => `y` has the form of an instruction carried out, whatever its words are (`fits` in
     /// training/meta_data.py): `y` says nothing `x` didn't (its words are `x`'s, in order, perhaps joined), and it shows
     /// something the words can't say themselves: a mark, symbol or line break `x` lacks, words joined, capitals, or a
-    /// word `x` spells out. An edit that only drops or rewords what was said is no instruction; that is the cleanup model's job.
+    /// word `x` spells out. An instruction carried out also uses up the words that said it, so but for a spelled word `y`
+    /// has fewer ("data base" => "database" was never asked for). An edit that only drops or rewords what was said is no instruction; that is the cleanup model's job.
     static func showsInstruction(_ x: String, _ y: String) -> Bool {
         func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter }.map(String.init) }
         let said = words(x)
-        var at = 0, joined = false
+        var at = 0, used = 0, joined = false
         for w in words(y) {
             var found: (end: Int, run: Int)?
             for i in at..<max(at, said.count) where found == nil {
@@ -75,7 +76,7 @@ extension Pipeline {
                 }
             }
             guard let found else { return false }
-            (at, joined) = (found.end, joined || found.run > 1)
+            (at, used, joined) = (found.end, used + found.run, joined || found.run > 1)
         }
         func marks(_ s: String) -> [Character: Int] {
             // Curly and straight quotes are one mark: a new style of quote is no instruction.
@@ -85,8 +86,9 @@ extension Pipeline {
         let had = marks(x)
         func stops(_ s: String) -> Int { s.count(where: { ",.".contains($0) }) }
         func capitals(_ s: String) -> Int { s.count(where: \.isUppercase) }
-        return marks(y).contains { $1 > had[$0, default: 0] } || joined || capitals(y) > capitals(x) || stops(y) > stops(x)
-            || isSpelledOut(x)
+        if isSpelledOut(x) { return true }
+        return used < said.count
+            && (marks(y).contains { $1 > had[$0, default: 0] } || joined || capitals(y) > capitals(x) || stops(y) > stops(x))
     }
 
     /// "change X to Y" with Y written as marks only ("/", "://") and X there exactly once: the marks in its place, a

@@ -524,7 +524,7 @@ Some words of a dictation are about the text instead of part of it: "colon" and 
 
 - **The model.** `adapters/gemma-4-e2b-poptalk-instructions`, a LoRA adapter for base E2B, swapped in on the cleanup model for the call as the format fine-tune is (`ModelSettings.instructionFineTune`). With a cleanup model it doesn't fit (E4B), the pass is skipped.
 - **The reply** is a list of edits, one per line (`docs slash api => docs/api`), or NONE. Code puts them in, so the model can't touch words it doesn't name.
-- **The check.** An edit goes in only if it has the form of an instruction carried out (`Pipeline.showsInstruction`): no new words, and a mark, line break, joined words, capitals or a spelled word to show for it. That looks at form only, with no list of command words. A reply that isn't edits of what was said is dropped whole. Straight quotes it adds become curly ones, as elsewhere.
+- **The check.** An edit goes in only if it has the form of an instruction carried out (`Pipeline.showsInstruction`): no new words, and a mark, line break, joined words, capitals or a spelled word to show for it. It must also use up the words that asked for it, so "data base" isn't joined unless "one word" was said. That looks at form only, with no list of command words. A reply that isn't edits of what was said is dropped whole. Straight quotes it adds become curly ones, as elsewhere.
 - **When it fails** or runs out of time (1 s plus 20 ms a word), the text goes on as said.
 - **Self-corrections** ("no, Tuesday") are left to the cleanup model.
 - **Edits.** With a selection, the pass runs only on the text of "replace this with …" and on the Y of "change X to Y", unless Y is spelled letter by letter: the edit writes that itself, with X's casing.
