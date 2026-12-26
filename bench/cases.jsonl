@@ -614,3 +614,5 @@
 {"id":"d-path-slashes","kind":"dictation","transcript":"the log is in slash var slash log slash kiln","mustContain":["/var/log/kiln"],"mustNotContain":["slash"],"maxLengthRatio":1.5}
 {"id":"d-slash-verb","kind":"dictation","transcript":"we slash prices every january","mustContain":["slash prices"],"maxLengthRatio":1.5}
 {"id":"e-change-to-slash","kind":"edit","transcript":"change dash to slash","selection":"The red-blue scarf is mine.","expectAction":"correct","expectExact":"The red/blue scarf is mine."}
+{"id":"d-lone-colon","kind":"dictation","transcript":"things to pack colon tent stove and lantern","mustContain":["pack:"],"mustNotContain":["colon"],"maxLengthRatio":1.5}
+{"id":"d-lone-slash","kind":"dictation","transcript":"put it in the kitchen slash dining area","mustContain":["kitchen/dining"],"mustNotContain":["slash"],"maxLengthRatio":1.5}

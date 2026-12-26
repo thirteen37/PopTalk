@@ -1,7 +1,7 @@
 import Foundation
 
-// Spoken "colon" and "slash" written as ":" and "/", only where the words around them make the symbol clear.
-// Everything else stays words, for the cleanup model: people also talk about colons and slashes.
+// Spoken "colon" and "slash" written as ":" and "/", unless the words around them say they are words: people also talk
+// about colons and slashes. Those stay as said, for the cleanup model.
 extension Pipeline {
     private static let slash = #"(?:forward\s+)?slash"#
     /// One spoken part of an address or path: a word, or words the recognizer already joined with dots.
@@ -50,11 +50,28 @@ extension Pipeline {
         } as String
     }
 
-    /// The last `prepass` step: "colon" and "slash" as symbols in web addresses, drive and folder paths, and pairs such
-    /// as "and slash or". A lone "slash" or "colon", or "colon slash" with no address around it, stays words.
-    /// ponytail: a path needs two slashes ("docs slash api" stays), since "we slash prices" looks the same with one.
+    /// Words after which "slash" is the verb's object ("slash prices", "slash the budget") or the sentence goes on.
+    private static let notAfterSlash: Set = ["the", "a", "an", "this", "that", "my", "your", "his", "her", "its", "our", "their", "all", "price", "prices",
+                                             "cost", "costs", "job", "jobs", "budget", "budgets", "spending", "rates", "taxes", "funding", "staff", "tires",
+                                             "emissions", "to", "is", "was", "are", "means", "in", "on", "at", "after", "before", "between", "for", "and", "or",
+                                             "then", "key", "mark", "marks", "character", "symbol", "command", "commands"]
+    /// Words that make "slash" or "colon" the thing talked about ("add colon", "called slash").
+    private static let naming: Set = ["add", "put", "insert", "say", "said", "says", "saying", "wrote", "write", "called", "named", "use", "using", "typed",
+                                      "word", "words", "with", "without", "and", "or", "semi", "my", "your", "his", "her", "its", "our", "their",
+                                      "slash", "backslash", "dash", "comma", "period", "descending", "ascending", "transverse", "sigmoid"]
+    private static let notAfterColon: Set = ["cancer", "surgery", "cleanse", "polyp", "polyps", "exam", "screening", "health", "tumor", "infection",
+                                             "slash", "backslash", "dash", "comma", "semicolon", "period", "and", "or", "after", "before", "between", "is",
+                                             "key", "mark", "marks", "character", "symbol"]
+    private static let loneSlash = regex(#"(?<!\S)([\p{L}\p{N}][\p{L}\p{N}_./'-]*)\s+\#(slash)\s+(\#(part))"#)
+    private static let loneColon = regex(#"(?<!\S)(\S*[\p{L}\p{N})”"])[,.;:]?\s+colon\b[,.;:]?(?:(\s+)([\p{L}\p{N}“"(][\p{L}\p{N}'’-]*)|(?=\s*$))"#)
+
+    /// The last `prepass` step: "colon" and "slash" as symbols, in web addresses, drive and folder paths, and pairs such
+    /// as "and slash or", then said once: "docs slash api" → "docs/api", "type slash help" → "type /help", "note colon buy
+    /// milk" → "note: buy milk". The word on either side can make either one a word of the sentence ("we slash prices",
+    /// "a colon", "colon cancer"); so does "colon slash" with no address around it, and either one opening the dictation.
+    /// ponytail: word lists, no tagging; "Retailers slash hours" is written "Retailers/hours". Add the word if it shows up.
     public static func spokenSymbols(_ s: String) -> String {
-        guard s.range(of: "slash", options: .caseInsensitive) != nil else { return s }
+        guard s.range(of: #"\b(?:slash|colon)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return s }
         var out = rewrite(s, url) { g in
             let rest = joined(g[2]), ended = beforeRoot.union(notInside).contains(rest.lowercased())  // "https colon slash slash and …"
             return g[1].lowercased() + "://" + (ended ? " " : "") + rest
@@ -67,20 +84,31 @@ extension Pipeline {
                   !rest.split(separator: "/").contains(where: { notInside.contains($0.lowercased()) }) else { return nil }
             return first.isEmpty ? rest : first + (beforeRoot.contains(first.lowercased()) ? " " : "") + rest
         }
-        return rewrite(out, pair) { g in
+        out = rewrite(out, pair) { g in
             pairs.contains("\(g[1])/\(g[2])".lowercased()) ? "\(g[1])/\(g[2])" : nil
+        }
+        out = rewrite(out, loneSlash) { g in
+            let (before, after) = (g[1].lowercased(), g[2].lowercased())
+            guard !notBefore.contains(before), !["he", "she", "they", "to", "colon", "slash"].contains(before), !notAfterSlash.contains(after) else { return nil }
+            if beforeRoot.contains(before) { return g[1] + " /" + g[2] }
+            return naming.contains(before) ? nil : g[1] + "/" + g[2]
+        }
+        return rewrite(out, loneColon) { g in
+            let before = g[1].lowercased().trimmingCharacters(in: .punctuationCharacters), after = g[3].lowercased()
+            guard !["a", "an", "the", "each", "every", "another", "no", "type", "to", "of", "in"].contains(before), !naming.contains(before),
+                  !notAfterColon.contains(after)
+            else { return nil }
+            let clock = before.last?.isNumber == true && after.first?.isNumber == true
+            return g[1] + ":" + (clock ? "" : g[2]) + g[3]
         }
     }
 
     private static let symbolName = #"(?:double\s+slash|(?:forward\s+)?slash|back\s?slash|colon)"#
     private static let onlySymbols = regex(#"^(?:(?:an?|the)\s+)?(\#(symbolName)(?:,?\s+\#(symbolName))*)$"#)
-    private static let between = regex(#"(?<!\S)([\p{L}\p{N}][\p{L}\p{N}_.'-]*)\s+\#(slash)\s+(?=\#(part))"#)
-    private static let colonAfter = regex(#"(?<!\S)([\p{L}\p{N}][\p{L}\p{N}_.'-]*)\s+colon(?:(\s+)(?=\#(part))|$)"#)
 
-    /// New text for an edit, where a symbol's name nearly always means the symbol: a text of only names ("slash", "a colon",
-    /// "colon slash slash") is the symbols, and `spokenSymbols` applies. With `inside` (the Y of "change X to Y"), one between two words
-    /// does too ("docs slash api" → "docs/api", "note colon milk" → "note: milk"), unless the word before makes it a noun or verb.
-    static func symbolsWritten(_ text: String, inside: Bool = false) -> String {
+    /// New text for an edit, where a symbol's name alone means the symbol: a text of only names ("slash", "a colon",
+    /// "colon slash slash") is the symbols; anything else goes through `spokenSymbols`.
+    static func symbolsWritten(_ text: String) -> String {
         let bare = trimmedSpan(text)
         if let m = onlySymbols.firstMatch(in: bare, range: NSRange(location: 0, length: (bare as NSString).length)) {
             return [(#"double\s+slash"#, "//"), (#"back\s?slash"#, #"\\"#), (slash, "/"), ("colon", ":"), (#"[\s,]+"#, "")]
@@ -88,18 +116,13 @@ extension Pipeline {
                     $0.replacingOccurrences(of: $1.0, with: $1.1, options: [.regularExpression, .caseInsensitive])
                 }
         }
-        let out = spokenSymbols(text)
-        guard inside else { return out }
-        func symbol(_ mark: String, _ g: [String]) -> String? { notBefore.contains(g[1].lowercased()) ? nil : g[1] + mark }
-        return rewrite(rewrite(out, between) { symbol("/", $0) }, colonAfter) { g in
-            symbol(g[2].isEmpty ? ":" : ": ", g)
-        }.replacing(/(\d): (?=\d)/) { "\($0.1):" }
+        return spokenSymbols(text)
     }
 
     /// `utterance` with the Y of "change X to Y" as `symbolsWritten`; as is when it is no such change.
     static func symbolsInChange(_ utterance: String) -> String {
         guard let y = changeParts(utterance)?.y, !y.isEmpty, let r = utterance.range(of: y, options: .backwards) else { return utterance }
-        return utterance.replacingCharacters(in: r, with: symbolsWritten(y, inside: true))
+        return utterance.replacingCharacters(in: r, with: symbolsWritten(y))
     }
 
     private static let symbolNames: [String: Character] = ["slash": "/", "forward slash": "/", "backslash": "\\", "colon": ":", "semicolon": ";",

@@ -15,6 +15,14 @@ import Testing
     ("It lives in src slash lib slash main.swift now", "It lives in src/lib/main.swift now"),
     ("Bring tea and slash or coffee.", "Bring tea and/or coffee."),
     ("Ask what he slash she wants.", "Ask what he/she wants."),
+    ("Use docs slash api for that.", "Use docs/api for that."),
+    ("Bring a pen slash pencil.", "Bring a pen/pencil."),
+    ("Then type slash help in the box.", "Then type /help in the box."),
+    ("Note colon buy milk.", "Note: buy milk."),
+    ("Here is the list, colon, tea and rice.", "Here is the list: tea and rice."),
+    ("These are the things we need colon", "These are the things we need:"),
+    ("Write it like this colon first the date.", "Write it like this: first the date."),
+    ("Set the ratio to 3 colon 2.", "Set the ratio to 3:2."),
 ])
 func spokenSymbolsAreWrittenWhereClear(_ said: String, _ want: String) {
     #expect(Pipeline.spokenSymbols(said) == want)
@@ -25,7 +33,8 @@ func spokenSymbolsAreWrittenWhereClear(_ said: String, _ want: String) {
     "PopTalk didn't handle my punctuation correctly recently: colon slash.",
     "Type colon slash to show the sad face.", "The separator is colon slash.", "Add a colon, slash, and then the name.",
     "He wrote colon slash after the message.", "We slash prices every January.", "They slash prices and slash costs.",
-    "Put a slash then slash again.", "The colon is part of the gut.", "Use docs slash api for that.", "Email billing at thistlelabs dot dev.",
+    "Put a slash then slash again.", "The colon is part of the gut.", "Companies slash prices in May.", "They want to slash the budget.", "Add colon after the name.", "She had colon cancer.",
+    "Colon goes here.", "Type slash to open the menu.", "Email billing at thistlelabs dot dev.",
     "There's a slash and another slash here.",
 ])
 func unclearSymbolNamesStayWords(_ said: String) {
