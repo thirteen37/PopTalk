@@ -81,7 +81,7 @@ def applied(said, reply):
     """(text, how): the edits put in, or the text as heard when any edit doesn't fit it."""
     if a.form == "rewrite": return reply.strip(), "ok"
     if a.adapter:
-        out = trained_edits(said, reply.strip())
+        out = trained_edits(said, reply.strip(), check=True)
         return (said, "void") if out is None else (out, "none" if out == said else "ok")
     if reply.strip().upper().rstrip(".") == "NONE": return said, "none"
     out = said

@@ -95,7 +95,7 @@ def history(adapter, days=30):
         said, known, edit = " ".join(r["rawTranscript"].split()), bool(KNOWN.search(r["rawTranscript"])), bool(r.get("selection"))
         if edit and not known: continue
         reply, t = run(said)
-        out = applied(said, reply)
+        out = applied(said, reply, check=True)
         how = "void" if out is None else "unchanged" if out == said else "changed"
         shape = f"[{len(said.split())} words] " + (" | ".join(f"{mask(x)} => {mask(y, x)}" for x, _, y in (l.partition(" => ") for l in reply.split("\n"))) if how != "unchanged" else "")
         pairs = [(x, y.replace("\\n", "\n")) for x, _, y in (l.partition(" => ") for l in reply.split("\n"))] if how == "changed" else []

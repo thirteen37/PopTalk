@@ -150,16 +150,39 @@ def loose(s):
     return re.sub(r",(?!\d)", "", norm(s)).lower()
 
 
-def applied(said, reply):
+def fits(x, y):
+    """Whether `x` => `y` has the form of an instruction carried out, whatever its words are: `y` says nothing `x` didn't
+    (its letters are words of `x`, in order, perhaps joined), and it shows something the words can't say themselves: a mark, symbol
+    or line break `x` lacks, words joined, capitals, or a word `x` spells out. So an edit that only drops, repeats or
+    rewords what was said doesn't pass: on real speech that was the adapter's common mistake."""
+    low = lambda t: re.findall(r"[^\W\d_]+", t.lower().replace("’", "'"))
+    said, new = low(x), low(y)
+    at = 0
+    joined = False
+    for w in new:
+        for i in range(at, len(said)):
+            n = next((n for n in range(1, len(said) - i + 1) if "".join(said[i:i + n]) == w), None)
+            if n: at, joined = i + n, joined or n > 1; break
+        else: return False
+    marks = lambda t: Counter(c for c in t if not c.isalnum() and c not in " ,.")
+    caps = sum(c.isupper() for c in y) > sum(c.isupper() for c in x)
+    comma = lambda t: sum(c in ",." for c in t)
+    spelled = re.search(r"(?<!\w)(?:[^\W\d_][ ,-]+){2,}[^\W\d_](?!\w)", x)
+    return bool(marks(y) - marks(x)) or joined or caps or bool(spelled) or comma(y) > comma(x)
+
+
+def applied(said, reply, check=False):
     """The text with the reply's edits in, made left to right: each line changes the first place its left side is found
-    after the edit before it. None when a line isn't an edit or its left side isn't there."""
+    after the edit before it. None when a line isn't an edit or its left side isn't there. `check`: an edit that doesn't
+    `fits` is left out, the others stay."""
     lines = [l for l in reply.strip().split("\n") if l.strip() != "NONE"]
     out, at = "", 0
     for line in lines:
         x, sep, y = line.partition(" => ")
         m = re.compile(rf"(?<!\w){re.escape(x)}(?!\w)").search(said, at) if sep and x else None
         if not m: return None
-        out += said[at:m.start()] + y.replace("\\n", "\n")
+        y = y.replace("\\n", "\n")
+        out += said[at:m.start()] + (y if not check or fits(x, y) else m.group())
         at = m.end()
     return re.sub(r"[ \t]*(\n+)[ \t]*", r"\1", out + said[at:]) if lines else said
 
@@ -269,6 +292,9 @@ def test():
                        ("one colon two colon three", "one: two: three"), ("he said open quote hi close quote", 'he said "hi"')]:
         r = edits(said, want)
         assert applied(said, r) is not None and norm(applied(said, r)) == norm(want), (said, r, applied(said, r))
+    for x, y in [("shopping colon", "shopping:"), ("cook slash driver", "cook/driver"), ("joan that's j o a n", "joan"), ("stop in caps", "STOP"),
+                 ("blue jay one word", "bluejay"), ("six colon fifteen", "6:15"), ("lunch period", "lunch."), ("soon new line lena", "soon\nlena")]: assert fits(x, y), (x, y)
+    for x, y in [("the the", "the"), ("gonna", "going to"), ("twenty two", "22"), ("no wait it", "it"), ("well-known", "known"), ("is", "was")]: assert not fits(x, y), (x, y)
     assert edits("same text", "same text.") == "NONE"
     assert edits("a new line b new line c", "a\nb\nc").count("new line => ") == 2
     assert edits("no colon here colon yes", "no colon here: yes") == "here colon => here:"
