@@ -255,3 +255,42 @@ private func offering(_ text: String, _ term: String) -> String {
     #expect(r.vocabularyOffer?.text == "Yarrowly")
 }
 
+
+// An edit that finds no word offers the closest one, and changes nothing by itself.
+@Test(arguments: [
+    ("change tram to bus", "The train leaves at noon.", "bus", "train", "The bus leaves at noon."),
+    ("change blanket to towel", "Put the bracket by the door.", "towel", "bracket", "Put the towel by the door."),
+])
+func notFoundOffersTheNearestWord(_ said: String, _ selection: String, _ reply: String, _ from: String, _ text: String) async {
+    let r = await run(said, over: selection, reply: correct(reply))
+    #expect(r.outcome == .error(Pipeline.notFound))
+    #expect(r.nearest == NearestChange(from: from, to: reply, text: text))
+    #expect(r.trace.last?.name == "nearest" && r.trace.last?.fired == true)
+}
+
+@Test(arguments: [
+    ("change the Kestrava to Kestrel", "We booked a table at the harbor for Friday."),  // nothing close
+    ("change Monday to Friday", "See you on Tuesday after lunch."),
+    ("change tram to bus", "The tram leaves at noon."),  // there as said
+    ("change tram to uppercase", "The train leaves at noon."),  // an instruction
+    ("make it shorter", "The train leaves at noon."),
+])
+func nothingCloseOffersNothing(_ said: String, _ selection: String) {
+    #expect(Pipeline.nearestChange(said, selection: selection) == nil)
+}
+
+// A run with more words than X is offered only when it is X heard split.
+@Test func theNearestWordComesWithoutItsNeighbour() {
+    let near = Pipeline.nearestChange("change banister to railing", selection: "Paint the ban sister green.")
+    #expect(near?.from == "ban sister")
+    #expect(Pipeline.nearestChange("change trams to buses", selection: "The train is late.")?.from == "train")
+    // One letter in Y is fine to offer, a spelling that can't be read isn't.
+    #expect(Pipeline.nearestChange("change tram to vitamin C", selection: "The train is late.")?.to == "vitamin C")
+    #expect(Pipeline.nearestChange("change tram to foo B A R", selection: "The train is late.") == nil)
+}
+
+@Test func aChangeThatWorksOffersNothing() async {
+    let r = await run("change noon to one", over: "The train leaves at noon.")
+    #expect(r.outcome == .replaceSelection("The train leaves at one.", label: "Corrected"))
+    #expect(r.nearest == nil)
+}

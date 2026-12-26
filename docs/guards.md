@@ -16,11 +16,11 @@ flowchart TD
     H -- empty --> N1(["Nothing"])
     H --> S{"Selection?"}
     S -- yes --> E(["Edit path: no repairs or rejects"])
-    S -- no --> I["Spoken instructions, a model pass<br/>(not for Verbatim)"]
-    I --> R["Casing fix and sound-alike terms<br/>E2B fine-tunes, setting on"]
+    S -- no --> R["Casing fix and sound-alike terms<br/>E2B fine-tunes, setting on"]
     R --> P["Prepass: spokenFormatting, spokenMarks, spokenCancel,<br/>spokenNumbers, correctedUnit"]
     P -- all cancelled --> N2(["Nothing"])
-    P --> G{"Verbatim, or skip gate on<br/>and skipsLLM holds?"}
+    P --> I["Spoken instructions, a model pass<br/>(not for Verbatim)"]
+    I --> G{"Verbatim, or skip gate on<br/>and skipsLLM holds?"}
     G -- yes --> K["As heard: skippedLLM"]
     G -- no --> M["Cleanup model, replyLimit = maxCleanupLength<br/>timeout 4 s + 20 ms/word<br/>5 words or fewer: no screen text"]
     M -- ModelLoading --> L["Raw: model loading, degraded"]
@@ -42,8 +42,8 @@ flowchart TD
 
 1. `stripHesitations`. If nothing is left: **nothing** is inserted.
 2. With a selection, the [edit path](#edits) runs instead; the rest of this list is dictation only.
-3. The [spoken-instruction pass](how-it-works.md#spoken-instructions) (`spokenInstructions`), then the [casing fix and, if on, sound-alike terms](#before-the-prepass).
-4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedUnit`. If everything was cancelled: **nothing**.
+3. The [casing fix and, if on, sound-alike terms](#before-the-prepass).
+4. The [prepass](#prepass), in order: `spokenFormatting`, `spokenMarks`, `spokenCancel`, `spokenNumbers`, `correctedUnit`. If everything was cancelled: **nothing**. Then, except for Verbatim, the [spoken-instruction pass](how-it-works.md#spoken-instructions) (`spokenInstructions`), a model call for what the prepass has no rule for.
 5. Verbatim (#96), or the [skip gate](#skip-gate) if on and `skipsLLM` holds: the pre-passed transcript goes in, **skipped LLM**.
 6. The cleanup model, with [`replyLimit`](#reply-limit) set and the [timeout](#timeout-and-time-budget).
    - A dictation of 5 words or fewer gets [no screen text](#short-dictations-get-no-screen-text) in its prompt (#116).
@@ -317,6 +317,7 @@ Edits (a selection, or tap-then-hold on the last insert) don't go through the re
 | `echoesInstruction` | A reply that is the instruction word for word ("Remove roughly" over a passage) does nothing. Only when `readsAsInstruction` holds for the utterance (it opens with an edit verb, names a change, spells a word or ends in "please"), the selection lacks its first word and either has another of 4+ letters or is what the verb acts on ("Rewrite this as a haiku"), or the instruction is up to 5 words opening with "change", "replace" or "swap" (a "change X to Y" whose "to" wasn't heard), so other new text that opens with an edit verb still goes in. | #188 |
 | `bareReplace` | A bare correction (one or two words, or "it should be …") that the model answered as a `replace` made mostly of the utterance's own words: goes in place of the run that sounds like it, as `bareCorrection` does (0.95, 0.2 lead). With no such run, the model's replace stands. | #185 |
 | `insertDedupe` | An insert that repeats the selection has it removed | |
+| `nearest` | After any "Couldn't find which word to change": the run of 1–3 words closest to X, offered and never applied by itself. It needs 0.5 by sound and 0.4 by spelling, at most twice the length, and a lead of 0.05 (the two added) over every other spot. A run with more words than X needs 0.6 by spelling. No offer when X is in the text as said, or Y is an instruction ("uppercase"). | |
 
 - A failed or timed-out edit (20 s) leaves the selection unchanged and says so.
 - No [screen swap](#screen-swaps) check: an edit's reply is meant to differ from what was said. A bare phrase dictated over a selection (`replace`) could still have a spoken name swapped for a screen term (#190).
@@ -329,8 +330,8 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | --- | --- |
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
-| The steps around them | `stripHesitations`, `spokenInstructions`, `recaseTerms`, `soundAlikeTerms`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
-| The edit rules | `literally`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeToMarks`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe` |
+| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `spokenInstructions`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
+| The edit rules | `literally`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeToMarks`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe`, `nearest` |
 | Records and tags | `commandCue`, `commandTags` |
 
 - `PipelineResult.trace` lists the ones a request reached, in order: name, whether it changed or decided anything, seconds for the timed ones, and a short code such as `failed`. It holds no text.

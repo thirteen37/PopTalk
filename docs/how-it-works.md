@@ -172,6 +172,7 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 | Bare correction: `soundSimilarity` | 0.95, with the same 0.2 lead |
 | Bare correction: what counts | one or two words, or "it should be …", over a passage at least 3 words longer, that the edit model answers as a short correction, or as a replacement made mostly of the words you said rather than the text's ("It should be synced.", #185) |
 
+- When no word is found but one comes close, the overlay offers it: "Change “train” to “bus”?". Tap right ⌥ to make the change, or ignore it and nothing changes. The tap works only while the same text is still selected (or the last insert is untouched); undo works as for any edit.
 - Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital. So does a capitalized name: "change dalvenna to dalvenna" over "run by Dalvena" puts in "Dalvenna", unless Y has capitals of its own ("iPhone") (#220).
 - Words split differently count too, even when the letters differ a little: "range toe" or "fern dales" for a one-word name, "vecks macks" for "Vexmax", one heard word for two spoken ones with the sound at the join blurred (b/d/g/v as p/t/k/f). Both sides need 5+ letters (#218).
 - Words that only point at X are dropped first: "change the Brackwell to …", "change where it says Lumiform to …" (#218).
@@ -519,7 +520,7 @@ The held-out set is 93 Claude-written cases in styles the training never saw (`t
 
 ## Spoken instructions
 
-Some words of a dictation are about the text instead of part of it: "colon" and "slash" said for the symbol, "put that in quotes", "all caps", a word spelled out, "new line". The same words can also be ordinary text ("we slash prices", "colon cancer"). A separate model pass decides which, before cleanup reads the dictation (`Sources/PoptalkCore/SpokenInstructions.swift`).
+Some words of a dictation are about the text instead of part of it: "colon" and "slash" said for the symbol, "put that in quotes", "all caps", a word spelled out, "new line". The same words can also be ordinary text ("we slash prices", "colon cancer"). A separate model pass decides which, after the [prepass](guards.md#prepass) and before cleanup reads the dictation (`Sources/PoptalkCore/SpokenInstructions.swift`).
 
 - **The model.** `adapters/gemma-4-e2b-poptalk-instructions`, a LoRA adapter for base E2B, swapped in on the cleanup model for the call as the format fine-tune is (`ModelSettings.instructionFineTune`). With a cleanup model it doesn't fit (E4B), the pass is skipped.
 - **The reply** is a list of edits, one per line (`docs slash api => docs/api`), or NONE. Code puts them in, so the model can't touch words it doesn't name.
