@@ -81,7 +81,7 @@ def applied(said, reply):
     """(text, how): the edits put in, or the text as heard when any edit doesn't fit it."""
     if a.form == "rewrite": return reply.strip(), "ok"
     if a.adapter:
-        out = trained_edits(said, reply.strip())
+        out = trained_edits(said, reply.strip(), check=True)
         return (said, "void") if out is None else (out, "none" if out == said else "ok")
     if reply.strip().upper().rstrip(".") == "NONE": return said, "none"
     out = said
@@ -122,7 +122,7 @@ if __name__ == "__main__":
     gen = TokenizerWrapper(tok, eos_token_ids=ends)
     rows = [json.loads(l) for l in Path(a.cases).read_text().splitlines()]
     rows = [r for r in rows if a.set in ("all", r["set"]) or not a.cases.endswith("meta_cases.jsonl")]
-    right, total, ms, void = defaultdict(int), defaultdict(int), [], 0
+    right, total, cost, gain, ms, void = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(int), [], 0
     generate(model, gen, enc("warm up"), max_tokens=4)
     for r in rows:
         full = enc(r["said"]); assert full[:len(head)] == head
@@ -133,8 +133,10 @@ if __name__ == "__main__":
         got, how = applied(r["said"], reply)
         caps = any(w.isupper() and len(w) > 1 for x in r["want"] for w in x.split())
         ok = same(got, r["want"], caps); void += how == "void"
+        if a.adapter: raw = same(trained_edits(r["said"], reply.strip()) or r["said"], r["want"], caps); cost[r["kind"]] += raw and not ok; gain[r["kind"]] += ok and not raw
         total[r["kind"]] += 1; right[r["kind"]] += ok
         if a.show and not ok: print(f"  {r['id']} {r['kind']}: {r['said']!r} -> {got!r} (reply {reply.strip()!r})")
     ms.sort()
     print(f"{a.model} {a.form} {a.set}: " + ", ".join(f"{k} {right[k]}/{total[k]}" for k in total)
           + f", void {void}, ms p50 {ms[len(ms)//2]:.0f} p90 {ms[len(ms)*9//10]:.0f}, head {len(head)} tok, peak {mx.get_peak_memory() / 1e9:.1f} GB")
+    if a.adapter: print("rows right only without the fits check:", {k: v for k, v in cost.items() if v}, "only with it:", {k: v for k, v in gain.items() if v})
