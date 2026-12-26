@@ -87,6 +87,8 @@ enum OverlayShots {
                                            edit: false, candidates: candidates, undo: true, vocabulary: nil, strip: [], seconds: 7.5)),
             ("edit", Overlay.outcomeHUD("Corrected", heard: "change Tuesday to Thursday", result: "Let's meet at the cafe on Thursday at ten and go over the budget.",
                                         before: "Let's meet at the cafe on Tuesday at ten and go over the budget.", edit: true, undo: true, vocabulary: nil, strip: [], seconds: 5)),
+            ("nearest", Overlay.nearestHUD(Pipeline.notFound, NearestChange(from: "train", to: "bus", text: "The bus leaves at noon."),
+                                           heard: "change tram to bus", seconds: 6)),
             ("rewrite", Overlay.outcomeHUD("Edited", heard: "make that shorter and more direct",
                                            result: "Could you review the draft I sent last week? I'd like your thoughts by Friday.",
                                            before: "Hey, just checking in to see if you had a chance to look at the draft I sent over last week. No rush at all, but it would be really great to get your thoughts before Friday if at all possible.",

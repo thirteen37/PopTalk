@@ -61,6 +61,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
+    public var nearest: NearestChange?
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
     public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
@@ -143,6 +145,10 @@ public struct Pipeline: Sendable {
     public func run(_ r: Request) async -> PipelineResult {
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
+        if res.outcome == .error(Self.notFound), let selection = r.selection {
+            res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
+            trace.append(StageRecord("nearest", fired: res.nearest != nil))
+        }
         res.trace = trace
         return res
     }
@@ -167,15 +173,13 @@ public struct Pipeline: Sendable {
         }
 
         guard let selection = r.selection, !selection.isEmpty else {
-            // First, so every step and guard after it takes the text as written for what was said. Verbatim needs no model.
-            let said = r.cleanup == .verbatim ? transcript : await carryOut(transcript)
             let screen = r.context.titleAndDomain + "\n" + Prompts.trimmedContext(r.context)
             let saved = vocabulary.terms.map(\.text)
             let terms = (r.terms ?? Self.boostTerms(saved: vocabulary.terms, learned: learned, context: r.context)).map(\.text)
             let recase = Self.recaseOverride ?? (features.recaseTerms && Self.recasesTerms(cleanupModel))
             let recaseWith = features.screenTerms ? terms : saved + learned.map(\.text).filter { !Self.isDictionaryPhrase($0) }
-            var recased = !recase ? said : Self.recaseTerms(said, terms: recaseWith, screen: screen)
-            if recase { mark("recaseTerms", recased != said) }
+            var recased = !recase ? transcript : Self.recaseTerms(transcript, terms: recaseWith, screen: screen)
+            if recase { mark("recaseTerms", recased != transcript) }
             if recase, features.soundAlikeTerms, let termScore {
                 let (before, start) = (recased, Date())
                 recased = await Self.soundAlikeTerms(recased, terms: Self.recaseCandidates(recaseWith)) {
@@ -183,7 +187,7 @@ public struct Pipeline: Sendable {
                 }
                 mark("soundAlikeTerms", recased != before, seconds: Date().timeIntervalSince(start))
             }
-            let fixed = !recase ? [] : Self.termsWritten(from: said, to: recased, terms: Self.recaseCandidates(recaseWith),
+            let fixed = !recase ? [] : Self.termsWritten(from: transcript, to: recased, terms: Self.recaseCandidates(recaseWith),
                                                          saved: saved + Self.recaseCandidates(saved))
             let off = features.guardsOff
             // Verbatim (#96) needs no model, so it holds whatever the model: inserted after the prepass, below.
@@ -196,13 +200,15 @@ public struct Pipeline: Sendable {
                 mark("commandCue", cues.contains { $0.1 == .command }, note: cues.map { "\($0.0.rawValue):\($0.1.rawValue)" }.joined(separator: ","))
             }
             let heard = Self.understand(recased, off: off, cleanup: level) { mark($0, $1) }
-            let transcript = heard.text
             mark("commandTags", !heard.tags.isEmpty, note: heard.tags.isEmpty ? nil : Command.Kind.allCases.compactMap { k in
                 let n = heard.tags.filter { $0.kind == k }.count
                 return n == 0 ? nil : "\(k.rawValue):\(n)"
             }.joined(separator: ","))
             // Everything said was cancelled ("… Scratch that.", #98).
-            guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
+            guard !heard.text.isEmpty else { return PipelineResult(outcome: .nothing) }
+            // After the prepass, which writes the quotes, marks and line breaks it is sure of; before the model and its
+            // guards, which take the text as written for what was said. Verbatim needs no model.
+            let transcript = verbatim ? heard.text : await carryOut(heard.text)
             // #206: the lexicon terms near something said; none when there's no lexicon, so no trace either.
             let picks = Self.lexiconPicks(transcript, lexicon: lexicon, saved: saved)
             if !lexicon.isEmpty { mark("lexicon", !picks.isEmpty, note: "\(picks.count)") }

@@ -76,9 +76,10 @@ public struct HistoryRequest: Codable, Equatable, Sendable {
 /// A later signal about request `id`.
 public struct HistoryEvent: Codable, Equatable, Sendable {
     /// `typedCorrection` (#86): the user fixed the dictation by typing. `redictation` (#95): the user said it again
-    /// (`LastInsert.redictated`). `HistoryStore` merges lines by their `type` string, so an older version (another Mac)
+    /// (`LastInsert.redictated`). `nearestAccepted`: the edit found no word, and the user took the nearest one offered.
+    /// `HistoryStore` merges lines by their `type` string, so an older version (another Mac)
     /// keeps the line without decoding it.
-    public enum Kind: String, Codable, Sendable { case undo, correction, vocabularyAccepted, vocabularyDeclined, typedCorrection, redictation }
+    public enum Kind: String, Codable, Sendable { case undo, correction, vocabularyAccepted, vocabularyDeclined, typedCorrection, redictation, nearestAccepted }
     public var type: Kind
     public var id: UUID
     public var at: Date

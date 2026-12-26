@@ -40,7 +40,6 @@ extension Pipeline {
         Rule("splitFused", .hear, .term, 30),
         Rule("bestOfPick", .hear, .model, 164, 172),
         Rule("stripHesitations", .understand, .normalise, 135),
-        Rule("spokenInstructions", .understand, .model),
         Rule("recaseTerms", .understand, .term, 71, 75, 121, 138, 146),
         Rule("soundAlikeTerms", .understand, .term, 75),
         Rule("commandCue", .understand, .parse, 182),
@@ -50,6 +49,7 @@ extension Pipeline {
         Rule("spokenNumbers", .understand, .normalise, 59, 125, 136),
         Rule("correctedUnit", .understand, .command, 182),
         Rule("commandTags", .understand, .parse, 182),
+        Rule("spokenInstructions", .understand, .model),
         Rule("lexicon", .understand, .term, 206),
         Rule("verbatim", .gate, .gate, 96),
         Rule("skipGate", .gate, .gate, 75, 120, 122),
@@ -86,5 +86,6 @@ extension Pipeline {
         Rule("echoesInstruction", .edit, .reject, 188),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
+        Rule("nearest", .edit, .parse),
     ]
 }

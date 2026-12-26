@@ -1,8 +1,8 @@
 import Foundation
 
 // The spoken-instruction pass: words said about the text ("colon", "slash", "put that in quotes", "that's j o a n")
-// carried out by the cleanup model with its own LoRA adapter (`ModelSettings.instructionFineTune`) before anything else
-// reads the dictation. Which words those are is the model's call; code only checks the form of its reply.
+// carried out by the cleanup model with its own LoRA adapter (`ModelSettings.instructionFineTune`) after the prepass and
+// before cleanup. Which words those are is the model's call; code only checks the form of its reply.
 extension Pipeline {
     /// The adapter's whole prompt, byte for byte `PROMPT` in training/meta_data.py; a change needs a retrain.
     static let instructionPrompt = "Find words in this dictation that are said about the text rather than being part of it: a spoken symbol or "
@@ -31,7 +31,7 @@ extension Pipeline {
         var out = "", at = 0, left = 0
         for line in lines {
             guard let sep = line.range(of: " => ") else { return nil }
-            let x = String(line[..<sep.lowerBound]), y = line[sep.upperBound...].replacingOccurrences(of: "\\n", with: "\n")
+            let x = line[..<sep.lowerBound].replacingOccurrences(of: "\\n", with: "\n"), y = line[sep.upperBound...].replacingOccurrences(of: "\\n", with: "\n")
             // Transparent bounds: the character before `at` still counts for the lookbehind.
             guard !x.isEmpty, let re = try? NSRegularExpression(pattern: #"(?<!\w)"# + NSRegularExpression.escapedPattern(for: x) + #"(?!\w)"#),
                   let r = re.firstMatch(in: said, options: .withTransparentBounds, range: NSRange(location: at, length: ns.length - at))?.range
@@ -78,7 +78,9 @@ extension Pipeline {
             (at, joined) = (found.end, joined || found.run > 1)
         }
         func marks(_ s: String) -> [Character: Int] {
-            s.reduce(into: [:]) { if !$1.isLetter, !$1.isNumber, !" ,.".contains($1) { $0[$1, default: 0] += 1 } }
+            // Curly and straight quotes are one mark: a new style of quote is no instruction.
+            s.replacingOccurrences(of: "[“”]", with: "\"", options: .regularExpression)
+                .replacingOccurrences(of: "[‘’]", with: "'", options: .regularExpression).reduce(into: [:]) { if !$1.isLetter, !$1.isNumber, !" ,.".contains($1) { $0[$1, default: 0] += 1 } }
         }
         let had = marks(x)
         func stops(_ s: String) -> Int { s.count(where: { ",.".contains($0) }) }

@@ -38,7 +38,7 @@ func repliesThatDoNotFitAreVoid(_ reply: String) {
     ("slash", "/", true), ("winter sun put that in quotes", "\"winter sun\"", true), ("fragile in capital letters", "FRAGILE", true),
     ("data base one word", "database", true), ("soon new line lena", "soon\nlena", true), ("soon comma lena", "soon, lena", true),
     ("k a t e", "kate", true),
-    ("the the", "the", false), ("nine or ten", "ten", false), ("red blue", "red green", false), ("red blue", "blue: red", false),
+    ("the the", "the", false), ("“red”", "\"red\"", false), ("nine or ten", "ten", false), ("red blue", "red green", false), ("red blue", "blue: red", false),
 ])
 func onlyAnInstructionsFormPasses(_ x: String, _ y: String, _ want: Bool) {
     #expect(Pipeline.showsInstruction(x, y) == want)
@@ -81,6 +81,14 @@ private func pipeline(_ replies: [String: String], reply: String? = nil, seen: S
     #expect(failed.trace.first { $0.name == "spokenInstructions" }?.note == "failed")
     let void = await pipeline(["red slash blue": "green => green:"]).run(request)
     #expect(void.trace.first { $0.name == "spokenInstructions" }?.note == "void")
+}
+
+// The prepass writes the quotes and breaks it is sure of; the pass reads the result.
+@Test func thePassRunsAfterThePrepass() async {
+    let seen = Seen()
+    _ = await pipeline([:], seen: seen).run(Request(transcript: "she said quote come back unquote, new line, then left", selection: nil, context: ScreenSnapshot()))
+    let said = await seen.said
+    #expect(said.count == 1 && said[0].contains("“come back”") && said[0].contains("\n"))
 }
 
 @Test func verbatimSkipsThePass() async {
