@@ -64,15 +64,15 @@ private func pipeline(_ replies: [String: String], reply: String? = nil, seen: S
 @Test func dictationIsReadAsWritten() async {
     let said = "use docs slash api for that"
     // The cleanup reply is checked against the text as written; a failed cleanup inserts it.
-    let r = await pipeline([said: "docs slash api => docs/api"], reply: "Use docs/api for that.").run(Request(transcript: said, context: ScreenSnapshot()))
+    let r = await pipeline([said: "docs slash api => docs/api"], reply: "Use docs/api for that.").run(Request(transcript: said, selection: nil, context: ScreenSnapshot()))
     #expect(r.outcome == .insert("Use docs/api for that.", label: "Dictated"))
     #expect(r.trace.first { $0.name == "spokenInstructions" }?.fired == true)
-    let raw = await pipeline([said: "docs slash api => docs/api"]).run(Request(transcript: said, context: ScreenSnapshot()))
+    let raw = await pipeline([said: "docs slash api => docs/api"]).run(Request(transcript: said, selection: nil, context: ScreenSnapshot()))
     #expect(raw.outcome == .insert("use docs/api for that", label: "Dictated (raw)"))
 }
 
 @Test func aFailedOrVoidPassLeavesTheTextAsSaid() async {
-    let request = Request(transcript: "red slash blue", context: ScreenSnapshot())
+    let request = Request(transcript: "red slash blue", selection: nil, context: ScreenSnapshot())
     var p = pipeline([:])
     p.instructionComplete = { _, _, _, _ in throw URLError(.timedOut) }
     let failed = await p.run(request)
@@ -84,7 +84,7 @@ private func pipeline(_ replies: [String: String], reply: String? = nil, seen: S
 
 @Test func verbatimSkipsThePass() async {
     let seen = Seen()
-    var r = Request(transcript: "red slash blue", context: ScreenSnapshot())
+    var r = Request(transcript: "red slash blue", selection: nil, context: ScreenSnapshot())
     r.cleanup = .verbatim
     _ = await pipeline(["red slash blue": "red slash blue => red/blue"], seen: seen).run(r)
     #expect(await seen.said.isEmpty)
