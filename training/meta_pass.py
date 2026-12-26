@@ -4,16 +4,22 @@ and leave ordinary sentences alone? Base Gemma, no adapter, greedy. Cases are in
 rewrite: the reply is the whole text. edits: the reply is "as heard => as written" lines or NONE; an edit whose left side
 isn't in the text exactly once voids the reply (text left as heard), so the model can't reword anything it doesn't name.
 Prints, per kind, cases right, plain sentences changed, and ms per call with the prompt's shared head cached."""
-import argparse, json, re, time
+import argparse, json, re, sys, time
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from meta_data import PROMPT, applied as trained_edits
 
 ap = argparse.ArgumentParser()
 ap.add_argument("model", choices=["e2b", "e4b"])
 ap.add_argument("--form", choices=["rewrite", "edits"], default="edits")
 ap.add_argument("--set", default="dev")
 ap.add_argument("--show", action="store_true", help="print the misses (invented text)")
+ap.add_argument("--adapter", help="a meta_data.py adapter: its own prompt, no examples, edits form")
+ap.add_argument("--cases", default=str(Path(__file__).parent / "meta_cases.jsonl"))
 a = ap.parse_args()
+if a.adapter: a.form = "edits"
 
 TASK = """\
 Someone is dictating. Nearly always, what they say is the text itself and nothing changes. Sometimes a few words are \
@@ -64,6 +70,7 @@ else:
 
 
 def chat(said):
+    if a.adapter: return [{"role": "system", "content": PROMPT}, {"role": "user", "content": said}]
     m = []
     for i, (s, e, r) in enumerate(SHOTS):
         m += [{"role": "user", "content": (TASK + "\n" + HOW + "\n\n" if i == 0 else "") + s}, {"role": "assistant", "content": e if a.form == "edits" else r}]
@@ -73,6 +80,9 @@ def chat(said):
 def applied(said, reply):
     """(text, how): the edits put in, or the text as heard when any edit doesn't fit it."""
     if a.form == "rewrite": return reply.strip(), "ok"
+    if a.adapter:
+        out = trained_edits(said, reply.strip())
+        return (said, "void") if out is None else (out, "none" if out == said else "ok")
     if reply.strip().upper().rstrip(".") == "NONE": return said, "none"
     out = said
     for line in reply.strip().splitlines():
@@ -94,21 +104,24 @@ def same(got, wants, caps):
 
 
 if __name__ == "__main__":
-    import sys
-    sys.path.insert(0, str(Path(__file__).parent))
     import mlx.core as mx
     from decider_features import copy_cache, load, prefill
     from mlx_lm import generate
     from mlx_lm.tokenizer_utils import TokenizerWrapper
     model, tok = load(a.model)
+    if a.adapter:
+        from decider_request import MODELS
+        from mlx_lm.tuner.utils import load_adapters
+        from mlx_lm.utils import load_model
+        model = load_adapters(load_model(MODELS[a.model])[0], a.adapter).language_model
     enc = lambda s: tok.encode(tok.apply_chat_template(chat(s), add_generation_prompt=True, tokenize=False, enable_thinking=False), add_special_tokens=False)
     x, y = enc("alpha one"), enc("zulu two")
     head = x[:next(i for i, (u, v) in enumerate(zip(x, y)) if u != v)]
     cache = prefill(model, head)
     ends = {tok.convert_tokens_to_ids(t) for t in ("<turn|>", "<end_of_turn>", tok.eos_token)} - {None, tok.unk_token_id}
     gen = TokenizerWrapper(tok, eos_token_ids=ends)
-    rows = [json.loads(l) for l in (Path(__file__).parent / "meta_cases.jsonl").read_text().splitlines()]
-    rows = [r for r in rows if a.set in ("all", r["set"])]
+    rows = [json.loads(l) for l in Path(a.cases).read_text().splitlines()]
+    rows = [r for r in rows if a.set in ("all", r["set"]) or a.cases.endswith("heldout.jsonl")]
     right, total, ms, void = defaultdict(int), defaultdict(int), [], 0
     generate(model, gen, enc("warm up"), max_tokens=4)
     for r in rows:
