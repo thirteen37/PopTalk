@@ -84,7 +84,7 @@ def history(adapter, days=30):
 
 def delay(adapter):
     run = runner(adapter)
-    rows = [json.loads(l)["said"] for l in Path("training/meta_heldout.jsonl").read_text().splitlines() if '"kind": "plain"' in l]
+    rows = [json.loads(l)["said"] for l in Path("training/meta_dev.jsonl").read_text().splitlines() if '"kind": "plain"' in l]
     words = " ".join(rows).split()
     for n in (15, 30, 60):
         got = [run(" ".join(words[i:i + n])) for i in range(0, min(len(words) - n, 30 * n), n)]
