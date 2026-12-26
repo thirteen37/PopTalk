@@ -899,6 +899,9 @@ case let id?: id
 let formatAdapter = opt("--format-adapter") ?? (opt("--format-model") == nil ? ModelSettings.formatFineTune : nil)
 /// The format call: `formatAdapter` swapped in on the cleanup model; else the LoRA-off base call.
 let formatCall = formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete
+/// The spoken-instruction pass, as the app runs it: --instructions off skips it, --instructions DIR runs another adapter.
+let instructionCall: Pipeline.Complete? = opt("--instructions") == "off" ? nil
+    : MLXProvider.instructionComplete(adapter: opt("--instructions") ?? ModelSettings.instructionFineTune)
 if formatModel != nil, opt("--format-adapter") != nil { fail("--format-model and --format-adapter don't go together") }
 if let path = opt("--format-cases") {
     struct Run: Encodable {
@@ -1140,6 +1143,7 @@ if let i = args.firstIndex(of: "--replay") {
                              cleanupTimeout: opt("--cleanup-timeout").flatMap(Double.init) ?? 4, features: features)
             if fidelity != "off" { p.fidelityScore = MLXProvider.yesNoScore }
             if formatOn { (p.formatComplete, p.formatModel) = (formatCall, formatModel) }
+            p.instructionComplete = instructionCall
             // Redacted as `ScreenContext.capture` does (#178); older history predates it.
             let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()
             // #139: the hold's prefill, as the app runs it once capture is done; untimed, like the hold itself.
@@ -1251,6 +1255,7 @@ features.guardsOff = guardsOff
 if !guardsOff.isEmpty { meta["guards"] = guardsOff.sorted().map { "-" + $0 }.joined(separator: ",") }
 let levels = args.contains("--levels")
 if levels { meta["levels"] = "on" }
+meta["instructions"] = opt("--instructions") ?? "on"
 let formatOn = opt("--format") == "on"
 if formatOn { meta["format"] = "on"; meta["formatModel"] = formatModel; meta["formatAdapter"] = formatAdapter }
 meta["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
@@ -1313,6 +1318,7 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
                      cleanupModel: cleanupModel, editModel: editModel, features: features)
     if provider == "mlx" { p.termScore = MLXProvider.termScore }
     if provider == "mlx", formatOn { (p.formatComplete, p.formatModel) = (formatCall, formatModel) }
+    if provider == "mlx" { p.instructionComplete = instructionCall }
     if levels { p.levels = true }
     return p
 }
