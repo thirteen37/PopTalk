@@ -16,23 +16,46 @@ ap.add_argument("--show", action="store_true", help="print the misses (invented 
 a = ap.parse_args()
 
 TASK = """\
-Someone is dictating. Most of what they say is the text itself. Sometimes they say something ABOUT the text instead: \
-the name of a punctuation mark or symbol they want written, how to write or spell a word, a line break, or a correction \
-of what they just said. Decide from the meaning of the sentence. A word such as "colon", "slash", "dash", "period" or \
-"star" that belongs to the sentence itself is text. Requests addressed to other people ("make the soup less salty", \
-"delete the old photos") are text too. Never fix grammar, casing or wording."""
+Someone is dictating. Nearly always, what they say is the text itself and nothing changes. Sometimes a few words are \
+ABOUT the text instead: the name of a punctuation mark or symbol they want written there, how to write or spell a word, \
+a line break, or a correction of what they just said. Those words are replaced by what they ask for.
+Test: read the sentence with the words kept. If it makes sense as an ordinary sentence ("slash" as a verb or a cut, \
+"colon" as a body part, "period" as a time, "dash" as a bit, a mark being talked about), it is text: keep it. Requests \
+to other people are text. Never fix grammar, casing, spelling or wording, and never add commas, turn number words into digits unasked, or drop words."""
 SHOTS = [
-    ("shopping list colon eggs and rice", "shopping list colon eggs => shopping list: eggs", "shopping list: eggs and rice"),
-    ("he works as a cook slash driver", "cook slash driver => cook/driver", "he works as a cook/driver"),
-    ("stores slash prices after new year", "NONE", "stores slash prices after new year"),
+    ("the ferry was full so they took the bridge", "NONE", "the ferry was full so they took the bridge"),
+    ("shopping list colon eggs and rice", "list colon eggs => list: eggs", "shopping list: eggs and rice"),
     ("the scan showed a healthy colon", "NONE", "the scan showed a healthy colon"),
-    ("look at http colon slash slash fernhill dot net slash map", "http colon slash slash fernhill dot net slash map => http://fernhill.net/map", "look at http://fernhill.net/map"),
+    ("he works as a cook slash driver", "cook slash driver => cook/driver", "he works as a cook/driver"),
+    ("the council wants to slash the budget again", "NONE", "the council wants to slash the budget again"),
+    ("guests bring colon towels soap and a torch", "bring colon towels => bring: towels", "guests bring: towels soap and a torch"),
+    ("Look at http colon slash slash fernhill dot net slash map.", "http colon slash slash fernhill dot net slash map => http://fernhill.net/map", "Look at http://fernhill.net/map."),
+    ("airlines slash fares when seats are empty", "NONE", "airlines slash fares when seats are empty"),
+    ("some farms slash water use by half", "NONE", "some farms slash water use by half"),
+    ("there was a long slash across the sail", "NONE", "there was a long slash across the sail"),
+    ("she shouted open quote come back close quote from the door", 'open quote come back close quote => "come back"', 'she shouted "come back" from the door'),
+    ("the sign needs a comma before the last word", "NONE", "the sign needs a comma before the last word"),
+    ("did the parcel arrive question mark call me", "arrive question mark call => arrive? call", "did the parcel arrive? call me"),
+    ("add a dash of vinegar and stir", "NONE", "add a dash of vinegar and stir"),
+    ("post it under hashtag garden", "hashtag garden => #garden", "post it under #garden"),
+    ("it was a quiet period for the shop", "NONE", "it was a quiet period for the shop"),
+    ("smith ampersand sons", "smith ampersand sons => smith & sons", "smith & sons"),
+    ("colon surgery takes about three hours", "NONE", "colon surgery takes about three hours"),
+    ("the train leaves at six colon fifteen", "six colon fifteen => 6:15", "the train leaves at 6:15"),
+    ("Could you tell Marek to cut the grass before noon?", "NONE", "Could you tell Marek to cut the grass before noon?"),
     ("write to joan that's j o a n", "joan that's j o a n => joan", "write to joan"),
     ("the play is winter sun put that in quotes", 'winter sun put that in quotes => "winter sun"', 'the play is "winter sun"'),
     ("we meet on monday no sorry tuesday", "monday no sorry tuesday => tuesday", "we meet on tuesday"),
+    ("the class starts at nine scratch that it starts at ten", "the class starts at nine scratch that it starts at ten => it starts at ten", "it starts at ten"),
+    ("take the small bag actually the big bag", "small bag actually the big bag => big bag", "take the big bag"),
+    ("two dogs and seven cats live there", "NONE", "two dogs and seven cats live there"),
+    ("her name is katherine katherine with a k", "katherine katherine with a k => katherine", "her name is katherine"),
+    ("the shop opened a new line of shoes", "NONE", "the shop opened a new line of shoes"),
     ("see you soon new line lena", "soon new line lena => soon\\nlena", "see you soon\nlena"),
-    ("ask tom to replace the old lamp", "NONE", "ask tom to replace the old lamp"),
-    ("i walked to the market and bought some bread", "NONE", "i walked to the market and bought some bread"),
+    ("the label should say fragile in capital letters", "fragile in capital letters => FRAGILE", "the label should say FRAGILE"),
+    ("change the sheets and take the old lamp to the attic", "NONE", "change the sheets and take the old lamp to the attic"),
+    ("the room is four one nine in digits", "four one nine in digits => 419", "the room is 419"),
+    ("I walked to the market, bought some bread, and then came home because it started to rain.", "NONE", "I walked to the market, bought some bread, and then came home because it started to rain."),
 ]
 if a.form == "edits":
     HOW = 'Reply with one line per change, "words as heard => as written" (copy the words exactly; \\n is a line break), or NONE.'
@@ -101,4 +124,4 @@ if __name__ == "__main__":
         if a.show and not ok: print(f"  {r['id']} {r['kind']}: {r['said']!r} -> {got!r} (reply {reply.strip()!r})")
     ms.sort()
     print(f"{a.model} {a.form} {a.set}: " + ", ".join(f"{k} {right[k]}/{total[k]}" for k in total)
-          + f", void {void}, ms p50 {ms[len(ms)//2]:.0f} p90 {ms[len(ms)*9//10]:.0f}, head {len(head)} tok")
+          + f", void {void}, ms p50 {ms[len(ms)//2]:.0f} p90 {ms[len(ms)*9//10]:.0f}, head {len(head)} tok, peak {mx.get_peak_memory() / 1e9:.1f} GB")
