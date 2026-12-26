@@ -346,12 +346,21 @@ extension Pipeline {
         return (x, bareSpelling(heard) ?? writtenAs(heard, x: x) ?? heard)
     }
 
+    /// `isPlainWords`, or that but for one letter on its own ("vitamin C"): the offer shows Y, so the user can judge it.
+    /// More letters are a spelling that couldn't be read.
+    private static func isOfferable(_ y: String) -> Bool {
+        let words = y.split(separator: " ")
+        let rest = words.filter { !($0.count == 1 && $0.first!.isLetter) }
+        return isPlainWords(y) || words.count == rest.count + 1 && !rest.isEmpty && isPlainWords(rest.joined(separator: " "))
+    }
+
     /// A run this close may be offered: under `soundSpanMin`, since the user confirms it.
     static let nearestMin = 0.5, nearestSpelled = 0.4
     /// The offered run must lead every other spot by this much, sound and spelling added: a tie offers nothing.
     static let nearestMargin = 0.05
-    /// How much a run with more words than X must add over a shorter one at the same spot to be offered instead.
-    static let nearestExtra = 0.3
+    /// A run with more words than X must be spelled this close: it is X heard split ("ban sister" for "banister"), not
+    /// a word with its neighbour.
+    static let nearestSplit = 0.6
 
     /// For an edit whose word wasn't found: the run of 1–3 words of `selection` closest to X (or to Y, when X sounds
     /// like it; or to a spelled word said without an X), and the selection with it changed. Only ever offered, never
@@ -361,7 +370,7 @@ extension Pipeline {
     static func nearestChange(_ utterance: String, selection: String) -> NearestChange? {
         func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let said = spokenChange(utterance)
-        guard let (x, y) = said ?? spelledWord(utterance, selection: selection).map({ (x: $0, y: $0) }), isPlainWords(y) else { return nil }
+        guard let (x, y) = said ?? spelledWord(utterance, selection: selection).map({ (x: $0, y: $0) }), isOfferable(y) else { return nil }
         let (sx, sy) = (squash(x), squash(y))
         guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
         let targets = sx == sy || soundSimilarity(sx, sy) < soundSpanMin ? [(sx, x)] : [(sx, x), (sy, y)]
@@ -377,18 +386,12 @@ extension Pipeline {
                 if n > 1, let f = words.first, articles.contains(f), f != SpeechMetrics.words(heard).first { return nil }
                 guard 2 * Swift.min(s.count, t.count) >= Swift.max(s.count, t.count) else { return nil }
                 let (sound, spelling) = (soundSimilarity(s, t), spelled(s, t))
-                return sound >= nearestMin && spelling >= nearestSpelled ? sound + spelling : nil
+                return sound >= nearestMin && spelling >= (n > SpeechMetrics.words(heard).count ? nearestSplit : nearestSpelled) ? sound + spelling : nil
             }.max()
             return score.map { (range, text, $0) }
         } }
         // Ties at one spot: the shorter run.
-        guard let top = runs.max(by: { ($0.score, -$0.range.length) < ($1.score, -$1.range.length) }) else { return nil }
-        // A neighbour that adds a little to the score isn't part of the word: of the runs at that spot with no more words
-        // than X, one within `nearestExtra` goes first.
-        let count = { (s: String) in SpeechMetrics.words(s).count }
-        let best = count(top.text) <= count(x) ? top : runs.filter {
-            count($0.text) <= count(x) && NSIntersectionRange($0.range, top.range).length > 0 && top.score - $0.score <= nearestExtra
-        }.max { $0.score < $1.score } ?? top
+        guard let best = runs.max(by: { ($0.score, -$0.range.length) < ($1.score, -$1.range.length) }) else { return nil }
         let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
         guard runs.allSatisfy({ r in
             same.contains { NSIntersectionRange($0, r.range).length > 0 } || best.score - r.score >= nearestMargin

@@ -331,7 +331,7 @@ final class Overlay {
     }
 
     static func nearestHUD(_ msg: String, _ near: NearestChange, heard: String, seconds: TimeInterval) -> HUD {
-        var h = errorHUD(msg, heard: heard)
+        var h = errorHUD(msg + ".", heard: heard)
         h.main = "Change “\(near.from)” to “\(near.to)”?"
         (h.keys, h.timer) = ([(triggerCap, "tap to change it")], seconds)
         return h

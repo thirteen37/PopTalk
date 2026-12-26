@@ -279,11 +279,14 @@ func nothingCloseOffersNothing(_ said: String, _ selection: String) {
     #expect(Pipeline.nearestChange(said, selection: selection) == nil)
 }
 
-// The word before or after that makes the letters fit a little better isn't offered with it.
+// A run with more words than X is offered only when it is X heard split.
 @Test func theNearestWordComesWithoutItsNeighbour() {
     let near = Pipeline.nearestChange("change banister to railing", selection: "Paint the ban sister green.")
-    #expect(near?.from == "ban sister")  // split in two: far closer than either word
+    #expect(near?.from == "ban sister")
     #expect(Pipeline.nearestChange("change trams to buses", selection: "The train is late.")?.from == "train")
+    // One letter in Y is fine to offer, a spelling that can't be read isn't.
+    #expect(Pipeline.nearestChange("change tram to vitamin C", selection: "The train is late.")?.to == "vitamin C")
+    #expect(Pipeline.nearestChange("change tram to foo B A R", selection: "The train is late.") == nil)
 }
 
 @Test func aChangeThatWorksOffersNothing() async {
