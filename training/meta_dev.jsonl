@@ -3,6 +3,7 @@
 {"id": "h-fragment-00-08", "set": "held2", "kind": "fragment", "said": "Tomato, hyphen, basil.", "want": ["Tomato-basil."]}
 {"id": "h-fragment-00-09", "set": "held2", "kind": "fragment", "said": "status colon pending", "want": ["status: pending"]}
 {"id": "h-fragment-00-10", "set": "held2", "kind": "fragment", "said": "field trip in quotes", "want": ["\"field trip\""]}
+{"id": "h-fragment-00-11", "set": "held2", "kind": "fragment", "said": "Ribosome, comma.", "want": ["Ribosome,"]}
 {"id": "h-fragment-00-12", "set": "held2", "kind": "fragment", "said": "eight colon thirty", "want": ["8:30"]}
 {"id": "h-fragment-00-13", "set": "held2", "kind": "fragment", "said": "the colon of the frog", "want": ["the colon of the frog"]}
 {"id": "h-fragment-00-14", "set": "held2", "kind": "fragment", "said": "the slash pine seedlings", "want": ["the slash pine seedlings"]}
@@ -18,6 +19,7 @@
 {"id": "h-how-00-00", "set": "held2", "kind": "how", "said": "Set the timeout in the config file to, in digits, thirty seconds.", "want": ["Set the timeout in the config file to 30 seconds."]}
 {"id": "h-how-00-01", "set": "held2", "kind": "how", "said": "the shop opens at nine on weekdays new line ten on saturdays new line closed sundays", "want": ["the shop opens at nine on weekdays\nten on saturdays\nclosed sundays"]}
 {"id": "h-how-00-02", "set": "held2", "kind": "how", "said": "Hi Siobhan, new paragraph. Thanks for the review on the parser branch.", "want": ["Hi Siobhan,\n\nThanks for the review on the parser branch."]}
+{"id": "h-how-00-03", "set": "held2", "kind": "how", "said": "our guide is called rhiannon that's r h i a n n o n and she meets us at the gate", "want": ["our guide is called rhiannon and she meets us at the gate"]}
 {"id": "h-how-00-04", "set": "held2", "kind": "how", "said": "In the review I left a comment saying quote this function does too much end quote and suggested splitting it.", "want": ["In the review I left a comment saying \"this function does too much\" and suggested splitting it."]}
 {"id": "h-how-00-05", "set": "held2", "kind": "how", "said": "please bring a packed lunch open parenthesis no glass bottles close parenthesis and a raincoat", "want": ["please bring a packed lunch (no glass bottles) and a raincoat"]}
 {"id": "h-how-00-06", "set": "held2", "kind": "how", "said": "The flag is called dark mode, all one word, and it lives under the display section.", "want": ["The flag is called darkmode and it lives under the display section."]}
