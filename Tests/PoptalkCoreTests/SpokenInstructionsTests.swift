@@ -86,7 +86,7 @@ private func pipeline(_ replies: [String: String], reply: String? = nil, seen: S
 // The prepass writes the quotes and breaks it is sure of; the pass reads the result.
 @Test func thePassRunsAfterThePrepass() async {
     let seen = Seen()
-    _ = await pipeline([:], seen: seen).run(Request(transcript: "she said quote come back unquote, new line, then left", context: ScreenSnapshot()))
+    _ = await pipeline([:], seen: seen).run(Request(transcript: "she said quote come back unquote, new line, then left", selection: nil, context: ScreenSnapshot()))
     let said = await seen.said
     #expect(said.count == 1 && said[0].contains("“come back”") && said[0].contains("\n"))
 }
