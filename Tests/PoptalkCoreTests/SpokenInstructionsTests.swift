@@ -38,7 +38,7 @@ func repliesThatDoNotFitAreVoid(_ reply: String) {
     ("slash", "/", true), ("winter sun put that in quotes", "\"winter sun\"", true), ("fragile in capital letters", "FRAGILE", true),
     ("data base one word", "database", true), ("soon new line lena", "soon\nlena", true), ("soon comma lena", "soon, lena", true),
     ("k a t e", "kate", true),
-    ("the the", "the", false), ("“red”", "\"red\"", false), ("nine or ten", "ten", false), ("red blue", "red green", false), ("red blue", "blue: red", false),
+    ("the the", "the", false), ("data base", "database", false), ("red blue", "red-blue", false), ("“red”", "\"red\"", false), ("nine or ten", "ten", false), ("red blue", "red green", false), ("red blue", "blue: red", false),
 ])
 func onlyAnInstructionsFormPasses(_ x: String, _ y: String, _ want: Bool) {
     #expect(Pipeline.showsInstruction(x, y) == want)
