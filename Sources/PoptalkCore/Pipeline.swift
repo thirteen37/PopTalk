@@ -163,12 +163,6 @@ public struct Pipeline: Sendable {
         func mark(_ name: String, _ fired: Bool, seconds: Double? = nil, note: String? = nil) {
             trace.append(StageRecord(name, fired: fired, seconds: seconds, note: note))
         }
-        var r = r
-        if (r.selection ?? "").isEmpty {
-            let spelled = Self.spelledYou(r.transcript)
-            if spelled != r.transcript { mark("spelledYou", true) }
-            r.transcript = spelled
-        }
         let transcript = Self.stripHesitations(r.transcript)
         mark("stripHesitations", transcript != r.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
@@ -762,17 +756,6 @@ extension Pipeline {
             + #"|capitali[sz]e|uppercase|lowercase|bulleti[sz]e|format|turn|convert)\s+(?:this|that|it|these|those|them)\b"#
             + #"|^\s*(?:change|replace|swap)\s+(?!of\b)\S+(?:\s+\S+){0,3}\s*$"#,
         options: .caseInsensitive)
-
-    /// "you" where a recognizer wrote a texter's "u" ("u'll" too): Parakeet Ultra sometimes does. Dictations only: an
-    /// edit may name the letter. A "u" among spelled letters, after "a" or "letter", or joined to something ("u-shaped",
-    /// "u.s.") stays, as does a capital "U", which is the letter.
-    static func spelledYou(_ s: String) -> String {
-        textersU.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: "you")
-    }
-
-    private static let textersU = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}'’\-./@_#+&])"#
-        + #"(?<!(?<![\p{L}\p{N}'’])[A-HJ-Za-hj-z][ ,]{1,2})(?<!\bletter )u"#
-        + #"(?!['’](?!(?:ll|re|ve|d)\b))(?![\p{L}\p{N}\-/@_+&]|\.[\p{L}\p{N}]|[ ,]{1,2}[B-HJ-Zb-hj-z](?![\p{L}\p{N}'’]))"#)
 
     /// Drops pure hesitation sounds (um, uh, er, erm, hmm). Context-dependent fillers
     /// ("like", "basically", "you know") are left to the LLM, since they can be real words.

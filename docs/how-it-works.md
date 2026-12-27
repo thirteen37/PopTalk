@@ -373,7 +373,7 @@ A recording with no voice in it ends as an empty transcript does ("Nothing", wit
 
 A single model can be picked in Settings → Models.
 
-**How Best of picks.** Parakeet v2, v3 and Ultra run side by side on each dictation, boosted alike. The base E2B model (LoRA off) scores each distinct transcript as the cleanup prompt's transcript; one that beats v2's by more than 1 nat is cleaned up instead (`Pipeline.pickHypothesis`).
+**How Best of picks.** Parakeet v2, v3 and Ultra run side by side on each dictation, boosted alike. The base E2B model (LoRA off) scores each distinct transcript as the cleanup prompt's transcript; one that beats v2's by more than 1 nat is cleaned up instead (`Pipeline.pickHypothesis`). Before that, a "U" where another recognizer heard "you" in the same place (Ultra writes it now and then) becomes "you" (`HypPick.spellingYou`).
 
 - On history replayed from saved audio it removed about a quarter of the final-text word errors (155 to about 114).
 - It costs about 0.1 s at the median, 100 MB of memory and 600 MB of disk.

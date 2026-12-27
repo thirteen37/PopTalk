@@ -33,6 +33,26 @@ public enum HypPick {
         return [heard] + alternates.filter { let w = SpeechMetrics.words($0); return !w.isEmpty && seen.insert(w).inserted }
     }
 
+    /// `texts` with "you" where one has a texter's "U" (Parakeet Ultra) and another heard "you" in that place. A "U" no
+    /// other recognizer heard as "you" stays: it may be the letter.
+    public static func spellingYou(_ texts: [String]) -> [String] {
+        let tokens = texts.map { WordDiff.tokens($0) }, keys = tokens.map { $0.map { $0.key.lowercased() } }
+        return texts.indices.map { i in
+            guard keys[i].contains("u") else { return texts[i] }
+            var hits = Set<Int>()
+            for other in keys where other.contains("you") {
+                for (a, b) in SpeechMetrics.align(keys[i], other).pairs where keys[i][a] == "u" && other[b] == "you" { hits.insert(a) }
+            }
+            var out = texts[i]
+            for h in hits.sorted(by: >) {  // from the end, so earlier ranges stay valid
+                let t = tokens[i][h]
+                let word = texts[i][t.range].replacing(/[Uu]/, with: t.sentenceStart && t.key == "U" ? "You" : "you")
+                out.replaceSubrange(t.range, with: word)
+            }
+            return out
+        }
+    }
+
     /// The best-scored candidate's index; the default's (0) unless that one beats it by more than `margin`.
     public static func choose(_ scores: [Double], margin: Double = 0) -> Int {
         guard let first = scores.first, !first.isNaN else { return scores.firstIndex { !$0.isNaN } ?? 0 }
@@ -177,7 +197,7 @@ extension Pipeline {
     public func pickHypothesis(_ heard: String, alternates: [String], context: ScreenSnapshot, cleanup: CleanupLevel = .clean,
                                margin: Double = 0, score: HypScore) async -> HypPicked {
         // A "u" for "you" is a spelling, not another hearing: no candidate wins or loses by it.
-        let given = ([heard] + alternates).map(Self.spelledYou)
+        let given = HypPick.spellingYou([heard] + alternates)
         let texts = HypPick.candidates(given[0], alternates: Array(given.dropFirst()))
         var picked = HypPicked(text: given[0], candidates: 1 + alternates.count, distinct: texts.count)
         guard texts.count > 1 else { return picked }
