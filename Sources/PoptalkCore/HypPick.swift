@@ -176,8 +176,10 @@ extension Pipeline {
     /// call keeps `heard`.
     public func pickHypothesis(_ heard: String, alternates: [String], context: ScreenSnapshot, cleanup: CleanupLevel = .clean,
                                margin: Double = 0, score: HypScore) async -> HypPicked {
-        let texts = HypPick.candidates(heard, alternates: alternates)
-        var picked = HypPicked(text: heard, candidates: 1 + alternates.count, distinct: texts.count)
+        // A "u" for "you" is a spelling, not another hearing: no candidate wins or loses by it.
+        let given = ([heard] + alternates).map(Self.spelledYou)
+        let texts = HypPick.candidates(given[0], alternates: Array(given.dropFirst()))
+        var picked = HypPicked(text: given[0], candidates: 1 + alternates.count, distinct: texts.count)
         guard texts.count > 1 else { return picked }
         let words = texts.map { $0.split(whereSeparator: \.isWhitespace).count }.max()!
         let seen = Self.cleanupContext(context, words: words)
@@ -189,7 +191,7 @@ extension Pipeline {
         picked.seconds = Date().timeIntervalSince(start)
         guard let scores, scores.count == texts.count else { return picked }
         picked.text = texts[HypPick.choose(scores, margin: margin)]
-        picked.index = ([heard] + alternates).firstIndex(of: picked.text) ?? 0
+        picked.index = given.firstIndex(of: picked.text) ?? 0
         return picked
     }
 }

@@ -92,6 +92,11 @@ import Testing
         }
         #expect((same.text, same.index, same.candidates, same.distinct, same.changed) == ("Hello there.", 0, 2, 1, false))
         #expect(seen.chats.isEmpty)
+        // A texter's "u" is "you": no other hearing to score, and never the picked text.
+        let texter = await pipeline().pickHypothesis("are you in", alternates: ["are u in"], context: screen) { _, _ in [-9, -1] }
+        #expect(texter.text == "are you in" && texter.distinct == 1)
+        let other = await pipeline().pickHypothesis("are you in", alternates: ["are u inn"], context: screen) { _, _ in [-9, -1] }
+        #expect(other.text == "are you inn" && other.index == 1)
         let failed = await pipeline().pickHypothesis("one two", alternates: ["one too"], context: screen) { _, _ in throw LLMError(description: "x") }
         #expect((failed.text, failed.changed, failed.distinct) == ("one two", false, 2))
         let short = await pipeline().pickHypothesis("one two", alternates: ["one too"], context: screen) { _, _ in [1] }

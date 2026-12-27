@@ -77,6 +77,7 @@ Two steps shape the transcript before the guards see it. Both are in [Matching n
 
 | Step | Does | When |
 | --- | --- | --- |
+| `spelledYou` | Writes "you" for a texter's "u" from a recognizer ("u'll" too), also before the best-of pick. Not a capital "U", spelled letters or "the letter u". | Dictations |
 | `stripHesitations` | Drops um, uh, er, erm and hmm. An empty result inserts nothing. | Every path |
 | Casing fix (`recaseTerms`, #75, #71) | Gives words that match a saved, learned or screen term up to case its spelling | E2B fine-tunes, with "Fix screen-term casing before cleanup" on |
 | Sound-alike check (`soundAlikeTerms`) | Can write a term the model confirms | Experimental, off |
@@ -330,7 +331,7 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 | --- | --- |
 | Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
-| The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `spokenInstructions`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
+| The steps around them | `spelledYou`, `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `spokenInstructions`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
 | The edit rules | `literally`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeToMarks`, `changeBySound`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `bareReplace`, `insertDedupe`, `nearest` |
 | Records and tags | `commandCue`, `commandTags` |
 

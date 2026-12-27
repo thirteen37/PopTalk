@@ -192,3 +192,26 @@ func hesitationStripDropsLowercaseSounds(_ h: String) {
 @Test func hesitationStripClosesUpEllipsis() {
     #expect(Pipeline.stripHesitations("and then um…") == "and then…")
 }
+
+// Parakeet Ultra writes a texter's "u" for "you".
+@Test(arguments: [
+    ("are u coming tonight?", "are you coming tonight?"), ("I'll call u.", "I'll call you."), ("u'll love it, u know", "you'll love it, you know"),
+    ("I asked u a question", "I asked you a question"), ("Can I call u I wonder", "Can I call you I wonder"),
+])
+func textersUIsYou(_ said: String, _ want: String) { #expect(Pipeline.spelledYou(said) == want) }
+
+@Test(arguments: [
+    "Press U to undo.", "the letter u", "it's a u", "p u b", "a, e, i, o, u", "a u-shaped desk", "the u.s. team", "u/someone", "q u e u e", "guru", "u's",
+])
+func theLetterUStays(_ said: String) { #expect(Pipeline.spelledYou(said) == said) }
+
+@Test func dictationSpellsYouAndEditsKeepTheLetter() async {
+    #expect(await dictate("Are you coming tonight?", transcript: "are u coming tonight", context: ScreenSnapshot())
+        == .insert("Are you coming tonight?", label: "Dictated"))
+    let p = Pipeline(complete: { _, _, _, _ in throw LLMError(description: "down") },
+                     vocabulary: VocabularyStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                     cleanupModel: "s", editModel: "b")
+    #expect(await p.run(Request(transcript: "are u coming tonight", selection: nil, context: ScreenSnapshot())).outcome
+        == .insert("are you coming tonight", label: "Dictated (raw)"))
+    #expect(await p.run(Request(transcript: "literally u", selection: "you", context: ScreenSnapshot())).outcome == .replaceSelection("u", label: "Replaced"))
+}
