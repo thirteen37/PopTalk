@@ -61,6 +61,12 @@ public struct PipelineResult: Equatable, Sendable {
     public var fidelitySeconds: Double?
     /// The format step (#170) for a dictation with a style other than None; nil otherwise.
     public var format: FormatRun?
+    /// The format step took the final period off (Chat), so a sentence dictated right after puts it back
+    /// (`LastInsert.period`).
+    public var droppedPeriod = false
+    /// The inserted text as it reads after such a period: a sentence of its own, without `fitToCursor`'s leading space
+    /// or lowercase start. Set with every cleaned or raw dictation.
+    public var asSentence: String?
     /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
     public var nearest: NearestChange?
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
@@ -212,7 +218,8 @@ public struct Pipeline: Sendable {
             // #206: the lexicon terms near something said; none when there's no lexicon, so no trace either.
             let picks = Self.lexiconPicks(transcript, lexicon: lexicon, saved: saved)
             if !lexicon.isEmpty { mark("lexicon", !picks.isEmpty, note: "\(picks.count)") }
-            func fit(_ s: String) -> String {
+            var asSentence: String?, droppedPeriod = false
+            func fit(_ s: String, unformatted: String) -> String {
                 var s = s
                 if let c = r.conventions, !c.isEmpty {  // #199: last on the text, before it's fit to the cursor
                     let (text, n) = Self.applyConventions(s, c, keep: terms)
@@ -221,6 +228,8 @@ public struct Pipeline: Sendable {
                 }
                 let out = Self.fitToCursor(s, r.context, transcript: r.transcript)
                 mark("fitToCursor", out != s)
+                asSentence = Self.startingSentence(s, as: unformatted) + (out.hasSuffix(" ") && !s.hasSuffix(" ") ? " " : "")
+                droppedPeriod = r.format != nil && Self.dropsPeriod(unformatted, s)
                 return out
             }
             // Near misses count screen terms either way: the model still sees the screen.
@@ -246,13 +255,14 @@ public struct Pipeline: Sendable {
                 res.lexicon = picks
                 (res.skipGateStop, res.skipGateSeconds) = (gate?.stop, gate?.seconds)
                 res.format = format
+                if case .insert = outcome { (res.asSentence, res.droppedPeriod) = (asSentence, droppedPeriod) }
                 return res
             }
             if verbatim { mark("verbatim", true) }
             if let gate { mark("skipGate", gate.stop == nil, seconds: gate.seconds, note: gate.stop) }
             if verbatim || gate.map({ $0.stop == nil }) == true {
                 let (text, run) = await layout(transcript, model: false)
-                return result(.insert(fit(text), label: "Dictated"), skippedLLM: true, format: run)
+                return result(.insert(fit(text, unformatted: transcript), label: "Dictated"), skippedLLM: true, format: run)
             }
             // Base covers cold starts; 20 ms per word covers long dictations.
             let words = transcript.split(whereSeparator: \.isWhitespace).count
@@ -273,13 +283,13 @@ public struct Pipeline: Sendable {
             catch is ModelLoading {
                 mark("cleanup", false, note: "loading")
                 let (text, run) = await layout(transcript, model: false)
-                return result(.insert(fit(text), label: "Dictated (raw) · model loading"), degraded: true, format: run)
+                return result(.insert(fit(text, unformatted: transcript), label: "Dictated (raw) · model loading"), degraded: true, format: run)
             }
             catch { reply = nil }
             mark("cleanup", reply != nil, seconds: Date().timeIntervalSince(called), note: reply == nil ? "failed" : nil)
             guard let reply else {
                 let (text, run) = await layout(transcript, model: false)
-                return result(.insert(fit(text), label: "Dictated (raw)"), format: run)
+                return result(.insert(fit(text, unformatted: transcript), label: "Dictated (raw)"), format: run)
             }
             // What the model saw (#143): a short dictation's prompt has no screen text.
             let seen = Self.cleanupContext(r.context, words: words)
@@ -307,8 +317,9 @@ public struct Pipeline: Sendable {
                 if rejectedBy == nil, features.fidelityProbe, let score, score < Self.fidelityProbeThreshold(cleanupModel) { rejectedBy = "fidelityProbe" }
                 mark("fidelityProbe", rejectedBy == "fidelityProbe", seconds: fidelity?.seconds, note: score == nil ? "failed" : nil)
             }
-            let (text, run) = await layout(rejectedBy == nil ? cleaned : transcript, model: rejectedBy == nil)
-            var res = result(.insert(fit(text), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
+            let used = rejectedBy == nil ? cleaned : transcript
+            let (text, run) = await layout(used, model: rejectedBy == nil)
+            var res = result(.insert(fit(text, unformatted: used), label: rejectedBy == nil ? "Dictated" : "Dictated (raw)"), format: run)
             res.rejectedBy = rejectedBy
             res.repaired = repaired
             (res.fidelityScore, res.fidelitySeconds) = (fidelity?.score, fidelity?.seconds)

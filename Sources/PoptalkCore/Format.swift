@@ -151,6 +151,19 @@ extension Pipeline {
         return String(out[..<body.startIndex]) + lowercasingFirstWord(body, unlessNamedIn: "")
     }
 
+    /// Whether formatting took the final "." off `before` ("p.m." too; not "..."), leaving no other mark in its place.
+    static func dropsPeriod(_ before: String, _ after: String) -> Bool {
+        let (a, b) = (before.trimmingCharacters(in: .whitespacesAndNewlines), after.trimmingCharacters(in: .whitespacesAndNewlines))
+        return a.hasSuffix(".") && !a.hasSuffix("..") && b.last.map { !".,;:!?…".contains($0) } == true
+    }
+
+    /// `s`, formatted from `unformatted`, as a sentence of its own: a first letter the style lowercased is a capital
+    /// again. One that was lowercase before too ("iPhone") stays.
+    static func startingSentence(_ s: String, as unformatted: String) -> String {
+        guard s.first?.isLowercase == true, unformatted.first(where: { !$0.isWhitespace })?.isUppercase == true else { return s }
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+
     /// The word check (#170, design §5.3): `output` has `input`'s words (letters and digits, lowercased, list markers
     /// at line starts left out, and spellings of one number, date or time as one: `canonical`) in the same order, every line break `input` has at the same word (a paragraph break
     /// stays one), and every list item `input` has. One exception: an "and" or "or" joining the last item of an

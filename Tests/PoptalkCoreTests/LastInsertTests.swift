@@ -42,3 +42,43 @@ private let t0 = Date(timeIntervalSince1970: 1000)
     #expect(last.unlearned(by: "I Install Quillmate on Yarrowly today.").isEmpty)  // kept: nothing forgotten
     #expect(LastInsert(target: "notes", text: "I Install it.").unlearned(by: "I installed it.").isEmpty)  // wrote nothing
 }
+
+// Chat drops the final period: a sentence dictated right after the insert puts it back.
+private func chat(_ text: String) -> LastInsert<String> {
+    var last = LastInsert(target: "slack", text: text, at: t0)
+    (last.droppedPeriod, last.keyDowns) = (true, 7)
+    return last
+}
+
+private func at(_ text: String, _ cursor: Int? = nil) -> ScreenSnapshot {
+    ScreenSnapshot(text: text, cursorOffset: cursor ?? text.utf16.count, fieldLength: text.utf16.count)
+}
+
+@Test func periodBeforeTheNextSentence() {
+    let last = chat("running late")
+    // The cursor right after the insert, however long ago; or unknown, soon and with no key pressed.
+    #expect(last.period(before: "See you at noon", into: "slack", context: at("running late"), keyDowns: 9, now: t0 + 600) == ". ")
+    #expect(last.period(before: "See you", into: "slack", context: at("ok. running late tonight", 16), keyDowns: 7, now: t0) == ". ")
+    #expect(last.period(before: "See you at noon", into: "slack", context: ScreenSnapshot(), keyDowns: 7, now: t0 + 5) == ". ")
+    #expect(last.period(before: "\nSee you", into: "slack", context: ScreenSnapshot(), keyDowns: 7, now: t0 + 5) == ".")
+}
+
+@Test func noPeriodUnlessTheSentenceFollowsTheInsert() {
+    let last = chat("running late"), empty = ScreenSnapshot()
+    // Sent (the field is empty), typed on, or the cursor elsewhere.
+    #expect(last.period(before: "See you", into: "slack", context: at(""), keyDowns: 7, now: t0 + 5) == "")
+    #expect(last.period(before: "See you", into: "slack", context: at("running late, but"), keyDowns: 7, now: t0 + 5) == "")
+    #expect(last.period(before: "See you", into: "slack", context: at("running late", 7), keyDowns: 7, now: t0 + 5) == "")
+    // No cursor to check: a key pressed since (a send, typing) or too long ago.
+    #expect(last.period(before: "See you", into: "slack", context: empty, keyDowns: 8, now: t0 + 5) == "")
+    #expect(last.period(before: "See you", into: "slack", context: empty, keyDowns: 7, now: t0 + 60) == "")
+    #expect(last.period(before: "See you", into: "mail", context: empty, keyDowns: 7, now: t0 + 5) == "")
+    #expect(last.period(before: "", into: "slack", context: empty, keyDowns: 7, now: t0 + 5) == "")
+    #expect(last.period(before: "? Really", into: "slack", context: empty, keyDowns: 7, now: t0 + 5) == "")
+    var kept = last
+    kept.droppedPeriod = false  // the cleanup gave it none, or the style kept it
+    #expect(kept.period(before: "See you", into: "slack", context: empty, keyDowns: 7, now: t0 + 5) == "")
+    var deleted = last
+    deleted.deletedAt = t0 + 3
+    #expect(deleted.period(before: "See you", into: "slack", context: empty, keyDowns: 7, now: t0 + 5) == "")
+}
