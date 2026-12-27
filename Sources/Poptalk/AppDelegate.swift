@@ -575,9 +575,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let check = f.passed.map { $0 ? "pass" : "fail" } ?? (f.failed ? "error" : "none")
             Timing.log.info("format \(f.style.rawValue, privacy: .public) \(Int((f.seconds ?? 0) * 1000)) ms, check \(check, privacy: .public)")
         }
+        // Chat drops a message's final period: a sentence dictated right after it puts the period back and starts with a
+        // capital, in place of the fit to the cursor.
+        var period = ""
+        if cleanup == nil, editing == nil, case .insert(_, let label) = result.outcome, let sentence = result.asSentence,
+           let field = TextIO.focusedElement(), let last = lastInsert {
+            period = last.period(before: sentence, into: field, context: request.context, keyDowns: hotkey.keyDowns)
+            if !period.isEmpty { result.outcome = .insert(sentence, label: label) }
+        }
         let shown = if let cleanup { await replaceRaw(cleanup, with: result, id: id) }
             else if let editing { await editInsert(editing, with: result, transcript: request.transcript, id: id) } else {
-            await apply(result, cursorKnown: request.context.cursorOffset != nil, id: id,
+            await apply(result, period: period, cursorKnown: request.context.cursorOffset != nil && !request.context.cursorUnsure, id: id,
                         raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources), candidates: candidates)
         }
         Timing.mark("release: applied", since: t0)
@@ -640,8 +648,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func replaceRaw(_ raw: RawInsert, with result: PipelineResult, id: UUID) async -> String {
         let failed = "Couldn't clean up"
         let (terminal, axUndo) = (terminalStamp(after: lastInsert?.terminal?.after ?? 0), axUndoStamp())
-        guard !result.degraded, case .insert(let s, _) = result.outcome, let last = lastInsert,
-              await replaceLast(last, with: raw.prefix + s, raw: true)
+        guard !result.degraded, case .insert(var s, _) = result.outcome, let last = lastInsert else { overlay.showError(failed); return failed }
+        // The raw text followed a period put back (`LastInsert.period`): so does the cleaned one.
+        if raw.prefix.hasPrefix("."), let sentence = result.asSentence { s = sentence }
+        guard await replaceLast(last, with: raw.prefix + s, raw: true)
         else { overlay.showError(failed); return failed }
         let field = TextIO.focusedElement() ?? last.target
         var now = LastInsert(target: field, text: s, requestID: id,
@@ -687,6 +697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var now = LastInsert(target: field, text: text, requestID: id, prefix: last.prefix,
                              terminal: terminal, axUndo: axUndo)
         now.written = last.written  // for a further edit
+        (now.droppedPeriod, now.keyDowns) = (last.droppedPeriod && Pipeline.dropsPeriod(".", text), hotkey.keyDowns)
         if terminal == nil { now.fieldValue = TextIO.value(of: field) }
         lastInsert = now
         remember(text)
@@ -869,6 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var back = LastInsert(target: field, text: r.text, requestID: r.requestID, prefix: r.prefix,
                                   terminal: terminal, axUndo: axUndo, rawTranscript: r.rawTranscript)
             back.written = r.written
+            (back.droppedPeriod, back.keyDowns) = (r.droppedPeriod, hotkey.keyDowns)
             if terminal == nil {
                 // ⌘Z isn't waited on like a paste: give the app up to 300 ms to show the pre-edit text.
                 var value = TextIO.value(of: field), waits = 0
@@ -1144,7 +1156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Applies the outcome and returns the label shown, for history.
     /// `raw`: kept on `lastInsert` for a later cleanup when the result was a raw insert while the model loaded.
-    private func apply(_ result: PipelineResult, cursorKnown: Bool, id: UUID, raw: RawInsert,
+    /// `period`: `LastInsert.period`, pasted before the text in place of a space.
+    private func apply(_ result: PipelineResult, period: String = "", cursorKnown: Bool, id: UUID, raw: RawInsert,
                        candidates: [HypCandidate] = []) async -> String {
         let text: String
         // An edit of the selection: an error quotes the instruction and says how to retry (#184).
@@ -1204,7 +1217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             label = switch result.outcome { case .replaceSelection(_, let l), .insert(_, let l): l; default: "Inserted" }
         case .insert(let s, let l):
             // With a known cursor the pipeline already spaced it.
-            space = cursorKnown ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
+            // An unsure one (Beeper) may be in a new message: spaced only with no key pressed since the last insert.
+            let moved = raw.request.context.cursorUnsure && lastInsert?.keyDowns != hotkey.keyDowns
+            space = !period.isEmpty ? period : cursorKnown || moved ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
             pasted = await TextIO.insert(space + s)
             label = pasted ? l : "No text field found — copied to clipboard"
         case .replaceSelection(let s, let l): await TextIO.replaceSelection(s); label = l
@@ -1223,6 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var last = LastInsert(target: $0, text: lastText, requestID: id, reprocess: reprocess,
                                   prefix: space, terminal: terminal, axUndo: axUndo, rawTranscript: raw.rawTranscript)
             last.written = wrote
+            (last.droppedPeriod, last.keyDowns) = (result.droppedPeriod, hotkey.keyDowns)
             // After the paste: the text a tap-then-hold edit (#110) must find unchanged.
             if terminal == nil, !ScreenContext.isSensitive() { last.fieldValue = TextIO.value(of: $0) }
             return last

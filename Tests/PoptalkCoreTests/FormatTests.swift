@@ -291,6 +291,30 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
     #expect(r.format == nil && seen.format.isEmpty && seen.cleanup == 1)
 }
 
+@Test func chatKeepsWhatASentenceAfterADroppedPeriodNeeds() async {
+    var r = await pipeline(cleanup: "Running late.").run(dictate("running late", .chat))
+    #expect(r.outcome == .insert("running late", label: "Dictated"))
+    #expect(r.droppedPeriod && r.asSentence == "Running late")
+    // Mid-field, the fit lowercases it and adds a space: neither after a period.
+    var next = dictate("see you at noon", .chat)
+    next.context = ScreenSnapshot(text: "running late", cursorOffset: 12, fieldLength: 12)
+    r = await pipeline(cleanup: "See you at noon.").run(next)
+    #expect(r.outcome == .insert(" see you at noon", label: "Dictated"))
+    #expect(r.droppedPeriod && r.asSentence == "See you at noon")
+    r = await pipeline(cleanup: "Are you coming?").run(dictate("are you coming", .chat))
+    #expect(!r.droppedPeriod && r.asSentence == "Are you coming?")
+    r = await pipeline(cleanup: "Running late.").run(dictate("running late", .plain))
+    #expect(!r.droppedPeriod)
+}
+
+@Test func droppedPeriodsAndSentenceStarts() {
+    #expect(Pipeline.dropsPeriod("See you at 7 p.m.", "see you at 7 p.m"))
+    #expect(!Pipeline.dropsPeriod("Okay, wait...", "okay, wait...") && !Pipeline.dropsPeriod("Done.", "done!"))
+    #expect(!Pipeline.dropsPeriod("Done.", "done.") && !Pipeline.dropsPeriod("Done", "done"))
+    #expect(Pipeline.startingSentence("got it", as: "Got it.") == "Got it")
+    #expect(Pipeline.startingSentence("iPhone is dead", as: "iPhone is dead.") == "iPhone is dead")
+}
+
 @Test func emailFormatsACleanupReplyWithTheModel() async {
     let seen = Seen()
     let r = await pipeline(cleanup: longEmail, format: formattedEmail, seen: seen).run(dictate(longEmail.lowercased(), .email))

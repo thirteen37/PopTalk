@@ -373,7 +373,7 @@ A recording with no voice in it ends as an empty transcript does ("Nothing", wit
 
 A single model can be picked in Settings → Models.
 
-**How Best of picks.** Parakeet v2, v3 and Ultra run side by side on each dictation, boosted alike. The base E2B model (LoRA off) scores each distinct transcript as the cleanup prompt's transcript; one that beats v2's by more than 1 nat is cleaned up instead (`Pipeline.pickHypothesis`).
+**How Best of picks.** Parakeet v2, v3 and Ultra run side by side on each dictation, boosted alike. The base E2B model (LoRA off) scores each distinct transcript as the cleanup prompt's transcript; one that beats v2's by more than 1 nat is cleaned up instead (`Pipeline.pickHypothesis`). Before that, a "U" where another recognizer heard "you" in the same place (Ultra writes it now and then) becomes "you" (`HypPick.spellingYou`).
 
 - On history replayed from saved audio it removed about a quarter of the final-text word errors (155 to about 114).
 - It costs about 0.1 s at the median, 100 MB of memory and 600 MB of disk.
@@ -480,6 +480,7 @@ The format model is picked in Settings → Advanced → Format model:
 
 - Shipped Email and Prompt call it for dictations over 25 words; shorter ones have nothing to lay out.
 - Shipped Chat never does. Its code rules lowercase the first word (not "I", a name, an acronym or a vocabulary or screen term) and drop one final period.
+- A dictation right after one whose final period was dropped puts it back, and starts with a capital: "running late", then "see you at noon", gives "running late. See you at noon" (`LastInsert.period`). The cursor must be right after the first one; in an app that doesn't tell PopTalk the cursor, or tells it wrong (Beeper, always at the start), the second must start within 20 s with no key pressed in between.
 - An edited or added style calls the model on every dictation, since its prompt may change a number or a capital in one line. An edited Chat then follows its prompt, and its code rules are the fallback.
 - A raw fallback, a Verbatim dictation and a skipped cleanup get no format call: Chat's code rules, or nothing.
 

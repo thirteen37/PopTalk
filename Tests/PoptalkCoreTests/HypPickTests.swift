@@ -13,6 +13,20 @@ import Testing
         #expect(HypPick.candidates("one", alternates: ["two", "Two.", "three"]) == ["one", "two", "three"])
     }
 
+    // Parakeet Ultra's "U" is "you" where another recognizer heard "you"; elsewhere it may be the letter.
+    @Test func aTextersUIsYouWhereAnotherHeardYou() {
+        #expect(HypPick.spellingYou(["You coming tonight?", "you coming tonight", "U coming tonight?"])
+                == ["You coming tonight?", "you coming tonight", "You coming tonight?"])
+        #expect(HypPick.spellingYou(["I'll call you, OK? You know", "I will call u, OK? U know"])[1] == "I will call you, OK? You know")
+        #expect(HypPick.spellingYou(["can U help", "can you help"])[0] == "can you help")
+        // Not heard as "you" in that place: the letter.
+        #expect(HypPick.spellingYou(["Press U to undo.", "Press you to undo."])[0] == "Press you to undo.")
+        for texts in [["Press U to undo.", "Press Q to undo."], ["Did you press U", "Did you press it"],
+                      ["open the C P U tab", "open the CP U tab", "open the CP you tab"], ["U"], []] {
+            #expect(HypPick.spellingYou(texts) == texts)
+        }
+    }
+
     // The outcome overlay's lines: recognizers with the same words share one, and the picked one's is marked.
     @Test func candidateGroupsShareALineForTheSameWords() {
         func c(_ model: String, _ text: String, _ picked: Bool = false) -> HypCandidate {
@@ -92,6 +106,11 @@ import Testing
         }
         #expect((same.text, same.index, same.candidates, same.distinct, same.changed) == ("Hello there.", 0, 2, 1, false))
         #expect(seen.chats.isEmpty)
+        // A texter's "u" is "you": no other hearing to score, and never the picked text.
+        let texter = await pipeline().pickHypothesis("are you in", alternates: ["are U in"], context: screen) { _, _ in [-9, -1] }
+        #expect(texter.text == "are you in" && texter.distinct == 1)
+        let other = await pipeline().pickHypothesis("are you in", alternates: ["are u inn"], context: screen) { _, _ in [-9, -1] }
+        #expect(other.text == "are you inn" && other.index == 1)
         let failed = await pipeline().pickHypothesis("one two", alternates: ["one too"], context: screen) { _, _ in throw LLMError(description: "x") }
         #expect((failed.text, failed.changed, failed.distinct) == ("one two", false, 2))
         let short = await pipeline().pickHypothesis("one two", alternates: ["one too"], context: screen) { _, _ in [1] }
