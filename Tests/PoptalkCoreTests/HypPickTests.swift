@@ -21,7 +21,8 @@ import Testing
         #expect(HypPick.spellingYou(["can U help", "can you help"])[0] == "can you help")
         // Not heard as "you" in that place: the letter.
         #expect(HypPick.spellingYou(["Press U to undo.", "Press you to undo."])[0] == "Press you to undo.")
-        for texts in [["Press U to undo.", "Press Q to undo."], ["Did you press U", "Did you press it"], ["U"], []] {
+        for texts in [["Press U to undo.", "Press Q to undo."], ["Did you press U", "Did you press it"],
+                      ["open the C P U tab", "open the CP U tab", "open the CP you tab"], ["U"], []] {
             #expect(HypPick.spellingYou(texts) == texts)
         }
     }

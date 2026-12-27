@@ -34,9 +34,13 @@ public enum HypPick {
     }
 
     /// `texts` with "you" where one has a texter's "U" (Parakeet Ultra) and another heard "you" in that place. A "U" no
-    /// other recognizer heard as "you" stays: it may be the letter.
+    /// other recognizer heard as "you" stays: it may be the letter. All stay when one heard it next to another single
+    /// letter ("C P U"), a spelling another misheard as "you".
     public static func spellingYou(_ texts: [String]) -> [String] {
         let tokens = texts.map { WordDiff.tokens($0) }, keys = tokens.map { $0.map { $0.key.lowercased() } }
+        let letter = { (w: String) in w.count == 1 && w.first!.isLetter && w != "a" && w != "i" }
+        guard !keys.contains(where: { k in zip(k, k.dropFirst()).contains { letter($0) && letter($1) && ($0 == "u" || $1 == "u") } })
+        else { return texts }
         return texts.indices.map { i in
             guard keys[i].contains("u") else { return texts[i] }
             var hits = Set<Int>()
