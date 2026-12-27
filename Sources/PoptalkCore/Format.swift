@@ -152,7 +152,7 @@ extension Pipeline {
     }
 
     /// Whether formatting took the final "." off `before` ("p.m." too; not "..."), leaving no other mark in its place.
-    static func dropsPeriod(_ before: String, _ after: String) -> Bool {
+    public static func dropsPeriod(_ before: String, _ after: String) -> Bool {
         let (a, b) = (before.trimmingCharacters(in: .whitespacesAndNewlines), after.trimmingCharacters(in: .whitespacesAndNewlines))
         return a.hasSuffix(".") && !a.hasSuffix("..") && b.last.map { !".,;:!?…".contains($0) } == true
     }

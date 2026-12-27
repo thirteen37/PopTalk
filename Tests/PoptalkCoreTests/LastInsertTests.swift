@@ -82,3 +82,16 @@ private func at(_ text: String, _ cursor: Int? = nil) -> ScreenSnapshot {
     deleted.deletedAt = t0 + 3
     #expect(deleted.period(before: "See you", into: "slack", context: empty, keyDowns: 7, now: t0 + 5) == "")
 }
+
+// Beeper reports the cursor at 0 whatever the field holds: go by the last insert, as without a cursor.
+@Test func anUnsureCursorCountsAsNone() {
+    var c = at("Send a message", 0)
+    #expect(chat("running late").period(before: "See you", into: "slack", context: c, keyDowns: 7, now: t0 + 5) == "")
+    c.cursorUnsure = CapturePolicy.doubtsCursor(bundleID: "com.automattic.beeper.desktop", offset: 0, fieldLength: 14)
+    #expect(chat("running late").period(before: "See you", into: "slack", context: c, keyDowns: 7, now: t0 + 5) == ". ")
+    #expect(chat("running late").period(before: "See you", into: "slack", context: c, keyDowns: 8, now: t0 + 5) == "")
+    #expect(Pipeline.fitToCursor("running late", c, transcript: "") == "running late")  // no space after it
+    #expect(!CapturePolicy.doubtsCursor(bundleID: "com.automattic.beeper.desktop", offset: 3, fieldLength: 14))
+    #expect(!CapturePolicy.doubtsCursor(bundleID: "com.automattic.beeper.desktop", offset: 0, fieldLength: 0))
+    #expect(!CapturePolicy.doubtsCursor(bundleID: "com.tinyspeck.slackmacgap", offset: 0, fieldLength: 14))
+}

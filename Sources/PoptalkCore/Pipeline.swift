@@ -1034,7 +1034,7 @@ extension Pipeline {
     /// ponytail: a name said only at the start and not on screen is lowercased; check vocabulary terms if that shows up.
     static func fitToCursor(_ s: String, _ c: ScreenSnapshot, transcript: String) -> String {
         let ns = c.text as NSString  // AX offsets are UTF-16
-        guard let at = c.cursorOffset, at >= 0, at <= ns.length else { return s }
+        guard !c.cursorUnsure, let at = c.cursorOffset, at >= 0, at <= ns.length else { return s }
         let before = ns.substring(to: at), next = ns.substring(from: at).first
         let prev = before.last { !$0.isWhitespace || $0.isNewline }
         // A cursor inside a word ("re|ception") isn't a sentence going on.

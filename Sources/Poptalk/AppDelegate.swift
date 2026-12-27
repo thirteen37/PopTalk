@@ -585,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let shown = if let cleanup { await replaceRaw(cleanup, with: result, id: id) }
             else if let editing { await editInsert(editing, with: result, transcript: request.transcript, id: id) } else {
-            await apply(result, period: period, cursorKnown: request.context.cursorOffset != nil, id: id,
+            await apply(result, period: period, cursorKnown: request.context.cursorOffset != nil && !request.context.cursorUnsure, id: id,
                         raw: RawInsert(request: request, rawTranscript: raw, boost: boost, sources: sources), candidates: candidates)
         }
         Timing.mark("release: applied", since: t0)
@@ -1217,7 +1217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             label = switch result.outcome { case .replaceSelection(_, let l), .insert(_, let l): l; default: "Inserted" }
         case .insert(let s, let l):
             // With a known cursor the pipeline already spaced it.
-            space = !period.isEmpty ? period : cursorKnown ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
+            // An unsure one (Beeper) may be in a new message: spaced only with no key pressed since the last insert.
+            let moved = raw.request.context.cursorUnsure && lastInsert?.keyDowns != hotkey.keyDowns
+            space = !period.isEmpty ? period : cursorKnown || moved ? "" : field.flatMap { lastInsert?.space(before: s, into: $0) } ?? ""
             pasted = await TextIO.insert(space + s)
             label = pasted ? l : "No text field found — copied to clipboard"
         case .replaceSelection(let s, let l): await TextIO.replaceSelection(s); label = l

@@ -60,6 +60,7 @@ enum ScreenContext {
                 if AXValueGetValue(range, .cfRange, &r) { snap.cursorOffset = r.location }
             }
             snap.fieldLength = snap.text.utf16.count
+            snap.cursorUnsure = CapturePolicy.doubtsCursor(bundleID: app.bundleIdentifier, offset: snap.cursorOffset, fieldLength: snap.text.utf16.count)
         }
 
         let fieldChars = snap.text.count

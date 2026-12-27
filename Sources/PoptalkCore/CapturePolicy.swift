@@ -54,6 +54,13 @@ public enum CapturePolicy {
         return ["AXManualAccessibility", "AXEnhancedUserInterface"]
     }
 
+    /// Whether a cursor reported at 0 in a field with text says nothing: Beeper's does so whatever is typed. Every
+    /// dictation there got a space after it, as if put before other text (29 of 29 in history).
+    /// ponytail: a real cursor at the start of a Beeper draft gets no space after the insert.
+    public static func doubtsCursor(bundleID: String?, offset: Int?, fieldLength: Int) -> Bool {
+        bundleID == "com.automattic.beeper.desktop" && offset == 0 && fieldLength > 0
+    }
+
     /// A password field is focused or a password manager is frontmost: capture nothing and don't ⌘C.
     public static func isSensitive(subrole: String?, bundleID: String?) -> Bool {
         subrole == "AXSecureTextField" || bundleID.map(passwordManagers.contains) == true

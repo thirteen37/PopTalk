@@ -9,6 +9,8 @@ public struct ScreenSnapshot: Sendable, Equatable {
     public var text: String
     /// UTF-16 offset into `text` of the cursor, when known.
     public var cursorOffset: Int?
+    /// `cursorOffset` may be wrong (`CapturePolicy.doubtsCursor`): spacing and casing don't go by it.
+    public var cursorUnsure = false
     /// UTF-16 length of the focused field's own text, which opens `text` (nearby text follows it), when known.
     public var fieldLength: Int?
     /// OCR'd window text, budgeted separately from `text` so a long field can't crowd it out.

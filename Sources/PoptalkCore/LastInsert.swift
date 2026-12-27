@@ -64,15 +64,15 @@ public struct LastInsert<Target: Equatable> {
 
     /// The period this insert's style (Chat) dropped, to put back before `s`, a sentence dictated right after it into
     /// `target`: "." and a space, or "." alone before a line break. "" when none was dropped, `s` opens with a mark, or the cursor isn't right
-    /// after the insert. With a cursor in `context`, the field's text before it must end with the insert. Without one,
+    /// after the insert. With a sure cursor in `context`, the field's text before it must end with the insert. Without one,
     /// as for `space`, plus no key pressed since: typed text or a send would leave a stray period.
     /// ponytail: a space typed after the insert means no period; delete it first if that shows up.
     public func period(before s: String, into target: Target, context: ScreenSnapshot, keyDowns: Int, now: Date = Date(),
                        window: TimeInterval = 20) -> String {
         guard droppedPeriod, target == self.target, deletedAt == nil, let first = s.first, !".,;:!?…)".contains(first) else { return "" }
-        if let at = context.cursorOffset {
+        if !context.cursorUnsure, let cursor = context.cursorOffset {
             let ns = context.text as NSString  // AX offsets are UTF-16
-            guard !text.isEmpty, at >= 0, at <= ns.length, ns.substring(to: at).hasSuffix(text) else { return "" }
+            guard !text.isEmpty, cursor >= 0, cursor <= ns.length, ns.substring(to: cursor).hasSuffix(text) else { return "" }
         } else {
             guard keyDowns == self.keyDowns, now.timeIntervalSince(at) < window else { return "" }
         }
