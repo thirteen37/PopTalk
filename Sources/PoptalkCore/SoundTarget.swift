@@ -305,6 +305,41 @@ extension Pipeline {
         return (text, span, word)
     }
 
+    /// The word or words an utterance spells, for `Pipeline.run` to put in without the model: the Y of a change as
+    /// `writtenAs`, several words spelled with "space" between, `spelledWord`, or, when X isn't in the selection as
+    /// said, a bare spelling unlike anything said ("change Jutiet to K A F K A"). With X there that last one goes to
+    /// the model, and `spliceChange` puts the letters in.
+    static func spelledOut(_ utterance: String, selection: String) -> String? {
+        let said = changeParts(utterance)
+        if let (x, y) = said, saysLetters(y), let word = writtenAs(y, x: x) { return word }
+        return spelledPhrase(utterance) ?? spelledWord(utterance, selection: selection)
+            ?? said.flatMap { occurrences(of: droppingPointer($0.x), in: selection) == 0 ? bareSpelling($0.y) : nil }
+    }
+
+    /// Two or more letters on their own.
+    static func saysLetters(_ s: String) -> Bool { SpeechMetrics.words(s).count { $0.count == 1 && $0.first!.isLetter } >= 2 }
+
+    /// Words spelled with "space" between them at the end of an utterance ("it's J O O space C H I A T" → "Joo Chiat"),
+    /// two letters heard as one token included ("Jo O"). The recognizer writes a letter as a capital, so the "is" or
+    /// "to" before the letters isn't one of them.
+    static func spelledPhrase(_ utterance: String) -> String? {
+        let ns = utterance as NSString
+        guard let m = phrase.firstMatch(in: utterance, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return writtenAs(ns.substring(with: m.range), x: "")
+    }
+
+    private static let phrase = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}'’])\p{Lu}\p{L}?(?:[\s,.-]+\p{Lu}\p{L}?)*(?:[\s,.-]+[Ss]pace(?:[\s,.-]+\p{Lu}\p{L}?)+)+[\s.,!?]*$"#)
+
+    /// Whether a model's `reply` to a change has the letters said at its end, whatever its spacing and casing; true when
+    /// under 3 were said. The first few may be a name heard as letters ("R J A J A Y" is "Ajay"), so the last half,
+    /// at least 3, will do.
+    static func keepsSpelling(_ reply: String, utterance: String) -> Bool {
+        let letters = SpeechMetrics.words(utterance).reversed().prefix { $0.count == 1 && $0.first!.isLetter }.reversed().joined()
+        guard letters.count >= 3 else { return true }
+        return reply.lowercased().filter(\.isLetter).contains(letters.suffix(max(3, (letters.count + 1) / 2)))
+    }
+
     /// X without the words that only point at it: "the", "where it says" (#218).
     static func droppingPointer(_ x: String) -> String {
         let words = x.split(separator: " ")
@@ -373,7 +408,9 @@ extension Pipeline {
         guard let (x, y) = said ?? spelledWord(utterance, selection: selection).map({ (x: $0, y: $0) }), isOfferable(y) else { return nil }
         let (sx, sy) = (squash(x), squash(y))
         guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
-        let targets = sx == sy || soundSimilarity(sx, sy) < soundSpanMin ? [(sx, x)] : [(sx, x), (sy, y)]
+        // A spelled Y is sure, and the word it corrects is usually a try at it, however X was heard.
+        let spelt = changeParts(utterance).map { saysLetters($0.y) } ?? false
+        let targets = sx == sy || !spelt && soundSimilarity(sx, sy) < soundSpanMin ? [(sx, x)] : [(sx, x), (sy, y)]
         let articles = ["the", "a", "an"]
         let ns = selection as NSString
         let tokens = token.matches(in: selection, range: NSRange(location: 0, length: ns.length)).map(\.range)

@@ -84,6 +84,7 @@ extension Pipeline {
         Rule("keepsEveryX", .edit, .reject, 233),
         Rule("doublesSelection", .edit, .reject, 163),
         Rule("echoesInstruction", .edit, .reject, 188),
+        Rule("keepsSpelling", .edit, .reject),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
         Rule("nearest", .edit, .parse),
