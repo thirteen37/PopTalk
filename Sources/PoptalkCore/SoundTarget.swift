@@ -402,7 +402,7 @@ extension Pipeline {
     private static func replacingNamed(_ x: String, with y: String, utterance: String, in selection: String) -> String? {
         let articles = ["the", "a", "an"]
         if let said = changeParts(utterance), let first = SpeechMetrics.words(said.x).first, articles.contains(first),
-           let own = SpeechMetrics.words(y).first, determiners.contains(own) {
+           let own = SpeechMetrics.words(y).first, Commands.determiners.contains(own) {
             for article in articles where !SpeechMetrics.words(x).starts(with: [article]) {
                 if let text = replacingWord(article + " " + x, with: y, in: selection, followCase: true) { return text }
             }
