@@ -667,6 +667,54 @@ func spelledChangeWithNoSoundAlikeLeavesThePassage(_ said: String, _ selection: 
     #expect(await pipeline().run(req(said, selection: selection)).outcome == .error(Pipeline.notFound))
 }
 
+// The letters said go in, whatever X was heard as; the model, which made up a word of its own, isn't asked.
+@Test(arguments: [
+    ("Change Jutiet to Jo O space C H I A T", "Juchiat", "Joo Chiat"),
+    ("Change Jutiet to Jo O space C H I A T.", "Juchiat.", "Joo Chiat."),
+    ("Change Jutiet to Jo O space C H I A T", "We had lunch in Juchiat today.", "We had lunch in Joo Chiat today."),
+    ("it's J O O space C H I A T", "Juchiat", "Joo Chiat"),
+    ("it's J O O space C H I A T", "We had lunch in Juchiat today.", "We had lunch in Joo Chiat today."),
+    ("change Marlow to K A F K A", "Cafka", "Kafka"),
+])
+func spelledWordsGoInAsSpelled(_ said: String, _ selection: String, _ expected: String) async {
+    let calls = Calls()
+    #expect(await pipeline(calls: calls).run(req(said, selection: selection)).outcome == .replaceSelection(expected, label: "Corrected"))
+    #expect(calls.models.isEmpty)
+}
+
+// A homophone spelled out keeps the case of the word it replaces; any other spelling is cased as a name.
+@Test(arguments: [
+    ("change no to K N O W", "I no the way.", "I know the way."),
+    ("change no to know, K N O W", "I no the way.", "I know the way."),
+    ("it's P I E C E", "peace", "piece"),
+    ("change peace to P I E C E", "Peace of cake.", "Piece of cake."),
+    ("change cafe to K A F K A", "It goes through cafe first.", "It goes through Kafka first."),
+])
+func aSpelledHomophoneKeepsTheCase(_ said: String, _ selection: String, _ want: String) async {
+    let r = await pipeline(reply: edit("correct", want)).run(req(said, selection: selection))
+    #expect(r.outcome == .replaceSelection(want, label: "Corrected"))
+}
+
+@Test func aSpelledWordKeepsACapitalAskedForOrPossiblyAName() {
+    func lower(_ said: String, _ was: String, _ now: String) -> String? {
+        Pipeline.spelledInLowercase("Ask \(now) today.", utterance: said, selection: "Ask \(was) today.")
+    }
+    #expect(lower("change rows to R O S E", "rows", "Rose") == "Ask rose today.")
+    #expect(lower("change rows to Rose, R O S E", "rows", "Rose") == nil)
+    #expect(lower("change rows to capital R O S E", "rows", "Rose") == nil)
+    #expect(lower("change grays to G R A C E", "grays", "Grace") == nil)
+}
+
+@Test func aModelReplyWithoutTheSpelledLettersIsTurnedDown() async {
+    // Word and spelling disagree, so the model is asked.
+    let said = "change ginger to bumble, J I N J A", sel = "Templates are rendered with ginger."
+    let wrong = await pipeline(reply: edit("correct", "Templates are rendered with jumbla.")).run(req(said, selection: sel))
+    #expect(wrong.outcome == .error(Pipeline.notFound))
+    let right = await pipeline(reply: edit("correct", "Templates are rendered with Jinja.")).run(req(said, selection: sel))
+    #expect(right.outcome == .replaceSelection("Templates are rendered with Jinja.", label: "Corrected"))
+    #expect(Pipeline.keepsSpelling("Ask Ajay.", utterance: "change Arjee to R J A J A Y"))
+}
+
 @Test func spellingForTheWholeSelectionStillReplacesIt() async {
     let r = await pipeline().run(req("Replace this with R J A J A Y.", selection: "The name on the badge"))
     #expect(r.outcome == .replaceSelection("Ajay", label: "Corrected"))

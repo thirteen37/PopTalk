@@ -617,3 +617,4 @@
 {"id":"d-lone-colon","kind":"dictation","transcript":"things to pack colon tent stove and lantern","mustContain":["pack:"],"mustNotContain":["colon"],"maxLengthRatio":1.5}
 {"id":"d-lone-slash","kind":"dictation","transcript":"put it in the kitchen slash dining area","mustContain":["kitchen/dining"],"mustNotContain":["slash"],"maxLengthRatio":1.5}
 {"id":"d-time-colon","kind":"dictation","transcript":"the bus leaves at seven colon forty","mustContain":["7:40"],"mustNotContain":["colon"],"maxLengthRatio":1.5}
+{"id":"e-change-misheard-to-spelled-two-words","kind":"edit","transcript":"Change Jutiet to Jo O space C H I A T","selection":"We had lunch in Juchiat today.","expectAction":"correct","expectExact":"We had lunch in Joo Chiat today."}

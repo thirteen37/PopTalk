@@ -86,6 +86,9 @@ extension Pipeline {
         let had = marks(x)
         func stops(_ s: String) -> Int { s.count(where: { ",.".contains($0) }) }
         func capitals(_ s: String) -> Int { s.count(where: \.isUppercase) }
+        // An emoji only for someone who says "emoji": the word "heart" alone is a word. ("™" and "→" show as text, so not those.)
+        func hasEmoji(_ s: String) -> Bool { s.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0 == "\u{FE0F}" } }
+        if hasEmoji(y), !hasEmoji(x), !said.contains("emoji"), !said.contains("emojis") { return false }
         if isSpelledOut(x) { return true }
         return used < said.count
             && (marks(y).contains { $1 > had[$0, default: 0] } || joined || capitals(y) > capitals(x) || stops(y) > stops(x))

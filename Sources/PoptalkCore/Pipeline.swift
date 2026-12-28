@@ -151,8 +151,22 @@ public struct Pipeline: Sendable {
     public func run(_ r: Request) async -> PipelineResult {
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
+        if case .replaceSelection(let text, let label) = res.outcome, !res.asHeard, let selection = r.selection,
+           let lower = Self.spelledInLowercase(text, utterance: r.transcript, selection: selection) {
+            res.outcome = .replaceSelection(lower, label: label)
+            res.vocabularyOffer = nil  // an ordinary word is no vocabulary term
+        }
+        // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
+        if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {
+            res.outcome = Self.changeParts(Self.stripHesitations(r.transcript)) != nil ? .error(Self.notFound) : .nothing
+            res.modelAction = res.modelAction ?? EditAction.replace.rawValue
+            res.vocabularyOffer = nil
+        }
         if res.outcome == .error(Self.notFound), let selection = r.selection {
             res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
+            if let near = res.nearest, let lower = Self.spelledInLowercase(near.text, utterance: r.transcript, selection: selection) {
+                res.nearest = NearestChange(from: near.from, to: near.to.lowercased(), text: lower)
+            }
             trace.append(StageRecord("nearest", fired: res.nearest != nil))
         }
         res.trace = trace
@@ -342,7 +356,7 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
         // #50: a trailing spelling ("… A J A Y") is a correction to that word; before #53, which would paste the letters.
-        let spelled = Self.spelledWord(transcript, selection: selection)
+        let spelled = Self.spelledOut(transcript, selection: selection)
         mark("spelledWord", spelled != nil)
         if let word = spelled {
             // #211: "change X to <spelling>" over a passage that has X swaps only X, as `spliceChange` does.
@@ -360,7 +374,9 @@ public struct Pipeline: Sendable {
             }
             let was = spliced == nil ? selection : x!
             let offer = word.caseInsensitiveCompare(was) == .orderedSame ? nil : VocabTerm(text: word, aliases: [was.lowercased()])
-            return PipelineResult(outcome: .replaceSelection(spliced ?? word, label: "Corrected"), vocabularyOffer: offer)
+            // A selection of one word keeps its punctuation.
+            let whole = SpeechMetrics.words(selection).count == 1 ? Self.replacingWord(Self.trimmedSpan(selection), with: word, in: selection) : nil
+            return PipelineResult(outcome: .replaceSelection(spliced ?? whole ?? word, label: "Corrected"), vocabularyOffer: offer)
         }
         // #53: "replace this with X" is a whole replacement; the model tends to paste the utterance.
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
@@ -399,6 +415,10 @@ public struct Pipeline: Sendable {
         if let text = bySound {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
+        // "change sync to sync" over "sync": the other spelling is wanted, which `nearest` offers.
+        let homophone = Self.wantsHomophone(utterance, selection: selection)
+        mark("homophone", homophone)
+        if homophone { return PipelineResult(outcome: .error(Self.notFound)) }
 
         let messages = Prompts.edit(instruction: utterance, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String
@@ -452,6 +472,10 @@ public struct Pipeline: Sendable {
             guard !Self.echoesInstruction(text, utterance: utterance, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
+            // The model wrote something other than the letters said.
+            let misspelled = changes && !Self.keepsSpelling(text, utterance: utterance)
+            mark("keepsSpelling", misspelled)
+            guard !misspelled else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
             edit.text = action == .correct ? Self.bareCorrection(text, utterance: utterance, selection: selection) ?? text : text
             // #185: a bare correction the model called `replace`.
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: utterance, selection: selection) : nil

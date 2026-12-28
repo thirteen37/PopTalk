@@ -125,3 +125,11 @@ func editsWriteWhatWasSaid(_ said: String, _ selection: String, _ want: String) 
     _ = await pipeline([:], seen: seen).run(Request(transcript: "change cough car to K A F K A", selection: "Events go through cough car first.", context: ScreenSnapshot()))
     #expect(await seen.said.isEmpty)
 }
+
+@Test func aWordIsNotAnEmojiUnlessAskedFor() {
+    #expect(!Pipeline.showsInstruction("heart", "❤️"))
+    #expect(!Pipeline.showsInstruction("fire", "🔥"))
+    #expect(Pipeline.showsInstruction("heart emoji", "❤️"))
+    #expect(Pipeline.showsInstruction("slash", "/"))
+    #expect(Pipeline.showsInstruction("trademark", "™"))
+}
