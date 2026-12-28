@@ -70,6 +70,7 @@ extension Pipeline {
         Rule("fidelityProbe", .check, .model, 75),
         Rule("format", .fit, .fit, 170),
         Rule("fitToCursor", .fit, .fit, 140),
+        Rule("oneOfSeveral", .edit, .parse),
         Rule("literally", .edit, .parse),
         Rule("changeAsSpelled", .edit, .parse, 234),
         Rule("spelledWord", .edit, .parse, 50, 159, 211),

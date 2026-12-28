@@ -149,6 +149,7 @@ public struct Pipeline: Sendable {
         options: .caseInsensitive)
 
     public func run(_ r: Request) async -> PipelineResult {
+        if let res = await runOneOfSeveral(r) { return res }
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
         if case .replaceSelection(let text, let label) = res.outcome, !res.asHeard, let selection = r.selection,
