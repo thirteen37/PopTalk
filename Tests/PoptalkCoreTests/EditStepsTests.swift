@@ -66,7 +66,7 @@ func aNumberedWordIsRemoved(_ steps: String, _ text: String, _ want: String) asy
 }
 
 // NONE, a step without a place, a reply that doesn't fit and a failed call all leave the edit to the paths there were.
-@Test(arguments: [("NONE", "none"), ("change | ? | red | blue", "plain"), ("change | 2 | green | blue", "void"), ("change red to blue", "void"),
+@Test(arguments: [("NONE", "none"), ("change | ? | red | blue", "plain"), ("change | all | plate | dish", "plain"), ("change | 2 | green | blue", "void"), ("change red to blue", "void"),
                   ("change | 0 | red | blue\nrest", "void"), ("change | 1 | red | blue\nchange | 1 | red | green", "void"), (nil, "failed")] as [(String?, String)])
 func otherRepliesLeaveTheEditAlone(_ steps: String?, _ note: String) async {
     let r = await run("tidy this up", over: cups, steps: steps, reply: #"{"action":"edit","text":"Red cup, plate and bowl.","vocabulary":null,"remember":false}"#)

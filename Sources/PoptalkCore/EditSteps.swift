@@ -84,7 +84,9 @@ extension Pipeline {
         guard let reply else { mark(false, seconds, "failed"); return nil }
         guard var steps = EditStep.parse(reply) else { mark(false, seconds, "void"); return nil }
         guard !steps.isEmpty else { mark(false, seconds, "none"); return nil }
-        guard steps.count > 1 || steps[0].which != .unsaid else { mark(false, seconds, "plain"); return nil }
+        // "all" of a word there once says no more than "?" does.
+        let once = Self.wholeWord(steps[0].old).numberOfMatches(in: selection, range: NSRange(location: 0, length: (selection as NSString).length)) == 1
+        guard steps.count > 1 || !(steps[0].which == .unsaid || steps[0].which == .all && once) else { mark(false, seconds, "plain"); return nil }
         // As the rest of `run` reads a Y: spelled letters as the word, spoken symbols as symbols.
         for i in steps.indices {
             guard let new = steps[i].new else { continue }
