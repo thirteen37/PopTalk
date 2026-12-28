@@ -24,10 +24,20 @@ struct OneOfSeveral: Equatable {
                 + of + #"|word\s+)?(\S.*)$"#, options: .caseInsensitive)
     }()
 
-    /// The place `utterance` names; nil when it isn't a change that numbers a word, when the selection has the words as
-    /// said ("change the second week to …" over "the second week"), or lacks the word.
+    /// "the second to last": its "to" isn't the one of "change X to Y".
+    private static let toLast = try! NSRegularExpression(
+        pattern: "\\b(" + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th))\s+to\s+(?:the\s+)?last\b"#, options: .caseInsensitive)
+
+    /// A Y that goes on to another place ("blue and the third red to green"): two changes, not one.
+    private static let another = try! NSRegularExpression(
+        pattern: #"\band\s+(?:change\s+)?the\s+(?:"# + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th)|last)\b.*\sto\s"#, options: .caseInsensitive)
+
+    /// The place `utterance` names; nil when it isn't a change that numbers a word, when it makes two changes, when the
+    /// selection has the words as said ("change the second week to …" over "the second week"), or lacks the word.
     static func find(_ utterance: String, in selection: String) -> Found? {
-        guard let (x, y) = Pipeline.changeParts(utterance), !y.isEmpty else { return nil }
+        let utterance = toLast.stringByReplacingMatches(in: utterance, range: NSRange(utterance.startIndex..., in: utterance), withTemplate: "$1 last")
+        guard let (x, y) = Pipeline.changeParts(utterance), !y.isEmpty,
+              another.firstMatch(in: y, range: NSRange(y.startIndex..., in: y)) == nil else { return nil }
         let (nx, ns) = (x as NSString, selection as NSString)
         guard let m = position.firstMatch(in: x, range: NSRange(location: 0, length: nx.length)),
               Pipeline.occurrences(of: Pipeline.droppingPointer(x), in: selection) == 0 else { return nil }
@@ -43,18 +53,17 @@ struct OneOfSeveral: Equatable {
         guard n > 0 else { return nil }
         guard n <= places.count else { return .tooFew(places.count) }
         var range = places[fromEnd ? places.count - n : n - 1]
-        // "the third report" to "the summary" over "the report": Y brings the word before, which would double.
-        if let first = SpeechMetrics.words(y).first, SpeechMetrics.words(y).count > 1,
-           let before = lastWord(ns.substring(to: range.location)), before.text.lowercased() == first {
-            range = NSUnionRange(before.range, range)
+        // "the third report" to "the summary" over "the report", or "the third red" to "blue bowl" over "red bowl": Y
+        // brings the word next to it, which would double.
+        let words = SpeechMetrics.words(y)
+        if words.count > 1 {
+            let before = ns.range(of: #"[\p{L}\p{N}'’]+[ \t]+$"#, options: .regularExpression, range: NSRange(location: 0, length: range.location))
+            let end = NSMaxRange(range)
+            let after = ns.range(of: #"^[ \t]+[\p{L}\p{N}'’]+"#, options: .regularExpression, range: NSRange(location: end, length: ns.length - end))
+            if before.location != NSNotFound, SpeechMetrics.words(ns.substring(with: before)) == [words.first!] { range = NSUnionRange(before, range) }
+            if after.location != NSNotFound, SpeechMetrics.words(ns.substring(with: after)) == [words.last!] { range = NSUnionRange(range, after) }
         }
         return .one(OneOfSeveral(range: range, utterance: "change \(ns.substring(with: range)) to \(y)"))
-    }
-
-    /// The word a text ends in, with only spaces after it.
-    private static func lastWord(_ s: String) -> (text: String, range: NSRange)? {
-        let range = (s as NSString).range(of: #"[\p{L}\p{N}'’]+(?=[ \t]+$)"#, options: .regularExpression)
-        return range.location == NSNotFound ? nil : ((s as NSString).substring(with: range), range)
     }
 }
 

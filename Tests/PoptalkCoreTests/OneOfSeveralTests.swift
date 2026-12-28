@@ -23,6 +23,9 @@ private let cups = "The red cup, the red plate and the red bowl."
     ("change the 3rd red to blue", "The red cup, the red plate and the blue bowl."),
     ("change the last red to blue", "The red cup, the red plate and the blue bowl."),
     ("change the second to last red to blue", "The red cup, the blue plate and the red bowl."),
+    ("change the second to the last red to blue", "The red cup, the blue plate and the red bowl."),
+    ("change the third red to blue bowl", "The red cup, the red plate and the blue bowl."),  // not "bowl bowl"
+    ("change the third red to the blue bowl", "The red cup, the red plate and the blue bowl."),
     ("change the third occurrence of red to blue", "The red cup, the red plate and the blue bowl."),
     ("change third occurrence of the word red to blue", "The red cup, the red plate and the blue bowl."),
     ("replace the second red with dark blue", "The red cup, the dark blue plate and the red bowl."),
@@ -39,6 +42,7 @@ func theNumberedWordChanges(_ said: String, _ want: String) async {
 
 @Test func aNumberBeyondTheLastSaysHowMany() async {
     #expect(await run("change the fifth red to blue", over: cups).outcome == .error("That word is there only 3 times"))
+    #expect(await run("change the fourth to last red to blue", over: cups).outcome == .error("That word is there only 3 times"))
     #expect(await run("change the second plate to dish", over: cups).outcome == .error("That word is there only once"))
 }
 
@@ -48,6 +52,8 @@ func theNumberedWordChanges(_ said: String, _ want: String) async {
     ("change the third green to blue", cups),  // no such word
     ("change red to blue", cups),
     ("make the third one shorter", cups),
+    ("change the second red to blue and the third red to green", cups),  // two changes
+    ("change the second to last week", "The first week, the second and the last."),  // Y is "last week"
 ])
 func aChangeWithoutANumberedWordGoesOn(_ said: String, _ selection: String) {
     #expect(OneOfSeveral.find(said, in: selection) == nil)
