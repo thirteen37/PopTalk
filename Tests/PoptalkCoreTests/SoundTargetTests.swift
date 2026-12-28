@@ -272,7 +272,7 @@ func notFoundOffersTheNearestWord(_ said: String, _ selection: String, _ reply: 
     ("change the Kestrava to Kestrel", "We booked a table at the harbor for Friday."),  // nothing close
     ("change Monday to Friday", "See you on Tuesday after lunch."),
     ("change tram to bus", "The tram passes the tram stop."),  // there as said, twice
-    ("change whether to whether", "Ask whether the shop is open."),  // no neighbour offered with it
+    ("change lantern to lantern", "Hang the lantern by the door."),  // no neighbour offered with it
     ("change tram to uppercase", "The train leaves at noon."),  // an instruction
     ("make it shorter", "The train leaves at noon."),
 ])
@@ -309,4 +309,33 @@ func aWordThereAsSaidIsOffered(_ said: String, _ selection: String, _ text: Stri
     let r = await run("tidy this up", over: "The train leaves at noon.", reply: #"{"action":"edit","text":"The train leaves at noon.","vocabulary":null,"remember":false}"#)
     #expect(r.outcome == .nothing)
     #expect(r.modelAction == "edit")
+}
+
+// Homophones are heard alike: the one in the text that isn't the word heard is meant, or else the other spelling is wanted.
+@Test(arguments: [
+    ("change right to right", "Please write at the lights.", "write", "right", "Please right at the lights."),
+    ("change write to left", "Turn right at the lights.", "right", "left", "Turn left at the lights."),
+    ("change sync to sync", "The dishes are in the sync.", "sync", "sink", "The dishes are in the sink."),
+    ("Change right to right.", "Right a letter to the school.", "right", "write", "Write a letter to the school."),
+    ("change write to right", "Please right a letter.", "right", "write", "Please write a letter."),
+    ("change there to there", "Their dog is over there.", "their", "there", "There dog is over there."),
+    ("change buy to buy", "Stop by some milk.", "by", "buy", "Stop buy some milk."),
+])
+func aHomophoneIsOffered(_ said: String, _ selection: String, _ from: String, _ to: String, _ text: String) {
+    #expect(Pipeline.nearestChange(said, selection: selection) == NearestChange(from: from, to: to, text: text))
+}
+
+@Test func theOtherHomophoneIsOfferedWithoutTheModel() async {
+    let r = await run("change sync to sync", over: "The dishes are in the sync.")  // a model call would throw
+    #expect(r.outcome == .error(Pipeline.notFound))
+    #expect(r.nearest?.to == "sink")
+}
+
+@Test(arguments: [
+    ("change sync to sync", "Sync the sync folder."),  // which one?
+    ("change right to right", "Write it down and write it up."),
+    ("change lamp to lamp", "The lamp is on."),  // no homophone
+])
+func noHomophoneToOffer(_ said: String, _ selection: String) {
+    #expect(Pipeline.homophoneChange(said, selection: selection) == nil)
 }

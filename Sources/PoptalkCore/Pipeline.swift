@@ -407,6 +407,10 @@ public struct Pipeline: Sendable {
         if let text = bySound {
             return PipelineResult(outcome: .replaceSelection(text, label: "Corrected"))
         }
+        // "change sync to sync" over "sync": the other spelling is wanted, which `nearest` offers.
+        let homophone = Self.wantsHomophone(utterance, selection: selection)
+        mark("homophone", homophone)
+        if homophone { return PipelineResult(outcome: .error(Self.notFound)) }
 
         let messages = Prompts.edit(instruction: utterance, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String

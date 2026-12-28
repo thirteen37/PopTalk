@@ -48,7 +48,7 @@ extension Pipeline {
     /// overlapping one with the same text by `soundSpanMargin` (half that over a dictionary word when it is none,
     /// #218), rivals scored without the floor, and `x` heard as `y` and found as is a full rival: a wrong word replaced
     /// is worse than none.
-    /// ponytail: spelling, not phonetics; "write" for "right" (0.67) is missed. A phonetic key if history shows it.
+    /// ponytail: spelling, not phonetics; "write" for "right" (0.67) is missed here, and offered by `homophoneChange`.
     static func soundSpan(_ x: String, _ y: String, in selection: String, min: Double = soundSpanMin) -> String? {
         func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         func spoken(_ s: String) -> String { SpeechMetrics.words(s).joined(separator: " ") }
@@ -424,6 +424,7 @@ extension Pipeline {
         if sx != sy, occurrences(of: x, in: selection) == 1, let text = replacingNamed(x, with: y, utterance: utterance, in: selection) {
             return text == selection ? nil : NearestChange(from: x, to: y, text: text)
         }
+        if let change = homophoneChange(utterance, selection: selection) { return change }
         guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
         // A spelled Y is sure, and the word it corrects is usually a try at it, however X was heard.
         let spelt = changeParts(utterance).map { saysLetters($0.y) } ?? false
