@@ -62,6 +62,8 @@ def step(line, text):
     if len(parts) != {"change": 4, "remove": 3}.get(parts[0].lower(), 0): return None
     which, x = parts[1], parts[2]
     y = parts[3] if len(parts) == 4 else ""
+    # Letters said one by one are the word, which the app's own spelling code joins and cases.
+    y = re.sub(r"(?<![\w'’])\w(?:[ ,-]+\w(?![\w'’])){2,}", lambda m: "".join(re.findall(r"\w", m[0])).lower(), y)
     if not x or parts[0].lower() == "change" and not y: return None
     # "the red" to "blue": the article only pointed.
     if low(x)[:1] and low(x)[0] in ARTICLES and len(low(x)) > 1 and y and low(y)[0] not in ARTICLES: x = x.split(None, 1)[1]
@@ -69,10 +71,12 @@ def step(line, text):
     if not at: return None
     if which in ("?", "all"): picked = at
     else:
-        try: ns = [int(n) for n in which.split(",")]
+        but = which.startswith("not ")
+        try: ns = [int(n) for n in which.removeprefix("not ").split(",")]
         except ValueError: return None
         if any(n == 0 or abs(n) > len(at) for n in ns): return None
         picked = [at[n - 1 if n > 0 else n] for n in ns]
+        if but: picked = [p for p in at if p not in picked]
     out = []
     for s, e in picked:
         new = y
@@ -150,6 +154,7 @@ if __name__ == "__main__":
     ap.add_argument("--text", action="store_true")
     ap.add_argument("--set", default="all", choices=["dev", "held", "all"])
     ap.add_argument("--cases", default=str(Path(__file__).parent / "edit_ops_cases.jsonl"))
+    ap.add_argument("--adapter", help="an ops_data.py adapter: its own prompt, no examples, the text always shown")
     ap.add_argument("--show", action="store_true", help="print the misses (invented text)")
     a = ap.parse_args()
     import mlx.core as mx
@@ -157,7 +162,14 @@ if __name__ == "__main__":
     from mlx_lm import generate
     from mlx_lm.tokenizer_utils import TokenizerWrapper
     model, tok = load(a.model)
-    enc = lambda s, t: tok.encode(tok.apply_chat_template(chat(s, t, a.text), add_generation_prompt=True, tokenize=False, enable_thinking=False), add_special_tokens=False)
+    if a.adapter:
+        from decider_request import MODELS
+        from mlx_lm.tuner.utils import load_adapters
+        from mlx_lm.utils import load_model
+        from ops_data import chat as trained
+        model = load_adapters(load_model(MODELS[a.model])[0], a.adapter).language_model
+    ask = (lambda s, t: trained({"said": s, "text": t})) if a.adapter else (lambda s, t: chat(s, t, a.text))
+    enc = lambda s, t: tok.encode(tok.apply_chat_template(ask(s, t), add_generation_prompt=True, tokenize=False, enable_thinking=False), add_special_tokens=False)
     x, y = enc("alpha one", "Kite."), enc("zulu two", "Moon.")
     head = x[:next(i for i, (u, v) in enumerate(zip(x, y)) if u != v)]
     cache = prefill(model, head)
@@ -179,5 +191,5 @@ if __name__ == "__main__":
     ms.sort()
     total = Counter()
     for k, c in sorted(tally.items()): print(" ".join(k), dict(c)); total += c
-    print(f"{a.model} text={a.text} {a.set}: right {total['right']}/{sum(total.values())}, {dict(total)}, "
+    print(f"{a.model}{' ' + a.adapter if a.adapter else ''} text={a.text or bool(a.adapter)} {a.set}: right {total['right']}/{sum(total.values())}, {dict(total)}, "
           f"ms p50 {ms[len(ms) // 2]:.0f} p90 {ms[len(ms) * 9 // 10]:.0f}, head {len(head)} tok, peak {mx.get_peak_memory() / 1e9:.1f} GB")
