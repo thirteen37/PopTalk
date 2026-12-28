@@ -170,7 +170,7 @@ extension Pipeline {
 extension Commands {
     public enum Cue: String, Sendable { case mention, command, unclear }
 
-    private static let determiners: Set<String> = ["a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our",
+    static let determiners: Set<String> = ["a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our",
                                                   "their", "every", "each", "any", "some", "another", "one", "no"]
     /// Words a verb follows: "to", auxiliaries, negations, frequency adverbs and subject pronouns ("to close paren",
     /// "don't delete that", "I always forget the").

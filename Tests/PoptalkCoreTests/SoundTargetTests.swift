@@ -271,7 +271,8 @@ func notFoundOffersTheNearestWord(_ said: String, _ selection: String, _ reply: 
 @Test(arguments: [
     ("change the Kestrava to Kestrel", "We booked a table at the harbor for Friday."),  // nothing close
     ("change Monday to Friday", "See you on Tuesday after lunch."),
-    ("change tram to bus", "The tram leaves at noon."),  // there as said
+    ("change tram to bus", "The tram passes the tram stop."),  // there as said, twice
+    ("change whether to whether", "Ask whether the shop is open."),  // no neighbour offered with it
     ("change tram to uppercase", "The train leaves at noon."),  // an instruction
     ("make it shorter", "The train leaves at noon."),
 ])
@@ -293,4 +294,19 @@ func nothingCloseOffersNothing(_ said: String, _ selection: String) {
     let r = await run("change noon to one", over: "The train leaves at noon.")
     #expect(r.outcome == .replaceSelection("The train leaves at one.", label: "Corrected"))
     #expect(r.nearest == nil)
+}
+
+// X there once, but the model didn't make the change: offered as said, and an article gives way to Y's own determiner.
+@Test(arguments: [
+    ("change tram to vitamin C", "The tram leaves at noon.", "The vitamin C leaves at noon."),
+    ("change the final draft to this version", "Send the final draft today.", "Send this version today."),
+])
+func aWordThereAsSaidIsOffered(_ said: String, _ selection: String, _ text: String) {
+    #expect(Pipeline.nearestChange(said, selection: selection)?.text == text)
+}
+
+@Test func anEditThatChangesNothingSaysSo() async {
+    let r = await run("tidy this up", over: "The train leaves at noon.", reply: #"{"action":"edit","text":"The train leaves at noon.","vocabulary":null,"remember":false}"#)
+    #expect(r.outcome == .nothing)
+    #expect(r.modelAction == "edit")
 }

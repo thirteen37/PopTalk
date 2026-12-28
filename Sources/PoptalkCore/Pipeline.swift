@@ -151,6 +151,12 @@ public struct Pipeline: Sendable {
     public func run(_ r: Request) async -> PipelineResult {
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
+        // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
+        if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {
+            res.outcome = Self.changeParts(Self.stripHesitations(r.transcript)) != nil ? .error(Self.notFound) : .nothing
+            res.modelAction = res.modelAction ?? EditAction.replace.rawValue
+            res.vocabularyOffer = nil
+        }
         if res.outcome == .error(Self.notFound), let selection = r.selection {
             res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
             trace.append(StageRecord("nearest", fired: res.nearest != nil))

@@ -397,16 +397,33 @@ extension Pipeline {
     /// a word with its neighbour.
     static let nearestSplit = 0.6
 
+    /// `replacingWord` for an X said after "the" or "a" with a Y that has a determiner of its own ("change the draft to
+    /// this draft"): the article in the text goes too.
+    private static func replacingNamed(_ x: String, with y: String, utterance: String, in selection: String) -> String? {
+        let articles = ["the", "a", "an"]
+        if let said = changeParts(utterance), let first = SpeechMetrics.words(said.x).first, articles.contains(first),
+           let own = SpeechMetrics.words(y).first, determiners.contains(own) {
+            for article in articles where !SpeechMetrics.words(x).starts(with: [article]) {
+                if let text = replacingWord(article + " " + x, with: y, in: selection, followCase: true) { return text }
+            }
+        }
+        return replacingWord(x, with: y, in: selection, followCase: true)
+    }
+
     /// For an edit whose word wasn't found: the run of 1–3 words of `selection` closest to X (or to Y, when X sounds
     /// like it; or to a spelled word said without an X), and the selection with it changed. Only ever offered, never
     /// applied, so it needs less than `soundSpan`: `nearestMin` by sound, `nearestSpelled` by spelling, at most twice
-    /// the length, and no close second. Nil too when X is there as said (which one is the question then) or Y is an
-    /// instruction rather than words.
+    /// the length, and no close second. X there once as said is offered as it is. Nil when it's there more
+    /// than once (which one is the question then) or Y is an instruction rather than words.
     static func nearestChange(_ utterance: String, selection: String) -> NearestChange? {
         func squash(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let said = spokenChange(utterance)
         guard let (x, y) = said ?? spelledWord(utterance, selection: selection).map({ (x: $0, y: $0) }), isOfferable(y) else { return nil }
         let (sx, sy) = (squash(x), squash(y))
+        // X there once as said, and the edit still failed: that word is the one, so offer it whatever kept it back.
+        if sx != sy, occurrences(of: x, in: selection) == 1, let text = replacingNamed(x, with: y, utterance: utterance, in: selection) {
+            return text == selection ? nil : NearestChange(from: x, to: y, text: text)
+        }
         guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
         // A spelled Y is sure, and the word it corrects is usually a try at it, however X was heard.
         let spelt = changeParts(utterance).map { saysLetters($0.y) } ?? false
@@ -418,7 +435,8 @@ extension Pipeline {
         let runs = (1...3).flatMap { n -> [Run] in tokens.count < n ? [] : (0...(tokens.count - n)).compactMap { i -> Run? in
             let range = NSUnionRange(tokens[i], tokens[i + n - 1])
             let text = ns.substring(with: range), s = squash(text), words = SpeechMetrics.words(text)
-            guard s.count >= 3, words != SpeechMetrics.words(y) else { return nil }
+            // Not Y itself, nor Y with a neighbour, which the change would delete.
+            guard s.count >= 3, occurrences(of: y, in: text) == 0 else { return nil }
             let score = targets.compactMap { t, heard -> Double? in
                 if n > 1, let f = words.first, articles.contains(f), f != SpeechMetrics.words(heard).first { return nil }
                 guard 2 * Swift.min(s.count, t.count) >= Swift.max(s.count, t.count) else { return nil }
@@ -432,7 +450,7 @@ extension Pipeline {
         let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
         guard runs.allSatisfy({ r in
             same.contains { NSIntersectionRange($0, r.range).length > 0 } || best.score - r.score >= nearestMargin
-        }), let text = replacingWord(best.text, with: y, in: selection, followCase: true), text != selection else { return nil }
+        }), let text = replacingNamed(best.text, with: y, utterance: utterance, in: selection), text != selection else { return nil }
         return NearestChange(from: best.text, to: y, text: text)
     }
 
