@@ -7,6 +7,7 @@ reply. Prints, per kind, cases right, and how the wrong ones went: `void` and `n
 model, `wrong` would damage it."""
 import argparse, json, re, sys, time
 from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -56,6 +57,12 @@ def low(s): return [w.lower().replace("’", "'") for w in WORD.findall(s)]
 def places(x, text): return [m.span() for m in re.finditer(rf"(?<!\w){re.escape(x)}(?!\w)", text, re.I)]
 
 
+def spelled(m):
+    """The letters as one word; the same word said just before them ("braai B R A A I") goes."""
+    word, said = "".join(re.findall(r"\w", m[2])).lower(), m[1] or ""
+    return word if not said or SequenceMatcher(None, said.lower(), word).ratio() >= 0.6 else m[0][:m.start(2) - m.start()] + word
+
+
 def step(line, text):
     """The (start, end, new) swaps of one line, or None when it doesn't fit the text."""
     parts = [p.strip() for p in line.split("|")]
@@ -63,7 +70,7 @@ def step(line, text):
     which, x = parts[1], parts[2]
     y = parts[3] if len(parts) == 4 else ""
     # Letters said one by one are the word, which the app's own spelling code joins and cases.
-    y = re.sub(r"(?<![\w'’])\w(?:[ ,-]+\w(?![\w'’])){2,}", lambda m: "".join(re.findall(r"\w", m[0])).lower(), y)
+    y = re.sub(r"(?:(?<![\w'’])([\w'’]{2,})[ ,-]+)?(?<![\w'’])(\w(?:[ ,-]+\w(?![\w'’])){2,})", spelled, y)
     if not x or parts[0].lower() == "change" and not y: return None
     # "the red" to "blue": the article only pointed.
     if low(x)[:1] and low(x)[0] in ARTICLES and len(low(x)) > 1 and y and low(y)[0] not in ARTICLES: x = x.split(None, 1)[1]
@@ -134,6 +141,8 @@ def test():
         ("change | 1,2 | red | blue", "The blue cup, the blue plate and the red bowl."),
         ("change | 2 | red | blue\nchange | 3 | red | green", "The red cup, the blue plate and the green bowl."),
         ("change | ? | red | blue", "The blue cup, the blue plate and the blue bowl."),
+        ("change | 3 | red | teal, T E A L", "The red cup, the red plate and the teal bowl."),
+        ("change | 3 | red | dark T E A L", "The red cup, the red plate and the dark teal bowl."),
     ]: assert applied(steps, cups) == (want, "ok"), (steps, applied(steps, cups))
     for steps in ["change | 5 | red | blue", "change | 1 | green | blue", "change red to blue", "change | x | red | blue"]:
         assert applied(steps, cups) == (cups, "void"), steps
