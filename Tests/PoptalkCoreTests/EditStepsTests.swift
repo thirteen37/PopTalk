@@ -51,7 +51,7 @@ func theStepsAreDone(_ steps: String, _ want: String) async {
     ("remove | -1 | very", "It is very late, very very.", "It is very late, very."),
 ])
 func aNumberedWordIsRemoved(_ steps: String, _ text: String, _ want: String) async {
-    #expect(await run("take that one out", over: text, steps: steps).outcome == .replaceSelection(want, label: "Edited"))
+    #expect(await run("take that one out, the very red one", over: text, steps: steps).outcome == .replaceSelection(want, label: "Edited"))
 }
 
 @Test func aNumberBeyondTheLastSaysHowMany() async {
@@ -69,7 +69,7 @@ func aNumberedWordIsRemoved(_ steps: String, _ text: String, _ want: String) asy
 @Test(arguments: [("NONE", "none"), ("change | ? | red | blue", "plain"), ("change | all | plate | dish", "plain"), ("change | 2 | green | blue", "void"), ("change red to blue", "void"),
                   ("change | 0 | red | blue\nrest", "void"), ("change | 1 | red | blue\nchange | 1 | red | green", "void"), (nil, "failed")] as [(String?, String)])
 func otherRepliesLeaveTheEditAlone(_ steps: String?, _ note: String) async {
-    let r = await run("tidy this up", over: cups, steps: steps, reply: #"{"action":"edit","text":"Red cup, plate and bowl.","vocabulary":null,"remember":false}"#)
+    let r = await run("tidy the cups up", over: cups, steps: steps, reply: #"{"action":"edit","text":"Red cup, plate and bowl.","vocabulary":null,"remember":false}"#)
     #expect(r.outcome == .replaceSelection("Red cup, plate and bowl.", label: "Edited"))
     let record = r.trace.first { $0.name == "editSteps" }
     #expect(record?.fired == false && record?.note == note)
@@ -78,6 +78,7 @@ func otherRepliesLeaveTheEditAlone(_ steps: String?, _ note: String) async {
 @Test(arguments: [
     ("change plate to dish", "The red cup, the red dish and the red bowl.", "Corrected"),
     ("change plate to Priya, P R I Y A", "The red cup, the red Priya and the red bowl.", "Corrected"),
+    ("change plate to extra large serving dish", "The red cup, the red extra large serving dish and the red bowl.", "Corrected"),
     ("replace this with see you at noon", "See you at noon.", "Replaced"),
 ])
 func anEditWithNothingToAskDoesNotWait(_ said: String, _ want: String, _ label: String) async {
