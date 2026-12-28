@@ -28,9 +28,9 @@ struct OneOfSeveral: Equatable {
     private static let toLast = try! NSRegularExpression(
         pattern: "\\b(" + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th))\s+to\s+(?:the\s+)?last\b"#, options: .caseInsensitive)
 
-    /// A Y that goes on to another place ("blue and the third red to green"): two changes, not one.
+    /// A Y that goes on to another place ("blue and the third red to green", "blue, then the last to …"): two changes.
     private static let another = try! NSRegularExpression(
-        pattern: #"\band\s+(?:change\s+)?the\s+(?:"# + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th)|last)\b.*\sto\s"#, options: .caseInsensitive)
+        pattern: #"\bthe\s+(?:"# + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th)|last)\b.*\sto\s"#, options: .caseInsensitive)
 
     /// The place `utterance` names; nil when it isn't a change that numbers a word, when it makes two changes, when the
     /// selection has the words as said ("change the second week to …" over "the second week"), or lacks the word.
@@ -52,19 +52,35 @@ struct OneOfSeveral: Equatable {
         }
         guard n > 0 else { return nil }
         guard n <= places.count else { return .tooFew(places.count) }
-        var range = places[fromEnd ? places.count - n : n - 1]
-        // "the third report" to "the summary" over "the report", or "the third red" to "blue bowl" over "red bowl": Y
-        // brings the word next to it, which would double.
-        let words = SpeechMetrics.words(y)
-        if words.count > 1 {
-            let before = ns.range(of: #"[\p{L}\p{N}'’]+[ \t]+$"#, options: .regularExpression, range: NSRange(location: 0, length: range.location))
-            let end = NSMaxRange(range)
-            let after = ns.range(of: #"^[ \t]+[\p{L}\p{N}'’]+"#, options: .regularExpression, range: NSRange(location: end, length: ns.length - end))
-            if before.location != NSNotFound, SpeechMetrics.words(ns.substring(with: before)) == [words.first!] { range = NSUnionRange(before, range) }
-            if after.location != NSNotFound, SpeechMetrics.words(ns.substring(with: after)) == [words.last!] { range = NSUnionRange(range, after) }
-        }
-        return .one(OneOfSeveral(range: range, utterance: "change \(ns.substring(with: range)) to \(y)"))
+        let range = places[fromEnd ? places.count - n : n - 1]
+        return .one(OneOfSeveral(range: range, utterance: "change \(ns.substring(with: range)) to \(alone(y, at: range, in: ns))"))
     }
+
+    /// Y without the words it shares with the text around the place, which would double: "the summary" is "summary"
+    /// after "the", "blue bowl in the box" is "blue" before "bowl in the box". At least one word stays, and a spelling
+    /// ("A B C" after "a") stays whole.
+    private static func alone(_ y: String, at range: NSRange, in ns: NSString) -> String {
+        guard !Pipeline.saysLetters(y) else { return y }
+        func words(_ s: NSString, _ ranges: [NSRange]) -> [String] { ranges.map { s.substring(with: $0).lowercased().replacingOccurrences(of: "’", with: "'") } }
+        let ny = y as NSString, end = NSMaxRange(range)
+        let said = word.matches(in: y, range: NSRange(location: 0, length: ny.length)).map(\.range)
+        let before = words(ns, neighbours(#"(?:[\p{L}\p{N}'’]+[ \t]+)+$"#, NSRange(location: 0, length: range.location), in: ns))
+        let after = words(ns, neighbours(#"^(?:[ \t]+[\p{L}\p{N}'’]+)+"#, NSRange(location: end, length: ns.length - end), in: ns))
+        let yw = words(ny, said)
+        guard yw.count > 1 else { return y }
+        let p = (0..<yw.count).last { $0 <= before.count && before.suffix($0).elementsEqual(yw.prefix($0)) } ?? 0
+        let q = (0..<(yw.count - p)).last { $0 <= after.count && after.prefix($0).elementsEqual(yw.suffix($0)) } ?? 0
+        guard p + q > 0 else { return y }
+        return ny.substring(with: NSUnionRange(said[p], said[yw.count - q - 1]))
+    }
+
+    /// The words in the run `pattern` matches at one end of `range`: those with only spaces between them and it.
+    private static func neighbours(_ pattern: String, _ range: NSRange, in ns: NSString) -> [NSRange] {
+        let run = ns.range(of: pattern, options: .regularExpression, range: range)
+        return run.location == NSNotFound ? [] : word.matches(in: ns as String, range: run).map(\.range)
+    }
+
+    private static let word = try! NSRegularExpression(pattern: #"[\p{L}\p{N}'’]+"#)
 }
 
 extension Pipeline {

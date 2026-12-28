@@ -40,6 +40,14 @@ func theNumberedWordChanges(_ said: String, _ want: String) async {
     #expect(r.trace.first?.name == "oneOfSeveral")
 }
 
+@Test func wordsSharedWithTheTextAroundDoNotDouble() async {
+    let boxes = "The red bowl in the box, and the red bowl in the box."
+    for y in ["blue bowl in the box", "the blue bowl in the box", "and the blue bowl"] {
+        #expect(await run("change the second red to \(y)", over: boxes).outcome
+            == .replaceSelection("The red bowl in the box, and the blue bowl in the box.", label: "Corrected"))
+    }
+}
+
 @Test func aNumberBeyondTheLastSaysHowMany() async {
     #expect(await run("change the fifth red to blue", over: cups).outcome == .error("That word is there only 3 times"))
     #expect(await run("change the fourth to last red to blue", over: cups).outcome == .error("That word is there only 3 times"))
@@ -53,6 +61,8 @@ func theNumberedWordChanges(_ said: String, _ want: String) async {
     ("change red to blue", cups),
     ("make the third one shorter", cups),
     ("change the second red to blue and the third red to green", cups),  // two changes
+    ("change the second red to blue then the third red to green", cups),
+    ("change the second red to blue, the third red to green", cups),
     ("change the second to last week", "The first week, the second and the last."),  // Y is "last week"
 ])
 func aChangeWithoutANumberedWordGoesOn(_ said: String, _ selection: String) {
