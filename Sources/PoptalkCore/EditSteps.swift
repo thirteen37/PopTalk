@@ -72,10 +72,9 @@ extension Pipeline {
     /// the rest of `run`, for any other edit and when the reply doesn't fit the text. A plain "change X to Y" keeps its own path.
     func editBySteps(_ transcript: String, selection: String, carryOut: (String) async -> String, mark: (Bool, Double?, String?) -> Void) async -> PipelineResult? {
         guard let stepsComplete, (selection as NSString).length <= Self.stepsMaxText else { return nil }
-        // Hardly a "which one" to ask, so no wait: no word that was said is in the text twice, "replace this with …", X
-        // there once with a Y spelled out, or with one too short to hold a second change.
-        let there = Dictionary(SpeechMetrics.words(selection).map { ($0, 1) }, uniquingKeysWith: +)
-        guard SpeechMetrics.words(transcript).contains(where: { there[$0, default: 0] > 1 }) else { return nil }
+        // Nothing to ask, so no wait: "replace this with …", X there once with a Y spelled out, or with one too short to
+        // hold a second change.
+        guard Self.mayNeedSteps(transcript, selection: selection) else { return nil }
         let all = NSRange(location: 0, length: (transcript as NSString).length)
         if Self.replaceWith.firstMatch(in: transcript, range: all) != nil || Self.changeAsSpelled(transcript, selection: selection) != nil { return nil }
         if Self.changeAsSaid(transcript, selection: selection) != nil, let y = Self.changeParts(transcript)?.y, SpeechMetrics.words(y).count <= 3 { return nil }
@@ -111,6 +110,28 @@ extension Pipeline {
             mark(false, seconds, "void")
             return nil
         }
+    }
+
+    /// Whether there can be a "which one", or more than one change: a word that was said is in the text twice (also as its
+    /// plural, "the three reallys"), or what was said has words from two places in the text.
+    static func mayNeedSteps(_ transcript: String, selection: String) -> Bool {
+        let said = SpeechMetrics.words(transcript), text = SpeechMetrics.words(selection)
+        let there = Dictionary(text.map { ($0, 1) }, uniquingKeysWith: +)
+        if said.contains(where: { word in
+            ["", "s", "es", "'s"].contains { word.hasSuffix($0) && there[String(word.dropLast($0.count)), default: 0] > 1 }
+        }) { return true }
+        // Runs of words that are side by side in both; one of only short words ("to the") says nothing.
+        var runs: Set<[String]> = [], i = 0
+        while i < said.count {
+            var length = 0
+            for start in text.indices where text[start] == said[i] {
+                length = max(length, zip(text[start...], said[i...]).prefix { $0 == $1 }.count)
+            }
+            let run = Array(said[i..<(i + length)])
+            if run.contains(where: { $0.count > 3 }) { runs.insert(run) }
+            i += max(length, 1)
+        }
+        return runs.count > 1
     }
 
     /// The overlay's message when an edit names, say, the fifth of three.

@@ -88,6 +88,16 @@ func anEditWithNothingToAskDoesNotWait(_ said: String, _ want: String, _ label: 
     #expect(!r.trace.contains { $0.name == "editSteps" })
 }
 
+@Test(arguments: [
+    ("change the first three reallys to very", "It is really, really, really late.", true),
+    ("grinding to squealing, left to right, and louder to worse", "A grinding noise on the left side gets louder.", true),
+    ("make it friendlier", "A grinding noise on the left side gets louder.", false),
+    ("change grinding noise to squeal", "A grinding noise on the left side gets louder.", false),
+])
+func onlyAnEditThatMayHoldAChoiceOrTwoChangesAsks(_ said: String, _ text: String, _ asks: Bool) {
+    #expect(Pipeline.mayNeedSteps(said, selection: text) == asks)
+}
+
 @Test func theStepsPromptIsTheTrainedOne() throws {
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../training/ops_data.py")
     let source = try String(contentsOf: script, encoding: .utf8)
