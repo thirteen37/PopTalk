@@ -72,7 +72,10 @@ extension Pipeline {
     /// the rest of `run`, for any other edit and when the reply doesn't fit the text. A plain "change X to Y" keeps its own path.
     func editBySteps(_ transcript: String, selection: String, carryOut: (String) async -> String, mark: (Bool, Double?, String?) -> Void) async -> PipelineResult? {
         guard let stepsComplete, (selection as NSString).length <= Self.stepsMaxText else { return nil }
-        // X there once and a Y too short to hold a second change: nothing to ask.
+        // Nothing to ask, so no wait: "replace this with …", X there once with a Y spelled out, or with one too short
+        // to hold a second change.
+        let all = NSRange(location: 0, length: (transcript as NSString).length)
+        if Self.replaceWith.firstMatch(in: transcript, range: all) != nil || Self.changeAsSpelled(transcript, selection: selection) != nil { return nil }
         if Self.changeAsSaid(transcript, selection: selection) != nil, let y = Self.changeParts(transcript)?.y, SpeechMetrics.words(y).count <= 3 { return nil }
         let start = Date(), words = (transcript + " " + selection).split(whereSeparator: \.isWhitespace).count
         let messages = [ChatMessage(role: "system", content: Self.stepsPrompt), ChatMessage(role: "user", content: "Text: \(selection)\nSaid: \(transcript)")]

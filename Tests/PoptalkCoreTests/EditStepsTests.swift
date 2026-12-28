@@ -75,9 +75,15 @@ func otherRepliesLeaveTheEditAlone(_ steps: String?, _ note: String) async {
     #expect(record?.fired == false && record?.note == note)
 }
 
-@Test func aShortChangeOfAWordThereOnceDoesNotAsk() async {
-    let r = await run("change plate to dish", over: cups, steps: nil)
-    #expect(r.outcome == .replaceSelection("The red cup, the red dish and the red bowl.", label: "Corrected"))
+@Test(arguments: [
+    ("change plate to dish", "The red cup, the red dish and the red bowl.", "Corrected"),
+    ("change plate to Priya, P R I Y A", "The red cup, the red Priya and the red bowl.", "Corrected"),
+    ("replace this with see you at noon", "See you at noon.", "Replaced"),
+])
+func anEditWithNothingToAskDoesNotWait(_ said: String, _ want: String, _ label: String) async {
+    let r = await run(said, over: cups, steps: nil)
+    guard case .replaceSelection(let text, let how) = r.outcome else { Issue.record("\(r.outcome)"); return }
+    #expect(text.trimmingCharacters(in: .punctuationCharacters) == want.trimmingCharacters(in: .punctuationCharacters) && how == label)
     #expect(!r.trace.contains { $0.name == "editSteps" })
 }
 
