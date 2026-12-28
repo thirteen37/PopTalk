@@ -154,7 +154,7 @@ public struct Pipeline: Sendable {
         if case .replaceSelection(let text, let label) = res.outcome, !res.asHeard, let selection = r.selection,
            let lower = Self.spelledInLowercase(text, utterance: r.transcript, selection: selection) {
             res.outcome = .replaceSelection(lower, label: label)
-            res.vocabularyOffer = nil  // a dictionary word is no vocabulary term
+            res.vocabularyOffer = nil  // an ordinary word is no vocabulary term
         }
         // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
         if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {

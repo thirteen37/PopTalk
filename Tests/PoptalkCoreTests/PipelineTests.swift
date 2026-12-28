@@ -682,7 +682,7 @@ func spelledWordsGoInAsSpelled(_ said: String, _ selection: String, _ expected: 
     #expect(calls.models.isEmpty)
 }
 
-// A dictionary word spelled out keeps the case of the word it replaces; a name, or a capital asked for, stays.
+// A homophone spelled out keeps the case of the word it replaces; any other spelling is cased as a name.
 @Test(arguments: [
     ("change no to K N O W", "I no the way.", "I know the way."),
     ("change no to know, K N O W", "I no the way.", "I know the way."),
@@ -690,15 +690,19 @@ func spelledWordsGoInAsSpelled(_ said: String, _ selection: String, _ expected: 
     ("change peace to P I E C E", "Peace of cake.", "Piece of cake."),
     ("change cafe to K A F K A", "It goes through cafe first.", "It goes through Kafka first."),
 ])
-func aSpelledDictionaryWordKeepsTheCase(_ said: String, _ selection: String, _ want: String) async {
+func aSpelledHomophoneKeepsTheCase(_ said: String, _ selection: String, _ want: String) async {
     let r = await pipeline(reply: edit("correct", want)).run(req(said, selection: selection))
     #expect(r.outcome == .replaceSelection(want, label: "Corrected"))
 }
 
-@Test func aSpelledWordAskedForWithACapitalKeepsIt() {
-    #expect(Pipeline.spelledInLowercase("Ask Mark now.", utterance: "change bark to Mark, M A R K", selection: "Ask bark now.") == nil)
-    #expect(Pipeline.spelledInLowercase("Ask Mark now.", utterance: "change bark to capital M A R K", selection: "Ask bark now.") == nil)
-    #expect(Pipeline.spelledInLowercase("Ask Mark now.", utterance: "change bark to M A R K", selection: "Ask bark now.") == "Ask mark now.")
+@Test func aSpelledWordKeepsACapitalAskedForOrPossiblyAName() {
+    func lower(_ said: String, _ was: String, _ now: String) -> String? {
+        Pipeline.spelledInLowercase("Ask \(now) today.", utterance: said, selection: "Ask \(was) today.")
+    }
+    #expect(lower("change rows to R O S E", "rows", "Rose") == "Ask rose today.")
+    #expect(lower("change rows to Rose, R O S E", "rows", "Rose") == nil)
+    #expect(lower("change rows to capital R O S E", "rows", "Rose") == nil)
+    #expect(lower("change grays to G R A C E", "grays", "Grace") == nil)
 }
 
 @Test func aModelReplyWithoutTheSpelledLettersIsTurnedDown() async {
