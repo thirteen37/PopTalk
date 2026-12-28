@@ -335,9 +335,29 @@ extension Pipeline {
     /// under 3 were said. The first few may be a name heard as letters ("R J A J A Y" is "Ajay"), so the last half,
     /// at least 3, will do.
     static func keepsSpelling(_ reply: String, utterance: String) -> Bool {
-        let letters = SpeechMetrics.words(utterance).reversed().prefix { $0.count == 1 && $0.first!.isLetter }.reversed().joined()
+        let letters = lettersAtEnd(utterance)
         guard letters.count >= 3 else { return true }
         return reply.lowercased().filter(\.isLetter).contains(letters.suffix(max(3, (letters.count + 1) / 2)))
+    }
+
+    /// The letters said one by one at the end of an utterance, lowercased and joined.
+    private static func lettersAtEnd(_ utterance: String) -> String {
+        SpeechMetrics.words(utterance).reversed().prefix { $0.count == 1 && $0.first!.isLetter }.reversed().joined()
+    }
+
+    /// An edit's `text` with a dictionary word spelled out ("change no to K N O W") in lowercase, when the word it
+    /// replaced was: a spelling is capitalized as a name, and "Know" isn't one. Nil when nothing changes: another
+    /// casing was asked for, the word was said with a capital before its letters ("Mark, M A R K"), or it's a name.
+    static func spelledInLowercase(_ text: String, utterance: String, selection: String) -> String? {
+        let letters = lettersAtEnd(utterance), name = letters.prefix(1).uppercased() + letters.dropFirst()
+        let casing = ["capital", "capitals", "caps", "uppercase", "upper"]
+        guard letters.count >= 3, !SpeechMetrics.words(utterance).contains(where: casing.contains), isCommonWord(letters),
+              !utterance.split(whereSeparator: { !$0.isLetter }).contains(where: { $0 == name }) else { return nil }
+        let shared = zip(text, selection).prefix { $0 == $1 }.count
+        let rest = text.dropFirst(shared)
+        guard rest.hasPrefix(name), rest.dropFirst(name.count).first?.isLetter != true,
+              selection.dropFirst(shared).first?.isLowercase == true else { return nil }
+        return String(text.prefix(shared)) + letters + String(rest.dropFirst(name.count))
     }
 
     /// X without the words that only point at it: "the", "where it says" (#218).

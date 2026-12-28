@@ -151,6 +151,11 @@ public struct Pipeline: Sendable {
     public func run(_ r: Request) async -> PipelineResult {
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
+        if case .replaceSelection(let text, let label) = res.outcome, !res.asHeard, let selection = r.selection,
+           let lower = Self.spelledInLowercase(text, utterance: r.transcript, selection: selection) {
+            res.outcome = .replaceSelection(lower, label: label)
+            res.vocabularyOffer = nil  // a dictionary word is no vocabulary term
+        }
         // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
         if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {
             res.outcome = Self.changeParts(Self.stripHesitations(r.transcript)) != nil ? .error(Self.notFound) : .nothing
@@ -159,6 +164,9 @@ public struct Pipeline: Sendable {
         }
         if res.outcome == .error(Self.notFound), let selection = r.selection {
             res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
+            if let near = res.nearest, let lower = Self.spelledInLowercase(near.text, utterance: r.transcript, selection: selection) {
+                res.nearest = NearestChange(from: near.from, to: near.to.lowercased(), text: lower)
+            }
             trace.append(StageRecord("nearest", fired: res.nearest != nil))
         }
         res.trace = trace
