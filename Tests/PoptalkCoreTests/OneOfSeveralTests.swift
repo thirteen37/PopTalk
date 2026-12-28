@@ -31,6 +31,7 @@ private let cups = "The red cup, the red plate and the red bowl."
     ("replace the second red with dark blue", "The red cup, the dark blue plate and the red bowl."),
     ("the second red should be blue", "The red cup, the blue plate and the red bowl."),
     ("change the third red to the blue", "The red cup, the red plate and the blue bowl."),  // not "the the blue"
+    ("change the third red to a blue", "The red cup, the red plate and a blue bowl."),
     ("change the second red to R E A D", "The red cup, the read plate and the red bowl."),
     ("change the second the to a", "The red cup, a red plate and the red bowl."),
 ])
@@ -63,6 +64,10 @@ func theNumberedWordChanges(_ said: String, _ want: String) async {
     ("change the second red to blue and the third red to green", cups),  // two changes
     ("change the second red to blue then the third red to green", cups),
     ("change the second red to blue, the third red to green", cups),
+    ("replace the second red with blue and the third red with green", cups),
+    ("change the second red to blue and bowl to dish", cups),
+    ("change the third red to blue please", cups),
+    ("change the third red to blue not red", cups),
     ("change the second to last week", "The first week, the second and the last."),  // Y is "last week"
 ])
 func aChangeWithoutANumberedWordGoesOn(_ said: String, _ selection: String) {

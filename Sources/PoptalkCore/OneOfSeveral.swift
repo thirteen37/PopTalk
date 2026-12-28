@@ -28,16 +28,16 @@ struct OneOfSeveral: Equatable {
     private static let toLast = try! NSRegularExpression(
         pattern: "\\b(" + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th))\s+to\s+(?:the\s+)?last\b"#, options: .caseInsensitive)
 
-    /// A Y that goes on to another place ("blue and the third red to green", "blue, then the last to …"): two changes.
-    private static let another = try! NSRegularExpression(
-        pattern: #"\bthe\s+(?:"# + ordinals.joined(separator: "|") + #"|\d+(?:st|nd|rd|th)|last)\b.*\sto\s"#, options: .caseInsensitive)
+    /// A Y that may be more than the words to put in: a second change ("blue and the third red to green", "blue and
+    /// replace the last with green") or a remark ("blue please", "blue not red"). Those go to the model.
+    private static let more = try! NSRegularExpression(pattern: #"\b(?:to|with|into|please|not)\b"#, options: .caseInsensitive)
 
-    /// The place `utterance` names; nil when it isn't a change that numbers a word, when it makes two changes, when the
-    /// selection has the words as said ("change the second week to …" over "the second week"), or lacks the word.
+    /// The place `utterance` names; nil when it isn't a change that numbers a word, when it may say more than one
+    /// change, when the selection has the words as said ("change the second week to …" over "the second week"), or lacks the word.
     static func find(_ utterance: String, in selection: String) -> Found? {
         let utterance = toLast.stringByReplacingMatches(in: utterance, range: NSRange(utterance.startIndex..., in: utterance), withTemplate: "$1 last")
         guard let (x, y) = Pipeline.changeParts(utterance), !y.isEmpty,
-              another.firstMatch(in: y, range: NSRange(y.startIndex..., in: y)) == nil else { return nil }
+              more.firstMatch(in: y, range: NSRange(y.startIndex..., in: y)) == nil else { return nil }
         let (nx, ns) = (x as NSString, selection as NSString)
         guard let m = position.firstMatch(in: x, range: NSRange(location: 0, length: nx.length)),
               Pipeline.occurrences(of: Pipeline.droppingPointer(x), in: selection) == 0 else { return nil }
@@ -52,7 +52,13 @@ struct OneOfSeveral: Equatable {
         }
         guard n > 0 else { return nil }
         guard n <= places.count else { return .tooFew(places.count) }
-        let range = places[fromEnd ? places.count - n : n - 1]
+        var range = places[fromEnd ? places.count - n : n - 1]
+        // "the third red" to "a blue" over "the red": one article for the other.
+        let articles = ["the", "a", "an"], before = ns.range(of: #"(?<![\p{L}\p{N}'’])(?:the|an?)[ \t]+$"#, options: [.regularExpression, .caseInsensitive],
+                                                             range: NSRange(location: 0, length: range.location))
+        let yw = SpeechMetrics.words(y)
+        if before.location != NSNotFound, yw.count > 1, articles.contains(yw[0]), !Pipeline.saysLetters(y),
+           SpeechMetrics.words(ns.substring(with: before)) != [yw[0]] { range = NSUnionRange(before, range) }
         return .one(OneOfSeveral(range: range, utterance: "change \(ns.substring(with: range)) to \(alone(y, at: range, in: ns))"))
     }
 
