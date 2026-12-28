@@ -532,6 +532,16 @@ Some words of a dictation are about the text instead of part of it: "colon" and 
 - **Training.** Rows, inputs and targets, come from the Claude teacher, checked by a second blind pass (`training/meta_data.py`, `training/lora-meta2.yaml`). `training/meta_pass.py` scores it on `training/meta_heldout.jsonl`; `training/meta_replay.py` counts what it changes on local history, printing masked shapes only.
 - **Benching.** `PoptalkBench --instructions off` skips the pass, `--instructions DIR` runs another adapter.
 
+## Edit steps
+
+An edit can say which of several words it means ("change the third red to blue", "drop the last very", "all but the first"), in any wording. The edit model counts badly, so a separate pass reads the text and what was said and replies with steps, and code finds the places (`Sources/PoptalkCore/EditSteps.swift`).
+
+- **The model.** `adapters/gemma-4-e2b-poptalk-steps`, a LoRA adapter for base E2B, swapped in on the cleanup model like the spoken-instruction one (`ModelSettings.stepsFineTune`). With a cleanup model it doesn't fit (E4B), the pass is skipped.
+- **The reply** is one step per line, `change | 3 | red | blue` or `remove | -1 | very`, or NONE. Which is a number from the start or the end, a list, `not 1`, `all`, or `?` when it wasn't said.
+- **When it's used.** Only when a step says which one, or there are two or more steps. Everything else goes on as if the pass hadn't run, about 0.2 s later. It isn't asked for a short "change X to Y" with X in the text once.
+- **Training.** Texts, edits and steps come from the Claude teacher; a second, blind pass does each edit by hand, and rows that differ are dropped (`training/ops_data.py`, `training/lora-ops1.yaml`). `training/edit_ops.py` scores it.
+- **Benching.** `PoptalkBench --steps off` skips the pass, `--steps DIR` runs another adapter.
+
 ## Speed
 
 On an M-series Mac, the time from releasing the key to inserted text is usually under a second.

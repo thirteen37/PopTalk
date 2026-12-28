@@ -241,9 +241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The spoken-instruction pass's call. It only runs on a model that is ready, so a press never waits for the load.
-    private func makeInstructionComplete() -> Pipeline.Complete {
-        let ready = Set(modelStatus.filter { $0.value == .ready }.keys), call = MLXProvider.instructionComplete()
+    /// The spoken-instruction or edit-steps pass's call. It only runs on a model that is ready, so a press never waits for the load.
+    private func whenReady(_ call: @escaping Pipeline.Complete) -> Pipeline.Complete {
+        let ready = Set(modelStatus.filter { $0.value == .ready }.keys)
         return { model, messages, json, timeout in
             guard ready.contains(model) else { throw Pipeline.ModelLoading() }
             return try await call(model, messages, json, timeout)
@@ -552,7 +552,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (pipeline.termScore, pipeline.fidelityScore) = (MLXProvider.termScore, MLXProvider.yesNoScore)
         pipeline.snippets = snippets.snippets
         (pipeline.formatComplete, pipeline.formatModel) = (models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete, models.formatModel)
-        pipeline.instructionComplete = makeInstructionComplete()
+        pipeline.instructionComplete = whenReady(MLXProvider.instructionComplete())
+        pipeline.stepsComplete = whenReady(MLXProvider.stepsComplete())
         let id = UUID()
         // Before apply, which moves lastInsert to this request. With history on or off: Stats counts them (#202).
         let focused = cleanup == nil ? TextIO.focusedElement() : nil
@@ -1045,7 +1046,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // #170: the preview shows the formatted text
         (pipeline.formatComplete, pipeline.formatModel) = (fixed.models.formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXProvider.baseComplete,
                                                              fixed.models.formatModel)
-        pipeline.instructionComplete = makeInstructionComplete()
+        pipeline.instructionComplete = whenReady(MLXProvider.instructionComplete())
+        pipeline.stepsComplete = whenReady(MLXProvider.stepsComplete())
         let task = Task { [weak self] () -> PipelineResult? in
             let r = await LivePreview.$speculative.withValue(true) { await pipeline.run(request) }
             guard !Task.isCancelled else { return nil }

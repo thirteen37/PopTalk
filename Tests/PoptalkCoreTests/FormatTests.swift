@@ -584,7 +584,7 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
 }
 
 // #170: the format fine-tune swaps in place of the cleanup fine-tune's LoRA weights (`MLXProvider.AdapterSwap`), so it
-// needs the same base and shape; with another it would run as the base (LoRA off). The spoken-instruction adapter too.
+// needs the same base and shape; with another it would run as the base (LoRA off). The spoken-instruction and edit-steps adapters too.
 @Test func theSwappedFineTunesAreShapedLikeTheCleanupFineTune() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..")
     func config(_ id: String) throws -> [String: Any] {
@@ -592,7 +592,7 @@ private func dictate(_ t: String, _ style: AppFormatStyle?, cleanup: CleanupLeve
         return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("adapter_config.json"))) as? [String: Any])
     }
     let a = try config(ModelSettings.fineTune)
-    for id in [ModelSettings.formatFineTune, ModelSettings.instructionFineTune] {
+    for id in [ModelSettings.formatFineTune, ModelSettings.instructionFineTune, ModelSettings.stepsFineTune] {
         let b = try config(id)
         for key in ["model", "fine_tune_type", "num_layers"] { #expect("\(a[key] ?? "")" == "\(b[key] ?? "")", "\(id) \(key)") }
         let (pa, pb) = (try #require(a["lora_parameters"] as? [String: Any]), try #require(b["lora_parameters"] as? [String: Any]))

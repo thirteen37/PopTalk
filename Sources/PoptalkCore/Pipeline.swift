@@ -120,6 +120,8 @@ public struct Pipeline: Sendable {
     /// The spoken-instruction pass (`SpokenInstructions.swift`), on the cleanup model: nil skips it. Not wrapped by a
     /// `ModelCallRecorder` either.
     public var instructionComplete: Complete?
+    /// The edit-steps pass (`EditSteps.swift`), on the cleanup model: nil skips it. Not wrapped either.
+    public var stepsComplete: Complete?
     /// Saved snippets (#239): a dictation that is only a trigger inserts its text, before any other step.
     public var snippets: [Snippet] = []
 
@@ -149,7 +151,6 @@ public struct Pipeline: Sendable {
         options: .caseInsensitive)
 
     public func run(_ r: Request) async -> PipelineResult {
-        if let res = await runOneOfSeveral(r) { return res }
         var trace: [StageRecord] = []
         var res = await run(r, trace: &trace)
         if case .replaceSelection(let text, let label) = res.outcome, !res.asHeard, let selection = r.selection,
@@ -163,7 +164,7 @@ public struct Pipeline: Sendable {
             res.modelAction = res.modelAction ?? EditAction.replace.rawValue
             res.vocabularyOffer = nil
         }
-        if res.outcome == .error(Self.notFound), let selection = r.selection {
+        if res.outcome == .error(Self.notFound), res.nearest == nil, let selection = r.selection {
             res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
             if let near = res.nearest, let lower = Self.spelledInLowercase(near.text, utterance: r.transcript, selection: selection) {
                 res.nearest = NearestChange(from: near.from, to: near.to.lowercased(), text: lower)
@@ -349,6 +350,9 @@ public struct Pipeline: Sendable {
             let text = ns.substring(from: m.range.length)
             return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(cased(text), label: "Replaced"))
         }
+        // "Change the third red to blue", "drop the last very": the model says which words, code finds them.
+        let stepped = await editBySteps(transcript, selection: selection, carryOut: carryOut) { mark("editSteps", $0, seconds: $1, note: $2) }
+        if let stepped { return stepped }
         // #234: "change X to Y" with Y spelled after the word, spelled with "space", or with how to write it; before
         // `spelledWord`, which would take only the last spelled word ("L E E" of "K A I space L E E").
         let asSpelled = Self.changeAsSpelled(transcript, selection: selection)

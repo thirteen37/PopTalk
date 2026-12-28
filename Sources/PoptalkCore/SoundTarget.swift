@@ -109,9 +109,10 @@ extension Pipeline {
     /// match's: word by word when the word counts match, or a one-word `y` capitalized when all the match's words are
     /// ("by Dalvena" → "by Dalvenna", "from Marrow Venko" → "from Marovenko"). Otherwise `y` as said ("the Quorbit" →
     /// "the core bit"). A capital that only opens a sentence isn't a name's.
-    static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false) -> String? {
+    /// `lastOnly`: just the last match.
+    static func replacingWord(_ x: String, with y: String, in selection: String, followCase: Bool = false, lastOnly: Bool = false) -> String? {
         let ns = selection as NSString
-        let matches = wholeWord(x).matches(in: selection, range: NSRange(location: 0, length: ns.length))
+        let all = wholeWord(x).matches(in: selection, range: NSRange(location: 0, length: ns.length)), matches = lastOnly ? all.suffix(1) : all[...]
         guard !matches.isEmpty else { return nil }
         func capped<S: StringProtocol>(_ s: S) -> String { s.prefix(1).uppercased() + s.dropFirst() }
         func opens(_ r: NSRange) -> Bool {
