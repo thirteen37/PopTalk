@@ -16,6 +16,9 @@ public enum ModelSettings {
     /// The adapter of the spoken-instruction pass (`Pipeline.instructionComplete`), swapped in the same way: "colon" and
     /// "slash" said as symbols, how to write or spell something, line breaks (training/lora-meta2.yaml).
     public static let instructionFineTune = "adapters/gemma-4-e2b-poptalk-instructions"
+    /// The adapter of the edit-steps pass (`Pipeline.stepsComplete`), swapped in the same way: which words a spoken edit
+    /// changes or removes, and which of several (training/lora-ops1.yaml).
+    public static let stepsFineTune = "adapters/gemma-4-e2b-poptalk-steps"
     /// format1 (16 layers, v7's and v8's shape; no longer bundled), saved by the picker before format2: read as
     /// `formatFineTune`, since v9's and v10's 22 layers can't take it.
     static let oldFormatFineTune = "adapters/gemma-4-e2b-poptalk-format1"

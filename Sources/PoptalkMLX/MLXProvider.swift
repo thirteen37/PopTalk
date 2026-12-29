@@ -300,6 +300,11 @@ public enum MLXProvider {
         sideComplete(adapter: adapter, required: true)
     }
 
+    /// The edit-steps pass's call (`Pipeline.stepsComplete`), the same way.
+    public static func stepsComplete(adapter: String = ModelSettings.stepsFineTune) -> Pipeline.Complete {
+        sideComplete(adapter: adapter, required: true)
+    }
+
     /// A format adapter in place of a model's own LoRA adapter, and back (#170). Both stay resident (`adapters`).
     /// On an adapter model only the LoRA weights change: `update(parameters:)` points the model's LoRA layers at the
     /// other adapter's `lora_a`/`lora_b` arrays, with no module replaced (`swapAdapters` checks both have one shape).

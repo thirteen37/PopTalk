@@ -903,6 +903,10 @@ let formatCall = formatAdapter.map(MLXProvider.formatComplete(adapter:)) ?? MLXP
 let instructionAdapter = opt("--instructions").flatMap { $0 == "on" ? nil : $0 } ?? ModelSettings.instructionFineTune
 if instructionAdapter != "off", !FileManager.default.fileExists(atPath: instructionAdapter + "/adapter_config.json") { fail("no adapter at \(instructionAdapter)") }
 let instructionCall: Pipeline.Complete? = instructionAdapter == "off" ? nil : MLXProvider.instructionComplete(adapter: instructionAdapter)
+/// The edit-steps pass, as the app runs it: --steps off skips it, on (the default) runs the app's adapter, DIR another one.
+let stepsAdapter = opt("--steps").flatMap { $0 == "on" ? nil : $0 } ?? ModelSettings.stepsFineTune
+if stepsAdapter != "off", !FileManager.default.fileExists(atPath: stepsAdapter + "/adapter_config.json") { fail("no adapter at \(stepsAdapter)") }
+let stepsCall: Pipeline.Complete? = stepsAdapter == "off" ? nil : MLXProvider.stepsComplete(adapter: stepsAdapter)
 if formatModel != nil, opt("--format-adapter") != nil { fail("--format-model and --format-adapter don't go together") }
 if let path = opt("--format-cases") {
     struct Run: Encodable {
@@ -1047,7 +1051,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             for t in r.vocabulary { try store.add(saved.terms.first { $0.text == t } ?? VocabTerm(text: t)) }
             var p = Pipeline(complete: complete, vocabulary: store, cleanupModel: model, editModel: model)
             p.remembers = false
-            p.instructionComplete = instructionCall
+            (p.instructionComplete, p.stepsComplete) = (instructionCall, stepsCall)
             let t = Date()
             let res = await p.run(Request(transcript: r.transcript, selection: r.selection,
                                           context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
@@ -1332,7 +1336,7 @@ let pipeline = { (calls: ModelCallRecorder?, vocabulary: [String]) in
                      cleanupModel: cleanupModel, editModel: editModel, features: features)
     if provider == "mlx" { p.termScore = MLXProvider.termScore }
     if provider == "mlx", formatOn { (p.formatComplete, p.formatModel) = (formatCall, formatModel) }
-    if provider == "mlx" { p.instructionComplete = instructionCall }
+    if provider == "mlx" { (p.instructionComplete, p.stepsComplete) = (instructionCall, stepsCall) }
     if levels { p.levels = true }
     return p
 }
