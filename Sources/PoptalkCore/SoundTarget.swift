@@ -428,7 +428,7 @@ extension Pipeline {
 
     /// `isPlainWords`, or that but for one letter on its own ("vitamin C"): the offer shows Y, so the user can judge it.
     /// More letters are a spelling that couldn't be read.
-    private static func isOfferable(_ y: String) -> Bool {
+    static func isOfferable(_ y: String) -> Bool {
         let words = y.split(separator: " ")
         let rest = words.filter { !($0.count == 1 && $0.first!.isLetter) }
         return isPlainWords(y) || words.count == rest.count + 1 && !rest.isEmpty && isPlainWords(rest.joined(separator: " "))

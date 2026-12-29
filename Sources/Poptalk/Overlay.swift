@@ -134,14 +134,26 @@ final class Overlay {
         show(Self.errorHUD(msg, heard: heard, retry: retry, fix: fix), for: fix != nil ? 6 : heard == nil ? 3 : 4)
         Sounds.play(.problem)
     }
-    /// An edit that found no word, with the nearest one offered: a right-⌥ tap runs `onAccept`, otherwise it times out.
-    func showNearest(_ msg: String, _ near: NearestChange, heard: String, onAccept: @escaping () -> Void) {
-        let seconds = max(Self.outcomeSeconds, 6)
-        show(Self.nearestHUD(msg, near, heard: heard, seconds: seconds), for: seconds)
+    /// An edit that found no word, with the nearest changes offered: a right-⌥ tap runs `onAccept` with the first, and
+    /// with several the keys 1 to 4 pick one; otherwise it times out.
+    func showNearest(_ msg: String, _ choices: [NearestChange], heard: String, onAccept: @escaping (Int) -> Void) {
+        let seconds = max(Self.outcomeSeconds, choices.count > 1 ? 10 : 6)
+        show(Self.nearestHUD(msg, choices, heard: heard, seconds: seconds), for: seconds)
         Sounds.play(.problem)
-        tapAccept = onAccept
+        tapAccept = { onAccept(0) }
         hidesOnTyping = true
+        if choices.count > 1 { (pick, digits) = (onAccept, choices.count) }
     }
+    /// The key `n` + 1, while `digits` are on.
+    func picked(_ n: Int) {
+        let pick = pick
+        (self.pick, tapAccept, digits) = (nil, nil, 0)
+        pick?(n)
+    }
+    private var pick: ((Int) -> Void)?
+    /// How many number keys pick a change now; `onChoices` hears each change.
+    private var digits = 0 { didSet { if digits != oldValue { onChoices(digits) } } }
+    var onChoices: (Int) -> Void = { _ in }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
 
     /// "Clean up now" after a raw insert. A right-⌥ tap (`tapAccept`) runs `onAccept` if `isValid()` still holds;
@@ -174,7 +186,7 @@ final class Overlay {
     @discardableResult
     func tapped() -> Bool {
         let accept = tapAccept
-        tapAccept = nil
+        (tapAccept, pick, digits) = (nil, nil, 0)
         accept?()
         return accept != nil
     }
@@ -237,7 +249,7 @@ final class Overlay {
 
     func hide() {
         hideWork?.cancel()
-        (tapAccept, tapUndo, hidesOnTyping) = (nil, nil, false)
+        (tapAccept, tapUndo, hidesOnTyping, pick, digits) = (nil, nil, false, nil, 0)
         preview = nil
         fieldRead = false
         sparkles = .init()
@@ -330,10 +342,13 @@ final class Overlay {
         return h
     }
 
-    static func nearestHUD(_ msg: String, _ near: NearestChange, heard: String, seconds: TimeInterval) -> HUD {
+    static func nearestHUD(_ msg: String, _ choices: [NearestChange], heard: String, seconds: TimeInterval) -> HUD {
         var h = errorHUD(msg + ".", heard: heard)
-        h.main = "Change “\(near.from)” to “\(near.to)”?"
         (h.keys, h.timer) = ([(triggerCap, "tap to change it")], seconds)
+        if choices.count > 1 {
+            h.choices = choices.map { ($0.from, $0.to) }
+            h.keys = [("1–\(choices.count)", "pick one"), (triggerCap, "tap for 1")]
+        } else if let near = choices.first { h.main = "Change “\(near.from)” to “\(near.to)”?" }
         return h
     }
 
@@ -464,7 +479,7 @@ final class Overlay {
 
     private func show(_ hud: HUD, for seconds: TimeInterval?) {
         hideWork?.cancel()
-        (tapAccept, tapUndo, hidesOnTyping) = (nil, nil, false)
+        (tapAccept, tapUndo, hidesOnTyping, pick, digits) = (nil, nil, false, nil, 0)
         generation += 1
         let view = Capsule.view(hud)
         let size = view.frame.size
@@ -539,6 +554,8 @@ struct HUD {
     var settled = 0
     /// The hypothesis pick's disagreements (#164, #184), a row each below `main`.
     var rows: [PickDiff] = []
+    /// The changes to pick from with the number keys, a row each below `main`.
+    var choices: [(from: String, to: String)] = []
     /// Of `mainMarks`, those whose shimmer is due, and when it starts (`CACurrentMediaTime`, `LivePreview.Sparkles`).
     var sparkles: [(range: NSRange, start: Double)] = []
     var mainColor: NSColor = .labelColor
@@ -663,6 +680,12 @@ enum Capsule {
             if shown.count < hud.rows.count {
                 place(wrapping(attr("+\(hud.rows.count - shown.count) more", 11.5, .regular, .secondaryLabelColor)))
             }
+        }
+        for (i, c) in hud.choices.enumerated() {
+            let line = NSMutableAttributedString(attributedString: attr("\(i + 1)   ", 13, .semibold, hud.tint))
+            line.append(attr(c.from + " → ", 13, .regular, .secondaryLabelColor))
+            line.append(attr(c.to, 13, .medium, .labelColor))
+            place(wrapping(line), gap: i == 0 ? 6 : 4)
         }
         // Only over the whole text: a cut one has no marks.
         if !reduceMotion, !hud.sparkles.isEmpty,

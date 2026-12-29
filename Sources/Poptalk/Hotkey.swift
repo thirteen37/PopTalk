@@ -56,6 +56,11 @@ final class Hotkey {
     var onLock: () -> Void = {}
     /// Hands-free is on (`unlock` ends it).
     var locked: Bool { gesture.locked }
+    /// How many number keys, from 1, pick an offered change (`Overlay.onChoices`); kept from the app while they do.
+    var digits = 0 { didSet { syncGrab() } }
+    var onDigit: (Int) -> Void = { _ in }
+    private static let digitKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4].map(Int64.init)
+
     /// Every other process's key-down and mouse-down (#199, `TypingLearner`).
     var onEvent: (CGEventType, CGEvent) -> Void = { _, _ in }
 
@@ -113,7 +118,7 @@ final class Hotkey {
     /// unconditional disable looped through WindowServer forever (#258: ~50% of a core idle, and WindowServer's too).
     private func syncGrab() {
         guard let grab else { return }
-        let on = gesture.isPressed || gesture.locked
+        let on = gesture.isPressed || gesture.locked || digits > 0
         if CGEvent.tapIsEnabled(tap: grab) != on { CGEvent.tapEnable(tap: grab, enable: on) }
     }
 
@@ -122,14 +127,27 @@ final class Hotkey {
         switch event.getIntegerValueField(.keyboardEventKeycode) {
         case Self.space: gesture.grabsSpace
         case Self.escape: gesture.locked
-        default: false
+        default: digit(event) != nil
         }
+    }
+
+    /// The offered change a number key picks, 0 the first; nil with a modifier down, during a press, or without an offer.
+    private func digit(_ event: CGEvent) -> Int? {
+        guard digits > 0, !gesture.isPressed, !gesture.locked,
+              event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]),
+              let n = Self.digitKeys.firstIndex(of: event.getIntegerValueField(.keyboardEventKeycode)), n < digits else { return nil }
+        return n
     }
 
     /// The active tap: false keeps the key-down from the app. Space locks (#238), Esc cancels hands-free.
     private func grabbed(_ type: CGEventType, _ event: CGEvent) -> Bool {
         guard type == .keyDown else { syncGrab(); return true }  // disabled by a timeout: back on if still needed
         guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()), grabs(event) else { return true }
+        if let n = digit(event) {
+            // After this event: the listening tap must still see `digits`, and the pick pastes.
+            DispatchQueue.main.async { [weak self] in self?.onDigit(n) }
+            return false
+        }
         if event.getIntegerValueField(.keyboardEventKeycode) == Self.space {
             if gesture.space() { onLock() }
         } else if gesture.unlock() {

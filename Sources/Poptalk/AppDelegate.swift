@@ -107,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
+        hotkey.onDigit = { [weak self] in self?.overlay.picked($0) }
+        overlay.onChoices = { [weak self] in self?.hotkey.digits = $0 }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
@@ -472,6 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
+            var hearings: (boosted: [String], raw: [String]) = ([], [])  // an edit's, for the changes to offer
             var pickChanged = false  // another recognizer's hearing than the default's, which previews use
             var pick: StageRecord?  // #182: the pick's line of the trace
             do {
@@ -480,10 +483,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else if picking {
                     let all = try await transcriber.transcribeAll(samples, boost: boost)
                     heard = all.heard
-                    let hearings = [heard.text] + all.alternates.map(\.text)
+                    let heardBy = [heard.text] + all.alternates.map(\.text)
                     let picked: HypPicked
                     if let selection, !selection.isEmpty {
-                        picked = EditPick.picked(hearings, selection: selection)
+                        picked = EditPick.picked(heardBy, selection: selection)
+                        hearings = (heardBy, [heard.raw] + all.alternates.map(\.raw))
                     } else {
                         await prefill?.value  // the scores start from the prefix it stores
                         picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
@@ -495,7 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
                     if picked.distinct > 1 {
-                        candidates = zip(recognizers, hearings).enumerated().map {
+                        candidates = zip(recognizers, heardBy).enumerated().map {
                             HypCandidate(model: $1.0, transcript: $1.1, picked: $0 == picked.index)
                         }
                     }
@@ -505,7 +509,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
                     Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
-                } else { heard = try await transcriber.transcribe(samples, boost: boost) }
+                } else {
+                    heard = try await transcriber.transcribe(samples, boost: boost)
+                    hearings = ([heard.text], [heard.raw])
+                }
             } catch {
                 overlay.showError("Transcription failed"); return
             }
@@ -532,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
                           app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates,
-                          pick: pick, since: t0, system: system)
+                          pick: pick, hearings: asHeard ? ([], []) : hearings, since: t0, system: system)
         }
     }
 
@@ -543,7 +550,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func process(_ request: Request, raw: String, boost: [String], sources: ContextSources, samples: [Float]?, started: Date,
                          app: NSRunningApplication?, cleanup: RawInsert? = nil, editing: LastInsert<AXUIElement>? = nil,
                          reused: (result: PipelineResult, calls: ModelCallRecorder)? = nil, asHeard: Bool = false,
-                         candidates: [HypCandidate] = [], pick: StageRecord? = nil, since t0: ContinuousClock.Instant,
+                         candidates: [HypCandidate] = [], pick: StageRecord? = nil,
+                         hearings: (boosted: [String], raw: [String]) = ([], []), since t0: ContinuousClock.Instant,
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
@@ -571,6 +579,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         undone = nil
         Timing.mark("release: provider ready", since: t0)
         var result = if let reused { reused.result } else if asHeard { Pipeline.asHeard(request) } else { await pipeline.run(request) }
+        if let selection = request.selection, !hearings.boosted.isEmpty {
+            result = EditChoices.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
+                                         context: request.context, terms: store.terms.map(\.text) + boost)
+        }
         // #97: a redictation re-says a misheard term; offer it as the edit offers do, the earlier hearing as alias.
         // Nothing when both takes heard it the same; the first qualifying change; the new take is taken as right.
         if result.vocabularyOffer == nil, case .insert = result.outcome, let earlier {
@@ -686,7 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .nothing: nothing(result, heard: transcript, retry: Self.retryLast); return "Nothing"
         case .error(let msg):
             guard let near = result.nearest else { overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg }
-            offerNearest(near, msg, heard: transcript, id: id) { [weak self] fixed in
+            offerNearest(result.choices.isEmpty ? [near] : result.choices, msg, heard: transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 return await editInsert(last, with: fixed, transcript: transcript, id: id) != Self.editFailed
             }
@@ -714,16 +726,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return showOutcome(result, label: label, heard: transcript, text: edited, before: core, edit: true, undo: undo, id: id)
     }
 
-    /// Offers the nearest word to an edit that found none. `apply` runs the change; false: it couldn't, and said so.
-    private func offerNearest(_ near: NearestChange, _ msg: String, heard: String, id: UUID,
+    /// Offers the nearest changes to an edit that found no word. `apply` runs one; false: it couldn't, and said so.
+    private func offerNearest(_ choices: [NearestChange], _ msg: String, heard: String, id: UUID,
                               apply: @escaping (PipelineResult) async -> Bool) {
-        overlay.showNearest(msg, near, heard: heard) { [weak self] in
-            guard let self, !busy, !recording else { return }
+        overlay.showNearest(msg, choices, heard: heard) { [weak self] n in
+            guard let self, !busy, !recording, choices.indices.contains(n) else { return }
             busy = true
             Task {
                 defer { self.busy = false }
-                guard await apply(PipelineResult(outcome: .replaceSelection(near.text, label: "Corrected"))) else { return }
-                self.history.append(HistoryEvent(.nearestAccepted, id: id))
+                guard await apply(PipelineResult(outcome: .replaceSelection(choices[n].text, label: "Corrected"))) else { return }
+                self.history.append(HistoryEvent(.nearestAccepted, id: id, text: "\(n + 1)"))
             }
         }
     }
@@ -1177,7 +1189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
             }
             let pid = targetPID
-            offerNearest(near, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
+            offerNearest(result.choices.isEmpty ? [near] : result.choices, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 // Only over the same selection, still there: the paste goes wherever the selection is now.
                 guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
