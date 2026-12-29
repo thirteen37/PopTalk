@@ -13,6 +13,9 @@ import Testing
     (["make it shorter", "make it shorter", "make it sharter"], "The red cup.", 0),
     (["make it shorter", "change tram to bus", "make it shorter"], "The train is late.", 0),
     (["change red to blue"], "The red cup.", 0),
+    // The default's letters stay, whatever the others heard.
+    (["change xls to capital X capital L capital S", "change xls to capital X capital L capital F", "change xls to capital X capital L capital F"], "Send the xls file.", 0),
+    (["change ju chat to J O O space C H I A T", "change ju chat to joe space chat", "change ju chat to joe space chat"], "Meet in ju chat today.", 0),
 ])
 func theHearingThatFitsTheSelectionIsPicked(_ hearings: [String], _ selection: String, _ want: Int) {
     #expect(EditPick.pick(hearings, selection: selection) == want)

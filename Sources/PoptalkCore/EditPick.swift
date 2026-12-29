@@ -6,9 +6,12 @@ public enum EditPick {
     /// The index in `hearings` (the default recognizer's first) of the one that fits `selection` best. In order: a
     /// "change X to Y" with X there as said, one whose X sounds like a word there, one that gives an offer; else the
     /// default. X and Y heard alike never count as the first. Among several that fit, the Y most of them heard; ties go
-    /// to the earlier recognizer.
+    /// to the earlier recognizer. A word the default heard spelled out stays: the others can mishear a letter, and the
+    /// selection can't tell.
     public static func pick(_ hearings: [String], selection: String) -> Int {
         let said = hearings.map(Pipeline.stripHesitations)
+        // Two letters may be the old word split ("Q A"), so those are still compared.
+        if let word = Pipeline.spelledOut(said[0], selection: selection), word.count > 2 { return 0 }
         let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let changes = said.map { Pipeline.spokenChange($0) }
         let fits = said.indices.filter { i in
