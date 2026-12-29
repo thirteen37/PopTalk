@@ -415,8 +415,8 @@ extension Pipeline {
     }
 
     /// `changeParts` without the words that only point at X, and with a spelled Y as its word.
-    static func spokenChange(_ utterance: String) -> (x: String, y: String)? {
-        guard let said = changeParts(utterance), !said.y.isEmpty else { return nil }
+    static func spokenChange(_ utterance: String, allIsAWord: Bool = false) -> (x: String, y: String)? {
+        guard let said = changeParts(utterance, allIsAWord: allIsAWord), !said.y.isEmpty else { return nil }
         let (xw, yw) = (said.x.split(separator: " "), said.y.split(separator: " "))
         let k = pointers(xw)
         let (x, heard) = (xw.dropFirst(k).joined(separator: " "),

@@ -69,8 +69,6 @@ public struct PipelineResult: Equatable, Sendable {
     public var asSentence: String?
     /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
     public var nearest: NearestChange?
-    /// The changes to pick from (`EditChoices`), `nearest` first; empty without the recognizers' hearings.
-    public var choices: [NearestChange] = []
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
     public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
@@ -680,13 +678,15 @@ extension Pipeline {
 
     /// X and Y in "change X to Y", "replace X with Y", "swap X for Y" or "X should be Y" (#155); nil when the
     /// utterance isn't one, or X is the selection itself ("change this to French", "it should be shorter").
-    static func changeParts(_ utterance: String) -> (x: String, y: String)? {
+    /// `allIsAWord`: "all" is an X like any other.
+    static func changeParts(_ utterance: String, allIsAWord: Bool = false) -> (x: String, y: String)? {
         let ns = utterance as NSString
         guard let m = change.firstMatch(in: utterance, range: NSRange(location: 0, length: ns.length)) else { return nil }
         let r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
         let x = TypedCorrection.trimmed(ns.substring(with: r).trimmingCharacters(in: .whitespaces))
         let first = SpeechMetrics.words(x).first ?? ""
-        let whole = ["this", "that", "it", "these", "those", "them", "everything", "all"].contains(first)
+        let whole = ["this", "that", "it", "these", "those", "them", "everything"].contains(first)
+            || first == "all" && !allIsAWord
             || ["the selection", "the text"].contains(x.lowercased())
         return x.isEmpty || whole ? nil : (x, trimmedSpan(ns.substring(with: m.range(at: 3))))
     }

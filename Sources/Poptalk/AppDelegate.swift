@@ -107,8 +107,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
-        hotkey.onDigit = { [weak self] in self?.overlay.picked($0) }
-        overlay.onChoices = { [weak self] in self?.hotkey.digits = $0 }
         hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
@@ -474,7 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
-            var hearings: (boosted: [String], raw: [String]) = ([], [])  // an edit's, for the changes to offer
+            var hearings: (boosted: [String], raw: [String]) = ([], [])  // an edit's, for the change to offer
             var pickChanged = false  // another recognizer's hearing than the default's, which previews use
             var pick: StageRecord?  // #182: the pick's line of the trace
             do {
@@ -580,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Timing.mark("release: provider ready", since: t0)
         var result = if let reused { reused.result } else if asHeard { Pipeline.asHeard(request) } else { await pipeline.run(request) }
         if let selection = request.selection, !hearings.boosted.isEmpty {
-            result = EditChoices.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
+            result = EditOffer.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
                                          context: request.context, terms: store.terms.map(\.text) + boost)
         }
         // #97: a redictation re-says a misheard term; offer it as the edit offers do, the earlier hearing as alias.
@@ -698,7 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .nothing: nothing(result, heard: transcript, retry: Self.retryLast); return "Nothing"
         case .error(let msg):
             guard let near = result.nearest else { overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg }
-            offerNearest(result.choices.isEmpty ? [near] : result.choices, msg, heard: transcript, id: id) { [weak self] fixed in
+            offerNearest(near, msg, heard: transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 return await editInsert(last, with: fixed, transcript: transcript, id: id) != Self.editFailed
             }
@@ -726,16 +724,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return showOutcome(result, label: label, heard: transcript, text: edited, before: core, edit: true, undo: undo, id: id)
     }
 
-    /// Offers the nearest changes to an edit that found no word. `apply` runs one; false: it couldn't, and said so.
-    private func offerNearest(_ choices: [NearestChange], _ msg: String, heard: String, id: UUID,
+    /// Offers the nearest word to an edit that found none. `apply` runs the change; false: it couldn't, and said so.
+    private func offerNearest(_ near: NearestChange, _ msg: String, heard: String, id: UUID,
                               apply: @escaping (PipelineResult) async -> Bool) {
-        overlay.showNearest(msg, choices, heard: heard) { [weak self] n in
-            guard let self, !busy, !recording, choices.indices.contains(n) else { return }
+        overlay.showNearest(msg, near, heard: heard) { [weak self] in
+            guard let self, !busy, !recording else { return }
             busy = true
             Task {
                 defer { self.busy = false }
-                guard await apply(PipelineResult(outcome: .replaceSelection(choices[n].text, label: "Corrected"))) else { return }
-                self.history.append(HistoryEvent(.nearestAccepted, id: id, text: "\(n + 1)"))
+                guard await apply(PipelineResult(outcome: .replaceSelection(near.text, label: "Corrected"))) else { return }
+                self.history.append(HistoryEvent(.nearestAccepted, id: id))
             }
         }
     }
@@ -1189,7 +1187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
             }
             let pid = targetPID
-            offerNearest(result.choices.isEmpty ? [near] : result.choices, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
+            offerNearest(near, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 // Only over the same selection, still there: the paste goes wherever the selection is now.
                 guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,

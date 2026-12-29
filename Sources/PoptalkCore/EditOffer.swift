@@ -1,10 +1,9 @@
 import Foundation
 
-/// The changes offered when an edit gives up ("change X to Y" with X not found, or Y heard as X): up to four, from what
-/// every recognizer heard and the words around. Only ever offered, never applied. No model; the weights were fitted on
-/// past edits (training/edit_choices).
-public enum EditChoices {
-    public static let most = 4
+/// The change offered when an edit gives up ("change X to Y" with X not found, or Y heard as X), from what every
+/// recognizer heard and the words around. Only ever offered, never applied. No model; the weights were fitted on past
+/// edits (training/edit_choices). One change, not a list: wherever a past edit's wanted change was ranked, it was first.
+public enum EditOffer {
     /// The four best old words are combined with every new one.
     private static let olds = 4
 
@@ -13,29 +12,29 @@ public enum EditChoices {
         static let newSaid = 0.86, newBoosted = 0.86, newClosest = 0.06, newMean = 0.14, newAround = 0.74, newSameLetters = 0.5
     }
 
-    /// `result` with `choices` when it is an edit that gave up on a change of words; as it was otherwise. `boosted`: what
-    /// each recognizer heard; `raw`: the same without the vocabulary boost. `terms`: saved vocabulary and boost terms.
+    /// `result` with `nearest` set when it is an edit that gave up on a change of words and has none; as it was
+    /// otherwise. `boosted`: what each recognizer heard; `raw`: the same without the vocabulary boost. `terms`: saved
+    /// vocabulary and boost terms.
     public static func offered(_ result: PipelineResult, selection: String, boosted: [String], raw: [String], context: ScreenSnapshot,
                                terms: [String]) -> PipelineResult {
-        guard [.error(Pipeline.notFound), .nothing].contains(result.outcome), !selection.isEmpty else { return result }
+        guard result.nearest == nil, [.error(Pipeline.notFound), .nothing].contains(result.outcome), !selection.isEmpty else { return result }
         let start = Date()
         let around = [String(context.text.suffix(4000)), String(context.ocrText.prefix(3000))].flatMap(words) + terms
-        let found = ranked(selection: selection, boosted: boosted, raw: raw, around: around)
-        var seen = Set<String>(), choices: [NearestChange] = []
-        for c in [result.nearest].compactMap({ $0 }) + found where choices.count < most && seen.insert(c.text).inserted { choices.append(c) }
+        let best = ranked(selection: selection, boosted: boosted, raw: raw, around: around).first
         var out = result
-        out.trace.append(StageRecord("choices", fired: choices.count > 1, seconds: Date().timeIntervalSince(start), note: "\(choices.count)"))
-        guard let first = choices.first else { return out }
-        (out.outcome, out.nearest, out.choices) = (.error(Pipeline.notFound), first, choices)
+        out.trace.append(StageRecord("offer", fired: best != nil, seconds: Date().timeIntervalSince(start)))
+        if let best { (out.outcome, out.nearest) = (.error(Pipeline.notFound), best) }
         return out
     }
 
     /// The changes to `selection`, best first, without repeats.
     static func ranked(selection: String, boosted: [String], raw: [String], around: [String]) -> [NearestChange] {
-        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.stripHesitations($0)) }.filter { Pipeline.isOfferable($0.y) } }
-        let main = pairs(boosted), all = main + pairs(raw)
-        guard !all.isEmpty else { return [] }
-        let xs = all.map(\.x), ys = all.map(\.y), mainYs = main.map(\.y)
+        // "change all to fall" with "all" in the text means that word.
+        let all = Pipeline.occurrences(of: "all", in: selection) > 0
+        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.stripHesitations($0), allIsAWord: all) }.filter { Pipeline.isOfferable($0.y) } }
+        let main = pairs(boosted), heard = main + pairs(raw)
+        guard !heard.isEmpty else { return [] }
+        let xs = heard.map(\.x), ys = heard.map(\.y), mainYs = main.map(\.y)
 
         // Every run of 1 to 3 words, once.
         let ns = selection as NSString

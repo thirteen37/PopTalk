@@ -87,7 +87,6 @@ public struct HistoryEvent: Codable, Equatable, Sendable {
     public var by: UUID?
     /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`). For a vocabulary
     /// offer accepted after a typed fix (#202): the term, which the request doesn't record.
-    /// For `nearestAccepted`: which of the offered changes, 1 the first (`EditChoices`).
     public var text: String?
 
     public init(_ type: Kind, id: UUID, at: Date = Date(), by: UUID? = nil, text: String? = nil) {
