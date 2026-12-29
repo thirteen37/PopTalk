@@ -1,0 +1,35 @@
+import Foundation
+
+/// Which recognizer's hearing of an edit to use. The word an edit is about is usually one the default recognizer
+/// misheard, so it mishears it again; the selection says which hearing makes sense. No model.
+public enum EditPick {
+    /// The index in `hearings` (the default recognizer's first) of the one that fits `selection` best. In order: a
+    /// "change X to Y" with X there as said, one whose X sounds like a word there, one that gives an offer; else the
+    /// default. X and Y heard alike never count as the first. Among several that fit, the Y most of them heard; ties go
+    /// to the earlier recognizer.
+    public static func pick(_ hearings: [String], selection: String) -> Int {
+        let said = hearings.map(Pipeline.stripHesitations)
+        let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let changes = said.map { Pipeline.spokenChange($0) }
+        let fits = said.indices.filter { i in
+            changes[i].map { !squash($0.y).isEmpty && squash($0.x) != squash($0.y) && Pipeline.occurrences(of: $0.x, in: selection) > 0 } ?? false
+        }
+        if !fits.isEmpty {
+            let votes = Dictionary(fits.map { (squash(changes[$0]!.y), 1) }, uniquingKeysWith: +)
+            let most = votes.values.max()!
+            return fits.first { votes[squash(changes[$0]!.y)] == most }!
+        }
+        // Not when the default heard no change at all: then these are guesses about something else said.
+        guard changes[0] != nil else { return 0 }
+        return said.indices.first { Pipeline.changeBySound(said[$0], selection: selection) != nil }
+            ?? said.indices.first { Pipeline.nearestChange(said[$0], selection: selection) != nil } ?? 0
+    }
+
+    /// `pick`, as the hypothesis pick reports its own.
+    public static func picked(_ hearings: [String], selection: String) -> HypPicked {
+        let start = Date(), index = pick(hearings, selection: selection)
+        return HypPicked(text: hearings[index], index: index, candidates: hearings.count,
+                         distinct: HypPick.candidates(hearings[0], alternates: Array(hearings.dropFirst())).count,
+                         seconds: Date().timeIntervalSince(start))
+    }
+}

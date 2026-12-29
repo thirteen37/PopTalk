@@ -331,7 +331,7 @@ Every stage and rule from audio to inserted text has one name in `Pipeline.rules
 
 | Group | Names |
 | --- | --- |
-| Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick` |
+| Hearing | `silence`, `boostFilter`, `applyBoosts`, `splitFused`, `bestOfPick`, `editPick` |
 | The guards | The prepass, repairs and rejects above (`Pipeline.guardNames`) |
 | The steps around them | `stripHesitations`, `recaseTerms`, `soundAlikeTerms`, `spokenInstructions`, `lexicon`, `verbatim`, `skipGate`, `shortScreen`, `cleanup`, `fidelityProbe`, `format`, `fitToCursor` |
 | The edit rules | `literally`, `editSteps`, `changeAsSpelled`, `spelledWord`, `replaceWith`, `changeToMarks`, `changeBySound`, `homophone`, `editModel`, `asksToInsert`, `blankReplacement`, `spliceChange`, `doublesSelection`, `echoesInstruction`, `keepsSpelling`, `bareReplace`, `insertDedupe`, `nearest` |

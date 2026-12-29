@@ -3,7 +3,7 @@ import Foundation
 extension Pipeline {
     /// How each letter's name sounds, so letters Parakeet heard for a spoken name ("Ajay" → "R J") can be
     /// compared with the spelling after them ("ar"+"jay" ≈ "ajay").
-    private static let letterNames: [Character: String] = [
+    static let letterNames: [Character: String] = [
         "a": "ay", "b": "bee", "c": "see", "d": "dee", "e": "ee", "f": "ef", "g": "gee", "h": "aitch", "i": "eye",
         "j": "jay", "k": "kay", "l": "el", "m": "em", "n": "en", "o": "oh", "p": "pee", "q": "cue", "r": "ar",
         "s": "es", "t": "tee", "u": "you", "v": "vee", "w": "doubleyou", "x": "ex", "y": "why", "z": "zee"]
@@ -30,6 +30,10 @@ extension Pipeline {
         }
         // "capital" before every letter is all caps.
         // #159: casing the rule doesn't model ("lowercase g", "…, capital S" after the spelling) goes to the model.
+        // Two letters are a word only when said to be capitals ("capital Q capital A"): "QA".
+        if letters.count == 2, !capital.contains(false) || tokens[..<(i + 1)].suffix(2) == ["all", "caps"] {
+            return String(letters).uppercased()
+        }
         guard letters.count >= 3, capital.last == false || !capital.contains(false),
               !tokens.contains(where: ["lowercase", "lower", "small", "uppercase", "upper"].contains) else { return nil }
         let head = tokens[..<(i + 1)]

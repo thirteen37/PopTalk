@@ -215,7 +215,7 @@ For an edit, the instruction sits small on top and the planned change below ("Co
 If you pause before letting go, release inserts that result without running the model again. Details:
 
 - Release hears the whole hold again, which can come out a word or a stop different from the preview's hearing. When you said nothing after the preview's run (no 0.3 s of the rest louder than a pause allows), it still inserts the preview, as heard then (#175).
-- The preview hears with the default recognizer (v2 under Best of). A dictation whose Best-of pick chose another recognizer's hearing runs again on it instead. Edits never run the pick, so a held edit always gets its preview.
+- The preview hears with the default recognizer (v2 under Best of). A dictation whose Best-of pick chose another recognizer's hearing runs again on it instead. An edit does too, when its pick chose another hearing.
 - A raw fallback after a guard rejected the reply (#147) is reused too, since a second run would reject it again. A timeout or failure runs again.
 - Settings → General turns the preview off; it uses the GPU at each pause.
 
@@ -374,6 +374,8 @@ A recording with no voice in it ends as an empty transcript does ("Nothing", wit
 A single model can be picked in Settings → Models.
 
 **How Best of picks.** Parakeet v2, v3 and Ultra run side by side on each dictation, boosted alike. The base E2B model (LoRA off) scores each distinct transcript as the cleanup prompt's transcript; one that beats v2's by more than 1 nat is cleaned up instead (`Pipeline.pickHypothesis`). Before that, a "U" where another recognizer heard "you" in the same place (Ultra writes it now and then) becomes "you" (`HypPick.spellingYou`).
+
+**Edits.** An edit is usually about a word v2 misheard, and it mishears it again when it's said a second time. So all three recognizers hear an edit too, and the selection decides, with no model (`EditPick`): first a "change X to Y" with X in the text as said, then one whose X sounds like a word there, then one that gives an offer, else v2's. When several fit, the Y most of them heard wins.
 
 - On history replayed from saved audio it removed about a quarter of the final-text word errors (155 to about 114).
 - It costs about 0.1 s at the median, 100 MB of memory and 600 MB of disk.

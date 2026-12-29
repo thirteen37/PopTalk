@@ -1031,10 +1031,11 @@ struct InstructionRun: Encodable {
 // #182 step 0: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID [--edit-prompt-file F]
 // The edit pass of the replay (scripts/replay.zsh --edits): each history edit (a selection, or a tap-then-hold edit of
 // the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
-// out: {id, action, label, output, modelAction?, fired, seconds, instructions?}. Prints progress only: inputs and outputs are history content.
+// `alternates` (optional): what the other recognizers heard, for `EditPick`. out: {id, action, label, output, modelAction?,
+// fired, seconds, instructions?, picked, offer?} (`offer`: the text the nearest-word offer would give). Prints progress only: inputs and outputs are history content.
 if let i = args.firstIndex(of: "--replay-edits") {
-    struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String] }
-    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun? }
+    struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String]; var alternates: [String]? }
+    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun?; var picked: Int; var offer: String? }
     guard i + 2 < args.count, let model = opt("--edit-model") else { fail("usage: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
@@ -1053,7 +1054,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
             p.remembers = false
             (p.instructionComplete, p.stepsComplete) = (instructionCall, stepsCall)
             let t = Date()
-            let res = await p.run(Request(transcript: r.transcript, selection: r.selection,
+            let hearings = [r.transcript] + (r.alternates ?? []), picked = EditPick.pick(hearings, selection: r.selection)
+            let res = await p.run(Request(transcript: hearings[picked], selection: r.selection,
                                           context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
             try? FileManager.default.removeItem(at: dir)
             let (action, label, output): (String, String, String) = switch res.outcome {
@@ -1066,7 +1068,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
                         fired: res.trace.filter(\.fired).map(\.name),
-                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace))
+                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked, offer: res.nearest?.text)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }

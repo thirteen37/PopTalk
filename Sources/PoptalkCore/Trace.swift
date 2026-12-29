@@ -39,6 +39,7 @@ extension Pipeline {
         Rule("applyBoosts", .hear, .term, 70, 99, 132, 144, 169),
         Rule("splitFused", .hear, .term, 30),
         Rule("bestOfPick", .hear, .model, 164, 172),
+        Rule("editPick", .hear, .parse),
         Rule("stripHesitations", .understand, .normalise, 135),
         Rule("recaseTerms", .understand, .term, 71, 75, 121, 138, 146),
         Rule("soundAlikeTerms", .understand, .term, 75),
