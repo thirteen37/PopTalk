@@ -164,7 +164,8 @@ extension Pipeline {
     static func literalChange(_ utterance: String) -> (x: String, y: String)? {
         guard let (x, y) = changeParts(utterance), !y.isEmpty, x.caseInsensitiveCompare(y) != .orderedSame else { return nil }
         let article = { (w: [String]) in ["the", "a", "an"].contains(w.first ?? "") }
-        guard isPlainWords(y), !article(SpeechMetrics.words(x)) || article(SpeechMetrics.words(y)) else { return nil }
+        // "a" or "the" on its own is the word itself.
+        guard isPlainWords(y), SpeechMetrics.words(x).count == 1 || !article(SpeechMetrics.words(x)) || article(SpeechMetrics.words(y)) else { return nil }
         return (x, y)
     }
 
