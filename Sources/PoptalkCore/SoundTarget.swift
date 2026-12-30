@@ -136,7 +136,20 @@ extension Pipeline {
                 guard letters.count > 1, letters.allSatisfy(\.isUppercase) else { return capped(yw[i]) }
                 return isCommonWord(String(yw[i].filter(\.isLetter))) ? String(yw[i]) : yw[i].uppercased()
             }
-            let out = y.contains(where: \.isUppercase) ? y : yw.indices.map(word).joined(separator: " ")
+            // The recognizer capitalizes on its own: when X was heard with capitals the text doesn't have, those of ordinary
+            // words in Y aren't meant either ("I Wanna" to "You Wanna" over "I wanna"). And a word Y keeps stays as it's
+            // written there ("Noted Os" to "Note Os" over "noted OS"), unless only the casing changes.
+            let there = ns.substring(with: r), loose = x != there && x.contains(where: \.isUppercase)
+            let kept = was.count == yw.count && x.lowercased() != y.lowercased()
+            func meant(_ i: Int) -> String {
+                let w = yw[i]
+                if kept, was[i].lowercased() == w.lowercased() { return String(was[i]) }
+                guard loose, w.first?.isUppercase == true, !w.dropFirst().contains(where: \.isUppercase), w.prefix(while: \.isLetter) != "I" else { return String(w) }
+                if isCommonWord(String(w.filter(\.isLetter))) { return follow(i) ? String(w) : w.lowercased() }
+                let old = was[was.count == yw.count ? i : 0].filter(\.isLetter)
+                return old.count > 1 && old.allSatisfy(\.isUppercase) ? w.uppercased() : String(w)
+            }
+            let out = yw.indices.map(y.contains(where: \.isUppercase) ? meant : word).joined(separator: " ")
             // #233: a match left lowercase at a sentence's opening (a selection that starts mid-sentence) stays so.
             return opens(r) && ns.substring(with: r).first?.isUppercase == true ? capped(out) : out
         }

@@ -53,6 +53,14 @@ func otherwiseNumbersStayAsSaid(said: String, selection: String) {
     ("change noted os to note os", "Open noted OS now.", "Open note OS now."),
     ("change pdf to csv", "Send the PDF today.", "Send the CSV today."),
     ("change pdf to file", "Send the PDF today.", "Send the file today."),
+    // Capitals the recognizer added on its own.
+    ("Change I Wanna to You Wanna", "Now I wanna see the end.", "Now you wanna see the end."),
+    ("Change I Wanna to You Wanna", "I wanna see the end.", "You wanna see the end."),
+    ("Change Grays to Greys", "Look at the grays today.", "Look at the greys today."),
+    ("Change Noted Os to Note Os", "Open noted OS now.", "Open note OS now."),
+    // Capitals that were meant.
+    ("change tolly to Dolly", "Ask tolly about it.", "Ask Dolly about it."),
+    ("Change new york to New York", "I love new york.", "I love New York."),
 ])
 func anAbbreviationKeepsItsCapitals(said: String, selection: String, expected: String) {
     #expect(Pipeline.changeAsSaid(said, selection: selection) == expected)
