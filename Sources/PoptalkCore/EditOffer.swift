@@ -20,29 +20,59 @@ public enum EditOffer {
         guard result.nearest == nil, [.error(Pipeline.notFound), .nothing].contains(result.outcome), !selection.isEmpty else { return result }
         let start = Date()
         let around = [String(context.text.suffix(4000)), String(context.ocrText.prefix(3000))].flatMap(words) + terms
-        let best = ranked(selection: selection, boosted: boosted, raw: raw, around: around).first
+        let best = ranked(selection: selection, boosted: boosted, raw: raw, around: around).first ?? saidAgain(boosted, selection: selection)
         var out = result
         out.trace.append(StageRecord("offer", fired: best != nil, seconds: Date().timeIntervalSince(start)))
         if let best { (out.outcome, out.nearest) = (.error(Pipeline.notFound), best) }
         return out
     }
 
+    /// The selection said again instead of an instruction, to fix a word in it: the hearing nearly the same as the
+    /// selection but not the same, as one change of the words that differ. The one most recognizers agree on; ties go to
+    /// the earlier one.
+    static func saidAgain(_ heard: [String], selection: String) -> NearestChange? {
+        let old = tokens(selection)
+        guard old.count >= 4, old.count <= 300 else { return nil }
+        let near = heard.map { Pipeline.stripHesitations($0) }.filter { h in
+            let new = SpeechMetrics.words(h), was = SpeechMetrics.words(selection)
+            return new != was && Pipeline.changeParts(h) == nil
+                && 10 * SpeechMetrics.align(was, new).matched.count >= 6 * max(was.count, new.count)
+        }
+        let votes = Dictionary(near.map { (SpeechMetrics.words($0), 1) }, uniquingKeysWith: +)
+        guard let most = votes.values.max(), let said = near.first(where: { votes[SpeechMetrics.words($0)] == most }) else { return nil }
+        let new = tokens(said)
+        var p = zip(old, new).prefix { $0.0.key == $0.1.key }.count
+        var q = min(zip(old.reversed(), new.reversed()).prefix { $0.0.key == $0.1.key }.count, min(old.count, new.count) - p)
+        // Words only added or only left out: with the word next to them, to have something to name.
+        if p + q == min(old.count, new.count) { if p > 0 { p -= 1 } else if q > 0 { q -= 1 } }
+        guard p + q < old.count, p + q < new.count else { return nil }
+        let from = NSUnionRange(old[p].range, old[old.count - q - 1].range), to = NSUnionRange(new[p].range, new[new.count - q - 1].range)
+        let ns = selection as NSString, put = (said as NSString).substring(with: to)
+        let text = ns.replacingCharacters(in: from, with: put)
+        return text == selection ? nil : NearestChange(from: ns.substring(with: from), to: put, text: text)
+    }
+
+    private static func tokens(_ s: String) -> [(key: String, range: NSRange)] {
+        Pipeline.token.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length))
+            .map { ((s as NSString).substring(with: $0.range).lowercased().replacingOccurrences(of: "’", with: "'"), $0.range) }
+    }
+
     /// The changes to `selection`, best first, without repeats.
     static func ranked(selection: String, boosted: [String], raw: [String], around: [String]) -> [NearestChange] {
         // "change all to fall" with "all" in the text means that word.
         let all = Pipeline.occurrences(of: "all", in: selection) > 0
-        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.stripHesitations($0), allIsAWord: all) }.filter { Pipeline.isOfferable($0.y) } }
+        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.editSaid($0), allIsAWord: all) }.filter { Pipeline.isOfferable($0.y) } }
         let main = pairs(boosted), heard = main + pairs(raw)
         guard !heard.isEmpty else { return [] }
         let xs = heard.map(\.x), ys = heard.map(\.y), mainYs = main.map(\.y)
 
         // Every run of 1 to 3 words, once.
         let ns = selection as NSString
-        let tokens = Pipeline.token.matches(in: selection, range: NSRange(location: 0, length: min(ns.length, 3000))).map(\.range)
+        let spots = Pipeline.token.matches(in: selection, range: NSRange(location: 0, length: min(ns.length, 3000))).map(\.range)
         var seen = Set<String>(), old: [(text: String, score: Double)] = []
-        for i in tokens.indices {
-            for n in 0..<min(3, tokens.count - i) {
-                let text = ns.substring(with: NSUnionRange(tokens[i], tokens[i + n]))
+        for i in spots.indices {
+            for n in 0..<min(3, spots.count - i) {
+                let text = ns.substring(with: NSUnionRange(spots[i], spots[i + n]))
                 guard seen.insert(text).inserted else { continue }
                 let near = closeness(text, xs)
                 old.append((text, Weight.oldSaid * share(text, xs) + Weight.oldClosest * near.most + Weight.oldMean * near.mean + Weight.oldExtraWord * Double(n)))

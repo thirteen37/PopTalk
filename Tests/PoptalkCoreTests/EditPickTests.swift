@@ -39,3 +39,26 @@ func anAbbreviationIsWrittenTogether(_ said: String, _ want: String) {
 func anAbbreviationHeardAsAWordIsOffered(_ said: String) {
     #expect(Pipeline.nearestChange(said, selection: "Ask the Kewey team.") == NearestChange(from: "Kewey", to: "QA", text: "Ask the QA team."))
 }
+
+@Test func aWordHeardInNearSilenceIsNothing() {
+    #expect(EditPick.picked(["Yeah.", "", ""], selection: "The red cup.").text == "")
+    #expect(EditPick.pick(["change red to blue", "", "change red to blue"], selection: "The red cup.") == 0)
+}
+
+@Test func aHesitationInPlaceOfTheWordIsA() {
+    #expect(Pipeline.editSaid("Change er to the.") == "Change a to the.")
+    #expect(Pipeline.editSaid("change uh red to blue") == "change red to blue")
+    #expect(Pipeline.changeAsSaid(Pipeline.editSaid("change uh to the"), selection: "Yes, order a cake.") == "Yes, order the cake.")
+    #expect(Pipeline.changeAsSaid("change a to one", selection: "Yes, order a cake.") == "Yes, order one cake.")
+}
+
+@Test(arguments: [
+    ("change a to one", "Yes, one cake is what we order.", true),
+    ("change dolly to tolly", "Yes, order Tolly a cake.", false),
+    ("change a cake to two pies", "Yes, order two pies.", false),
+    ("change tone to formal", "We would be pleased to place an order for a cake.", false),
+    ("change the ending to a question", "Yes, but shall we order a cake?", false),
+])
+func aChangeOfAWordLeavesTheRest(_ said: String, _ reply: String, _ rewrites: Bool) {
+    #expect(Pipeline.rewritesRest(reply, utterance: said, selection: "Yes, order a cake.") == rewrites)
+}

@@ -160,12 +160,12 @@ public struct Pipeline: Sendable {
         }
         // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
         if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {
-            res.outcome = Self.changeParts(Self.stripHesitations(r.transcript)) != nil ? .error(Self.notFound) : .nothing
+            res.outcome = Self.changeParts(Self.editSaid(r.transcript)) != nil ? .error(Self.notFound) : .nothing
             res.modelAction = res.modelAction ?? EditAction.replace.rawValue
             res.vocabularyOffer = nil
         }
         if res.outcome == .error(Self.notFound), res.nearest == nil, let selection = r.selection {
-            res.nearest = Self.nearestChange(Self.stripHesitations(r.transcript), selection: selection)
+            res.nearest = Self.nearestChange(Self.editSaid(r.transcript), selection: selection)
             if let near = res.nearest, let lower = Self.spelledInLowercase(near.text, utterance: r.transcript, selection: selection) {
                 res.nearest = NearestChange(from: near.from, to: near.to.lowercased(), text: lower)
             }
@@ -179,7 +179,7 @@ public struct Pipeline: Sendable {
         func mark(_ name: String, _ fired: Bool, seconds: Double? = nil, note: String? = nil) {
             trace.append(StageRecord(name, fired: fired, seconds: seconds, note: note))
         }
-        let transcript = Self.stripHesitations(r.transcript)
+        let transcript = (r.selection ?? "").isEmpty ? Self.stripHesitations(r.transcript) : Self.editSaid(r.transcript)
         mark("stripHesitations", transcript != r.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
         // #239: as is, without the model; over a selection, in its place, as a dictation would be.
@@ -481,6 +481,9 @@ public struct Pipeline: Sendable {
             let misspelled = changes && !Self.keepsSpelling(text, utterance: utterance)
             mark("keepsSpelling", misspelled)
             guard !misspelled else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
+            let rewrites = Self.rewritesRest(text, utterance: utterance, selection: selection)
+            mark("rewritesRest", rewrites)
+            guard !rewrites else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
             edit.text = action == .correct ? Self.bareCorrection(text, utterance: utterance, selection: selection) ?? text : text
             // #185: a bare correction the model called `replace`.
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: utterance, selection: selection) : nil
@@ -799,6 +802,26 @@ extension Pipeline {
             .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:-–—")))
         if trimmed.first?.isUppercase == true, let f = out.first { out = f.uppercased() + out.dropFirst() }
         return out
+    }
+
+    /// An edit's transcript without hesitations, except one that stands where the word to change does: "change er to the"
+    /// is "a", heard as a sound. Dropped, it would leave "change to the", which the model takes as a rewrite.
+    static func editSaid(_ s: String) -> String {
+        stripHesitations(s.replacingOccurrences(of: #"\b((?:change|replace|swap)d?\s+)(?:er|uh|ah|eh)(?=\s+(?:to|with|into|for)\s)"#, with: "$1a",
+                                                options: [.regularExpression, .caseInsensitive]))
+    }
+
+    /// Whether a reply to "change X to Y" changed far more of the selection than X: over one word more, for each X
+    /// there, than X or Y has. Not when X or Y is about style ("change tone to formal"), or X only describes something
+    /// ("change the ending to a question").
+    static func rewritesRest(_ reply: String, utterance: String, selection: String) -> Bool {
+        guard let (x, y) = changeParts(utterance), isPlainWords(y),
+              (x + " " + y).range(of: #"\b(?:"# + styleWords + #")\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return false }
+        let there = occurrences(of: x, in: selection), xw = SpeechMetrics.words(x)
+        if there == 0, xw.count > 1, xw[0] == "the" { return false }
+        let (old, new) = (SpeechMetrics.words(selection), SpeechMetrics.words(reply))
+        let kept = SpeechMetrics.align(old, new).matched.count
+        return max(old.count, new.count) - kept > max(there, 1) * (max(xw.count, SpeechMetrics.words(y).count) + 1)
     }
 
     /// Shift held while dictating (#131): the transcript as heard (boosted, nothing else), spaced like a dictation; a

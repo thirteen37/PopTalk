@@ -9,7 +9,9 @@ public enum EditPick {
     /// to the earlier recognizer. A word the default heard spelled out stays: the others can mishear a letter, and the
     /// selection can't tell.
     public static func pick(_ hearings: [String], selection: String) -> Int {
-        let said = hearings.map(Pipeline.stripHesitations)
+        // Most heard nothing: a word one of them makes of near silence must not replace the selection.
+        if let nothing = hearings.firstIndex(where: Pipeline.isBlank), 2 * hearings.count(where: Pipeline.isBlank) > hearings.count { return nothing }
+        let said = hearings.map(Pipeline.editSaid)
         // Two letters may be the old word split ("Q A"), so those are still compared.
         if let word = Pipeline.spelledOut(said[0], selection: selection), word.count > 2 { return 0 }
         let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
