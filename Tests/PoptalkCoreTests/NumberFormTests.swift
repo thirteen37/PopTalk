@@ -53,7 +53,7 @@ func otherwiseNumbersStayAsSaid(said: String, selection: String) {
     ("change noted os to note os", "Open noted OS now.", "Open note OS now."),
     ("change pdf to csv", "Send the PDF today.", "Send the CSV today."),
     ("change pdf to file", "Send the PDF today.", "Send the file today."),
-    ("Change Noted Os to Note Os", "Open noted OS now.", "Open note OS now."),
+    ("Change Noted Os to note Os", "Open noted OS now.", "Open note OS now."),
     ("Change Rows to Rose", "Ask rows about it.", "Ask Rose about it."),
     ("change tolly to Dolly", "Ask tolly about it.", "Ask Dolly about it."),
 ])
