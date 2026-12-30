@@ -173,7 +173,7 @@ extension Pipeline {
     /// hesitation and no `howToWrite` words.
     static func isPlainWords(_ y: String) -> Bool {
         let all = NSRange(location: 0, length: (y as NSString).length), said = SpeechMetrics.words(y).joined(separator: " ")
-        return !said.split(separator: " ").contains(where: { $0.count == 1 && $0 != "a" && $0 != "i" })
+        return !said.split(separator: " ").contains(where: { $0.count == 1 && $0.first!.isLetter && $0 != "a" && $0 != "i" })
             && describes.firstMatch(in: y, range: all) == nil
             && hesitation.firstMatch(in: y, range: all) == nil
             && howToWrite.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) == nil

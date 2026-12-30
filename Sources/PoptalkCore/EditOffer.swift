@@ -64,7 +64,7 @@ public enum EditOffer {
     static func ranked(selection: String, boosted: [String], raw: [String], around: [String]) -> [NearestChange] {
         // "change all to fall" with "all" in the text means that word.
         let all = Pipeline.occurrences(of: "all", in: selection) > 0
-        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.editSaid($0), allIsAWord: all) }.filter { Pipeline.isOfferable($0.y) } }
+        let pairs = { (texts: [String]) in texts.compactMap { Pipeline.spokenChange(Pipeline.editSaid($0, selection: selection), allIsAWord: all) }.filter { Pipeline.isOfferable($0.y) } }
         let main = pairs(boosted), heard = main + pairs(raw)
         guard !heard.isEmpty else { return [] }
         let xs = heard.map(\.x), ys = heard.map(\.y), mainYs = main.map(\.y)

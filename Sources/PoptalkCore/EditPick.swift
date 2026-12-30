@@ -11,7 +11,7 @@ public enum EditPick {
     public static func pick(_ hearings: [String], selection: String) -> Int {
         // Most heard nothing: a word one of them makes of near silence must not replace the selection.
         if let nothing = hearings.firstIndex(where: Pipeline.isBlank), 2 * hearings.count(where: Pipeline.isBlank) > hearings.count { return nothing }
-        let said = hearings.map(Pipeline.editSaid)
+        let said = hearings.map { Pipeline.editSaid($0, selection: selection) }
         // Two letters may be the old word split ("Q A"), so those are still compared.
         if let word = Pipeline.spelledOut(said[0], selection: selection), word.count > 2 { return 0 }
         let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }

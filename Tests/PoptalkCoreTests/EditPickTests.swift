@@ -47,9 +47,9 @@ func anAbbreviationHeardAsAWordIsOffered(_ said: String) {
 }
 
 @Test func aHesitationInPlaceOfTheWordIsA() {
-    #expect(Pipeline.editSaid("Change er to the.") == "Change a to the.")
-    #expect(Pipeline.editSaid("change uh red to blue") == "change red to blue")
-    #expect(Pipeline.changeAsSaid(Pipeline.editSaid("change uh to the"), selection: "Yes, order a cake.") == "Yes, order the cake.")
+    #expect(Pipeline.editSaid("Change er to the.", selection: "Yes, order a cake.") == "Change a to the.")
+    #expect(Pipeline.editSaid("change uh red to blue", selection: "Yes, order a cake.") == "change red to blue")
+    #expect(Pipeline.changeAsSaid(Pipeline.editSaid("change uh to the", selection: "Yes, order a cake."), selection: "Yes, order a cake.") == "Yes, order the cake.")
     #expect(Pipeline.changeAsSaid("change a to one", selection: "Yes, order a cake.") == "Yes, order one cake.")
 }
 

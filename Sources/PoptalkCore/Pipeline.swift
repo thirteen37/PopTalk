@@ -160,12 +160,12 @@ public struct Pipeline: Sendable {
         }
         // An edit that comes out as the text it was given changed nothing, whichever step decided it: say so.
         if case .replaceSelection(let text, _) = res.outcome, text == r.selection, !res.asHeard {
-            res.outcome = Self.changeParts(Self.editSaid(r.transcript)) != nil ? .error(Self.notFound) : .nothing
+            res.outcome = Self.changeParts(Self.editSaid(r.transcript, selection: r.selection ?? "")) != nil ? .error(Self.notFound) : .nothing
             res.modelAction = res.modelAction ?? EditAction.replace.rawValue
             res.vocabularyOffer = nil
         }
         if res.outcome == .error(Self.notFound), res.nearest == nil, let selection = r.selection {
-            res.nearest = Self.nearestChange(Self.editSaid(r.transcript), selection: selection)
+            res.nearest = Self.nearestChange(Self.editSaid(r.transcript, selection: selection), selection: selection)
             if let near = res.nearest, let lower = Self.spelledInLowercase(near.text, utterance: r.transcript, selection: selection) {
                 res.nearest = NearestChange(from: near.from, to: near.to.lowercased(), text: lower)
             }
@@ -179,7 +179,7 @@ public struct Pipeline: Sendable {
         func mark(_ name: String, _ fired: Bool, seconds: Double? = nil, note: String? = nil) {
             trace.append(StageRecord(name, fired: fired, seconds: seconds, note: note))
         }
-        let transcript = (r.selection ?? "").isEmpty ? Self.stripHesitations(r.transcript) : Self.editSaid(r.transcript)
+        let transcript = (r.selection ?? "").isEmpty ? Self.stripHesitations(r.transcript) : Self.editSaid(r.transcript, selection: r.selection ?? "")
         mark("stripHesitations", transcript != r.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !transcript.isEmpty else { return PipelineResult(outcome: .nothing) }
         // #239: as is, without the model; over a selection, in its place, as a dictation would be.
@@ -675,7 +675,7 @@ extension Pipeline {
                         options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static let change = try! NSRegularExpression(
+    static let change = try! NSRegularExpression(
         pattern: #"^(?:.*?\b(?:change|changed|replace|replaced|swap|swapped)\s+(?:the\s+word\s+)?(.+?)\s+(?:to|with|into|for)|(.+?)\s+should\s+(?:be|say|read))\s+(\S.*)$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
@@ -806,9 +806,10 @@ extension Pipeline {
 
     /// An edit's transcript without hesitations, except one that stands where the word to change does: "change er to the"
     /// is "a", heard as a sound. Dropped, it would leave "change to the", which the model takes as a rewrite.
-    static func editSaid(_ s: String) -> String {
-        stripHesitations(s.replacingOccurrences(of: #"\b((?:change|replace|swap)d?\s+)(?:er|uh|ah|eh)(?=\s+(?:to|with|into|for)\s)"#, with: "$1a",
-                                                options: [.regularExpression, .caseInsensitive]))
+    /// Numbers are `numbersAsWritten`.
+    static func editSaid(_ s: String, selection: String) -> String {
+        numbersAsWritten(stripHesitations(s.replacingOccurrences(of: #"\b((?:change|replace|swap)d?\s+)(?:er|uh|ah|eh)(?=\s+(?:to|with|into|for)\s)"#, with: "$1a",
+                                                options: [.regularExpression, .caseInsensitive])), selection: selection)
     }
 
     /// Whether a reply to "change X to Y" changed more of the selection than X: for each X there, over as many words as X
