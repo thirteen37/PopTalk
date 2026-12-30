@@ -210,6 +210,7 @@ extension Pipeline {
     /// spelling included (#188 and #211 have it), so it goes where it went before.
     /// ponytail: three instructions, from the replayed misses; add others ("two words", "lowercase") if replays show them.
     static func writtenAs(_ y: String, x: String) -> String? {
+        if let abbreviation = twoLetters(y) { return abbreviation }
         let ns = y as NSString
         let said = writeAs.matches(in: y, range: NSRange(location: 0, length: ns.length))
         let has = { (g: Int) in said.contains { $0.range(at: g).location != NSNotFound } }
@@ -260,6 +261,27 @@ extension Pipeline {
             out.replaceSubrange(k, with: capital.uppercased())
         }
         return out
+    }
+
+    /// Two letters said as all of a Y, maybe after the abbreviation they spell: "Q A", "capital Q capital A", "Qa, Q A"
+    /// → "QA". The recognizer writes a letter it hears as a capital, so "a b" isn't one.
+    static func twoLetters(_ y: String) -> String? {
+        var tokens = y.split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+        let marked = tokens.contains { ["capital", "caps"].contains($0.lowercased()) }
+        tokens.removeAll { ["capital", "all", "in", "caps"].contains($0.lowercased()) }
+        let letters = tokens.suffix(2)
+        guard letters.count == 2, letters.allSatisfy({ $0.count == 1 && $0.first!.isLetter && (marked || $0.first!.isUppercase) })
+        else { return nil }
+        let word = letters.joined()
+        return tokens.count == 2 || tokens.count == 3 && tokens[0].lowercased() == word.lowercased() ? word.uppercased() : nil
+    }
+
+    /// How a two-letter abbreviation sounds ("qa" → "cueay"); nil for anything else, an ordinary word ("to") included.
+    private static func lettersAloud(_ s: String) -> String? {
+        let letters = s.filter { $0.isLetter || $0.isNumber }
+        guard letters.count == 2, letters.allSatisfy(\.isUppercase) || !isCommonWord(letters) else { return nil }
+        let names = letters.lowercased().compactMap { letterNames[$0] }
+        return names.count == 2 ? names.joined() : nil
     }
 
     /// #234: "change X to Y" with X in the selection exactly once and Y `writtenAs` words: the selection with those
@@ -393,8 +415,8 @@ extension Pipeline {
     }
 
     /// `changeParts` without the words that only point at X, and with a spelled Y as its word.
-    static func spokenChange(_ utterance: String) -> (x: String, y: String)? {
-        guard let said = changeParts(utterance), !said.y.isEmpty else { return nil }
+    static func spokenChange(_ utterance: String, allIsAWord: Bool = false) -> (x: String, y: String)? {
+        guard let said = changeParts(utterance, allIsAWord: allIsAWord), !said.y.isEmpty else { return nil }
         let (xw, yw) = (said.x.split(separator: " "), said.y.split(separator: " "))
         let k = pointers(xw)
         let (x, heard) = (xw.dropFirst(k).joined(separator: " "),
@@ -406,7 +428,7 @@ extension Pipeline {
 
     /// `isPlainWords`, or that but for one letter on its own ("vitamin C"): the offer shows Y, so the user can judge it.
     /// More letters are a spelling that couldn't be read.
-    private static func isOfferable(_ y: String) -> Bool {
+    static func isOfferable(_ y: String) -> Bool {
         let words = y.split(separator: " ")
         let rest = words.filter { !($0.count == 1 && $0.first!.isLetter) }
         return isPlainWords(y) || words.count == rest.count + 1 && !rest.isEmpty && isPlainWords(rest.joined(separator: " "))
@@ -419,6 +441,9 @@ extension Pipeline {
     /// A run with more words than X must be spelled this close: it is X heard split ("ban sister" for "banister"), not
     /// a word with its neighbour.
     static let nearestSplit = 0.6
+
+    /// Letters said by name are spelled nothing like the word they were heard as.
+    static let nearestAloud = 0.3
 
     /// `replacingWord` for an X said after "the" or "a" with a Y that has a determiner of its own ("change the draft to
     /// this draft"): the article in the text goes too.
@@ -448,7 +473,9 @@ extension Pipeline {
             return text == selection ? nil : NearestChange(from: x, to: y, text: text)
         }
         if let change = homophoneChange(utterance, selection: selection) { return change }
-        guard sx.count >= 3, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
+        // An abbreviation is in the text as the word its letters sound like ("Kewey" for "QA").
+        let aloud = [x, y].compactMap(lettersAloud)
+        guard sx.count >= 3 || !aloud.isEmpty, sx == sy || occurrences(of: x, in: selection) == 0 else { return nil }
         // A spelled Y is sure, and the word it corrects is usually a try at it, however X was heard.
         let spelt = changeParts(utterance).map { saysLetters($0.y) } ?? false
         let targets = sx == sy || !spelt && soundSimilarity(sx, sy) < soundSpanMin ? [(sx, x)] : [(sx, x), (sy, y)]
@@ -456,6 +483,11 @@ extension Pipeline {
         let ns = selection as NSString
         let tokens = token.matches(in: selection, range: NSRange(location: 0, length: ns.length)).map(\.range)
         typealias Run = (range: NSRange, text: String, score: Double)
+        func closeness(_ s: String, _ t: String, spelling floor: Double) -> Double? {
+            guard 2 * Swift.min(s.count, t.count) >= Swift.max(s.count, t.count) else { return nil }
+            let (sound, spelling) = (soundSimilarity(s, t), spelled(s, t))
+            return sound >= nearestMin && spelling >= floor ? sound + spelling : nil
+        }
         let runs = (1...3).flatMap { n -> [Run] in tokens.count < n ? [] : (0...(tokens.count - n)).compactMap { i -> Run? in
             let range = NSUnionRange(tokens[i], tokens[i + n - 1])
             let text = ns.substring(with: range), s = squash(text), words = SpeechMetrics.words(text)
@@ -463,19 +495,20 @@ extension Pipeline {
             guard s.count >= 3, occurrences(of: y, in: text) == 0 else { return nil }
             let score = targets.compactMap { t, heard -> Double? in
                 if n > 1, let f = words.first, articles.contains(f), f != SpeechMetrics.words(heard).first { return nil }
-                guard 2 * Swift.min(s.count, t.count) >= Swift.max(s.count, t.count) else { return nil }
-                let (sound, spelling) = (soundSimilarity(s, t), spelled(s, t))
-                return sound >= nearestMin && spelling >= (n > SpeechMetrics.words(heard).count ? nearestSplit : nearestSpelled) ? sound + spelling : nil
+                return t.count < 3 ? nil : closeness(s, t, spelling: n > SpeechMetrics.words(heard).count ? nearestSplit : nearestSpelled)
             }.max()
-            return score.map { (range, text, $0) }
+            let named = n > 2 || words.contains(where: articles.contains) ? nil : aloud.compactMap { closeness(s, $0, spelling: nearestAloud) }.max()
+            return [score, named].compactMap { $0 }.max().map { (range, text, $0) }
         } }
+        // "Qa" is how the recognizer writes "QA".
+        let written = lettersAloud(y) != nil ? y.uppercased() : y
         // Ties at one spot: the shorter run.
         guard let best = runs.max(by: { ($0.score, -$0.range.length) < ($1.score, -$1.range.length) }) else { return nil }
         let same = runs.filter { $0.text.lowercased() == best.text.lowercased() }.map(\.range)
         guard runs.allSatisfy({ r in
             same.contains { NSIntersectionRange($0, r.range).length > 0 } || best.score - r.score >= nearestMargin
-        }), let text = replacingNamed(best.text, with: y, utterance: utterance, in: selection), text != selection else { return nil }
-        return NearestChange(from: best.text, to: y, text: text)
+        }), let text = replacingNamed(best.text, with: written, utterance: utterance, in: selection), text != selection else { return nil }
+        return NearestChange(from: best.text, to: written, text: text)
     }
 
     private static let bare = try! NSRegularExpression(pattern: #"^(?:(?:it|that)\s+should\s+(?:be|say|read)\s+(\S+(?:\s+\S+){0,2})|(\S+(?:\s+\S+)?))$"#,

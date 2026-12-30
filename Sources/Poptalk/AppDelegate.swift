@@ -465,13 +465,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let split = Pipeline.boostSources(boost, saved: saved, learned: learned)
             Timing.log.info("release: boost \(split.saved) saved, \(split.learned) learned, \(split.screen) screen")
             var heard: Transcription
-            // #164, Best-of (#172): dictations only, with the MLX cleanup model ready.
+            // #164, Best-of (#172): a dictation's pick needs the MLX cleanup model ready; an edit's (`EditPick`) no model.
             let models = Settings.selection
-            let picking = !transcriberExtras.isEmpty && !asHeard && (selection ?? "").isEmpty
-                && modelStatus[models.cleanupModel] == .ready
+            let picking = !transcriberExtras.isEmpty && !asHeard
+                && (!(selection ?? "").isEmpty || modelStatus[models.cleanupModel] == .ready)
             let recognizers = [transcriberModel ?? ""] + transcriberExtras
             // What each recognizer heard, when their words differ: for the outcome overlay and the opt-in history only.
             var candidates: [HypCandidate] = []
+            var hearings: (boosted: [String], raw: [String]) = ([], [])  // an edit's, for the change to offer
             var pickChanged = false  // another recognizer's hearing than the default's, which previews use
             var pick: StageRecord?  // #182: the pick's line of the trace
             do {
@@ -480,26 +481,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else if picking {
                     let all = try await transcriber.transcribeAll(samples, boost: boost)
                     heard = all.heard
-                    await prefill?.value  // the scores start from the prefix it stores
-                    let picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
+                    let heardBy = [heard.text] + all.alternates.map(\.text)
+                    let picked: HypPicked
+                    if let selection, !selection.isEmpty {
+                        picked = EditPick.picked(heardBy, selection: selection)
+                        hearings = (heardBy, [heard.raw] + all.alternates.map(\.raw))
+                    } else {
+                        await prefill?.value  // the scores start from the prefix it stores
+                        picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
                                                 cleanupModel: models.cleanupModel, editModel: models.editModel)
-                        .pickHypothesis(heard.text, alternates: all.alternates.map(\.text), context: snapshot, cleanup: profile.cleanup,
-                                        margin: UserDefaults.standard.object(forKey: HypPick.Key.margin) as? Double ?? HypPick.defaultMargin, 
-                                        // Base scorer (LoRA off): fewer picks made worse on both bench sets (#164).
-                                        score: { try await MLXProvider.hypScores($0, $1, base: true).scores })
+                            .pickHypothesis(heard.text, alternates: all.alternates.map(\.text), context: snapshot, cleanup: profile.cleanup,
+                                            margin: UserDefaults.standard.object(forKey: HypPick.Key.margin) as? Double ?? HypPick.defaultMargin,
+                                            // Base scorer (LoRA off): fewer picks made worse on both bench sets (#164).
+                                            score: { try await MLXProvider.hypScores($0, $1, base: true).scores })
+                    }
                     // History's `transcript` is the picked one; `rawTranscript` stays the default recognizer's.
                     if picked.distinct > 1 {
-                        candidates = zip(recognizers, [heard.text] + all.alternates.map(\.text)).enumerated().map {
+                        candidates = zip(recognizers, heardBy).enumerated().map {
                             HypCandidate(model: $1.0, transcript: $1.1, picked: $0 == picked.index)
                         }
                     }
                     heard.text = picked.text
                     pickChanged = picked.changed
-                    pick = StageRecord("bestOfPick", fired: picked.changed, seconds: picked.seconds, note: "\(picked.distinct)")
+                    pick = StageRecord((selection ?? "").isEmpty ? "bestOfPick" : "editPick", fired: picked.changed, seconds: picked.seconds, note: "\(picked.distinct)")
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
                     Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
-                } else { heard = try await transcriber.transcribe(samples, boost: boost) }
+                } else {
+                    heard = try await transcriber.transcribe(samples, boost: boost)
+                    hearings = ([heard.text], [heard.raw])
+                }
             } catch {
                 overlay.showError("Transcription failed"); return
             }
@@ -526,7 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timing.mark("release: prefill drained", since: t0)
             await process(request, raw: heard.raw, boost: boost.map(\.text), sources: sources, samples: samples, started: started,
                           app: app, editing: editing, reused: reused, asHeard: asHeard, candidates: candidates,
-                          pick: pick, since: t0, system: system)
+                          pick: pick, hearings: asHeard ? ([], []) : hearings, since: t0, system: system)
         }
     }
 
@@ -537,7 +548,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func process(_ request: Request, raw: String, boost: [String], sources: ContextSources, samples: [Float]?, started: Date,
                          app: NSRunningApplication?, cleanup: RawInsert? = nil, editing: LastInsert<AXUIElement>? = nil,
                          reused: (result: PipelineResult, calls: ModelCallRecorder)? = nil, asHeard: Bool = false,
-                         candidates: [HypCandidate] = [], pick: StageRecord? = nil, since t0: ContinuousClock.Instant,
+                         candidates: [HypCandidate] = [], pick: StageRecord? = nil,
+                         hearings: (boosted: [String], raw: [String]) = ([], []), since t0: ContinuousClock.Instant,
                          system: SystemSample = .now()) async {
         typing?.end()  // before this request pastes: a fix typed in the last seconds is still checked
         typing = nil
@@ -565,6 +577,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         undone = nil
         Timing.mark("release: provider ready", since: t0)
         var result = if let reused { reused.result } else if asHeard { Pipeline.asHeard(request) } else { await pipeline.run(request) }
+        if let selection = request.selection, !hearings.boosted.isEmpty {
+            result = EditOffer.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
+                                         context: request.context, terms: store.terms.map(\.text) + boost)
+        }
         // #97: a redictation re-says a misheard term; offer it as the edit offers do, the earlier hearing as alias.
         // Nothing when both takes heard it the same; the first qualifying change; the new take is taken as right.
         if result.vocabularyOffer == nil, case .insert = result.outcome, let earlier {
