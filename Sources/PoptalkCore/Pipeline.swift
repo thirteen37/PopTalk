@@ -806,10 +806,15 @@ extension Pipeline {
 
     /// An edit's transcript without hesitations, except one that stands where the word to change does: "change er to the"
     /// is "a", heard as a sound. Dropped, it would leave "change to the", which the model takes as a rewrite.
-    /// Numbers are `numbersAsWritten`.
+    /// Numbers are `numbersAsWritten`, and "Tam to T H O M" over a text with "Tam" is a change without its "change": the
+    /// model would put the word in place of the whole text.
     static func editSaid(_ s: String, selection: String) -> String {
-        numbersAsWritten(stripHesitations(s.replacingOccurrences(of: #"\b((?:change|replace|swap)d?\s+)(?:er|uh|ah|eh)(?=\s+(?:to|with|into|for)\s)"#, with: "$1a",
+        let said = numbersAsWritten(stripHesitations(s.replacingOccurrences(of: #"\b((?:change|replace|swap)d?\s+)(?:er|uh|ah|eh)(?=\s+(?:to|with|into|for)\s)"#, with: "$1a",
                                                 options: [.regularExpression, .caseInsensitive])), selection: selection)
+        guard changeParts(said) == nil, let to = said.range(of: " to ", options: .caseInsensitive), bareSpelling(trimmedSpan(String(said[to.upperBound...]))) != nil,
+              case let x = droppingPointer(String(said[..<to.lowerBound])), SpeechMetrics.words(x).count <= 3,
+              occurrences(of: x, in: selection) > 0 || EditOffer.sounds(like: x, in: selection) else { return said }
+        return "change " + said
     }
 
     /// Whether a reply to "change X to Y" changed more of the selection than X: for each X there, over as many words as X

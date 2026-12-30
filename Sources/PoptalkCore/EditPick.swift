@@ -24,12 +24,22 @@ public enum EditPick {
             let most = votes.values.max()!
             return fits.first { votes[squash(changes[$0]!.y)] == most }!
         }
+        // The default lost only a small word: "change period question mark" for "change period to question mark".
+        if changes[0] == nil, let whole = said.indices.first(where: { changes[$0] != nil && lostOneWord(said[0], of: said[$0]) }) { return whole }
         // Not when only the default heard no change: then these are guesses about something else said. When the others
         // all heard one, "change" is what the default misheard.
         guard changes[0] != nil || changes.count > 2 && !changes.dropFirst().contains(where: { $0 == nil }) else { return 0 }
         return said.indices.first { Pipeline.changeBySound(said[$0], selection: selection) != nil }
             ?? said.indices.first { Pipeline.nearestChange(said[$0], selection: selection) != nil }
             ?? changes.firstIndex { $0 != nil } ?? 0
+    }
+
+    /// Whether `s` is `whole` without its "to", "with", "into" or "for".
+    private static func lostOneWord(_ s: String, of whole: String) -> Bool {
+        let (short, long) = (SpeechMetrics.words(s), SpeechMetrics.words(whole))
+        return long.count == short.count + 1 && long.indices.contains { i in
+            ["to", "with", "into", "for"].contains(long[i]) && Array(long[..<i] + long[(i + 1)...]) == short
+        }
     }
 
     /// `pick`, as the hypothesis pick reports its own.
