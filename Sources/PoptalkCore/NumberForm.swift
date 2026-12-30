@@ -75,11 +75,27 @@ extension Pipeline {
         }
     }
 
+    private static let spellOut = try! NSRegularExpression(
+        pattern: #"^\s*(?:please\s+)?spell(?:ed)?\s+out\s+(\S.*?)[\s.!?]*$"#, options: .caseInsensitive)
+
+    /// "Spell out the numbers" as "write the numbers as words", and "spell out 20" as "change 20 to twenty": the edit model
+    /// gives a text with several numbers back unchanged for the first of each.
+    private static func numbersSpelledOut(_ utterance: String, selection: String) -> String? {
+        let ns = utterance as NSString
+        guard let m = spellOut.firstMatch(in: utterance, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let what = ns.substring(with: m.range(at: 1)), words = SpeechMetrics.words(what)
+        if words.last == "numbers", words.dropLast().allSatisfy({ ["all", "the", "these", "those"].contains($0) }) { return "write \(what) as words" }
+        guard let n = writtenNumbers(what).first, n.text == droppingPointer(what),
+              let there = writtenNumbers(selection).first(where: { $0.digits && $0.same(as: n) }), let form = otherForm(there) else { return nil }
+        return "change \(there.text) to \(form)"
+    }
+
     /// "change X to Y" with X's numbers as the selection writes them: "change 20 to 30" over "twenty" is "change twenty to
     /// 30". A number said twice ("change 20 to 20") asks for its other form, so Y gets the one the selection doesn't have.
     /// As said when that finds no X in the selection, or the number is also another word ("change two to two": "too").
     static func numbersAsWritten(_ utterance: String, selection: String) -> String {
         let ns = utterance as NSString
+        if let asked = numbersSpelledOut(utterance, selection: selection) { return asked }
         guard changeParts(utterance) != nil,
               let m = change.firstMatch(in: utterance, range: NSRange(location: 0, length: ns.length)) else { return utterance }
         let rx = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2), ry = m.range(at: 3)

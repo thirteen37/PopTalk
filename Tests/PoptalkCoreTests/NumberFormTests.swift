@@ -27,7 +27,8 @@ func aNumberSaidIsTheOneWritten(said: String, selection: String, expected: Strin
     ("change 20 to 20", "We need chairs."),
     ("change red to blue", "Twenty red chairs."),
     ("change the third red to blue", "Red on the 3rd floor, red and red."),
-    ("spell out the numbers", "We need 20 chairs."),
+    ("spell out the abbreviations", "20 PRs."),
+    ("spell out 30", "We need 20 chairs."),
     ("make this shorter by 20 words", "We need twenty chairs."),
 ])
 func otherwiseNumbersStayAsSaid(said: String, selection: String) {
@@ -36,6 +37,8 @@ func otherwiseNumbersStayAsSaid(said: String, selection: String) {
 
 @Test func aNumberInAnInstructionIsAsWritten() {
     #expect(Pipeline.editSaid("change the 20 to a numeral", selection: "We need twenty chairs.") == "change the twenty to a numeral")
+    #expect(Pipeline.editSaid("Spell out the numbers.", selection: "20 chairs, 3 tables.") == "write the numbers as words")
+    #expect(Pipeline.editSaid("Spell out twenty.", selection: "20 chairs, 3 tables.") == "change 20 to twenty")
 }
 
 @Test func numbersAreFoundInBothForms() {
