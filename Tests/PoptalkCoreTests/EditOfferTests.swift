@@ -43,6 +43,9 @@ private func offered(_ heard: [String], over selection: String, screen: String =
     let text = "Yes, order a cake for Sunday."
     let r = offered(["yes order a cake for sunday", "Yes, ordered the cake for Sunday.", "yes order a cake for sunday"], over: text, outcome: .nothing)
     #expect(r.nearest == NearestChange(from: "order a", to: "ordered the", text: "Yes, ordered the cake for Sunday."))
+    // Three different hearings: not the one with a word that doesn't exist.
+    #expect(offered(["yes orderd the cake for sunday", "yes ordered the cake for sunday", "yes order the kake for sunday"], over: text, outcome: .nothing)
+        .nearest?.to == "ordered the")
     // Only an added word: with the one before it.
     #expect(offered(["yes order a big cake for sunday"], over: text, outcome: .nothing).nearest?.text == "Yes, order a big cake for Sunday.")
     #expect(offered(["we could go to the beach instead"], over: text, outcome: .nothing).nearest == nil)

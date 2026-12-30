@@ -811,17 +811,17 @@ extension Pipeline {
                                                 options: [.regularExpression, .caseInsensitive]))
     }
 
-    /// Whether a reply to "change X to Y" changed far more of the selection than X: over one word more, for each X
-    /// there, than X or Y has. Not when X or Y is about style ("change tone to formal"), or X only describes something
-    /// ("change the ending to a question").
+    /// Whether a reply to "change X to Y" changed more of the selection than X: for each X there, over as many words as X
+    /// or Y has, plus one unless both are one word. Not when X or Y is about style ("change tone to formal"), or nothing
+    /// there sounds like X, which then describes something ("change the ending to a question", "change passive to active").
     static func rewritesRest(_ reply: String, utterance: String, selection: String) -> Bool {
-        guard let (x, y) = changeParts(utterance), isPlainWords(y),
-              (x + " " + y).range(of: #"\b(?:"# + styleWords + #")\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return false }
-        let there = occurrences(of: x, in: selection), xw = SpeechMetrics.words(x)
-        if there == 0, xw.count > 1, xw[0] == "the" { return false }
+        let there = { (x: String) in occurrences(of: x, in: selection) }
+        guard let (x, y) = changeParts(utterance, allIsAWord: there("all") > 0), isPlainWords(y),
+              (x + " " + y).range(of: #"\b(?:"# + styleWords + #")\b"#, options: [.regularExpression, .caseInsensitive]) == nil,
+              there(x) > 0 || EditOffer.sounds(like: droppingPointer(x), in: selection) else { return false }
         let (old, new) = (SpeechMetrics.words(selection), SpeechMetrics.words(reply))
-        let kept = SpeechMetrics.align(old, new).matched.count
-        return max(old.count, new.count) - kept > max(there, 1) * (max(xw.count, SpeechMetrics.words(y).count) + 1)
+        let most = max(SpeechMetrics.words(x).count, SpeechMetrics.words(y).count)
+        return max(old.count, new.count) - SpeechMetrics.align(old, new).matched.count > max(there(x), 1) * (most == 1 ? 1 : most + 1)
     }
 
     /// Shift held while dictating (#131): the transcript as heard (boosted, nothing else), spaced like a dictation; a

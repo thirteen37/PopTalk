@@ -39,7 +39,10 @@ public enum EditOffer {
                 && 10 * SpeechMetrics.align(was, new).matched.count >= 6 * max(was.count, new.count)
         }
         let votes = Dictionary(near.map { (SpeechMetrics.words($0), 1) }, uniquingKeysWith: +)
-        guard let most = votes.values.max(), let said = near.first(where: { votes[SpeechMetrics.words($0)] == most }) else { return nil }
+        guard let most = votes.values.max() else { return nil }
+        // On a tie, one without words that are in no dictionary (and not in the selection) first: those are misheard.
+        let tied = near.filter { votes[SpeechMetrics.words($0)] == most }, was = Set(SpeechMetrics.words(selection))
+        let said = tied.first { SpeechMetrics.words($0).allSatisfy { was.contains($0) || Pipeline.isCommonWord($0) } } ?? tied[0]
         let new = tokens(said)
         var p = zip(old, new).prefix { $0.0.key == $0.1.key }.count
         var q = min(zip(old.reversed(), new.reversed()).prefix { $0.0.key == $0.1.key }.count, min(old.count, new.count) - p)
@@ -126,6 +129,12 @@ public enum EditOffer {
     private static func closeness(_ s: String, _ heard: [String]) -> (most: Double, mean: Double) {
         let all = heard.map { similarity(s, $0) }
         return (all.max() ?? 0, all.reduce(0, +) / Double(max(all.count, 1)))
+    }
+
+    /// Whether a run of 1 to 3 words of `selection` sounds about like `x`.
+    static func sounds(like x: String, in selection: String) -> Bool {
+        let all = words(selection)
+        return all.indices.contains { i in (1...3).contains { i + $0 <= all.count && similarity(all[i..<(i + $0)].joined(separator: " "), x) >= 0.5 } }
     }
 
     /// By sound, 0 to 1: the folded spellings, or their average with the consonant skeletons.

@@ -24,10 +24,12 @@ public enum EditPick {
             let most = votes.values.max()!
             return fits.first { votes[squash(changes[$0]!.y)] == most }!
         }
-        // Not when the default heard no change at all: then these are guesses about something else said.
-        guard changes[0] != nil else { return 0 }
+        // Not when only the default heard no change: then these are guesses about something else said. When the others
+        // all heard one, "change" is what the default misheard.
+        guard changes[0] != nil || changes.count > 2 && !changes.dropFirst().contains(where: { $0 == nil }) else { return 0 }
         return said.indices.first { Pipeline.changeBySound(said[$0], selection: selection) != nil }
-            ?? said.indices.first { Pipeline.nearestChange(said[$0], selection: selection) != nil } ?? 0
+            ?? said.indices.first { Pipeline.nearestChange(said[$0], selection: selection) != nil }
+            ?? changes.firstIndex { $0 != nil } ?? 0
     }
 
     /// `pick`, as the hypothesis pick reports its own.

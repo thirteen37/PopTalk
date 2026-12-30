@@ -13,6 +13,7 @@ import Testing
     (["make it shorter", "make it shorter", "make it sharter"], "The red cup.", 0),
     (["make it shorter", "change tram to bus", "make it shorter"], "The train is late.", 0),
     (["change red to blue"], "The red cup.", 0),
+    (["range tram to bus", "change tram to bus", "change tram to bus"], "Nobody came.", 1),
     // The default's letters stay, whatever the others heard.
     (["change xls to capital X capital L capital S", "change xls to capital X capital L capital F", "change xls to capital X capital L capital F"], "Send the xls file.", 0),
     (["change ju chat to J O O space C H I A T", "change ju chat to joe space chat", "change ju chat to joe space chat"], "Meet in ju chat today.", 0),
@@ -56,6 +57,8 @@ func anAbbreviationHeardAsAWordIsOffered(_ said: String) {
     ("change a to one", "Yes, one cake is what we order.", true),
     ("change dolly to tolly", "Yes, order Tolly a cake.", false),
     ("change a cake to two pies", "Yes, order two pies.", false),
+    ("change order to orders", "Yes, orders cake.", true),
+    ("change passive to active", "We have now ordered one.", false),
     ("change tone to formal", "We would be pleased to place an order for a cake.", false),
     ("change the ending to a question", "Yes, but shall we order a cake?", false),
 ])
