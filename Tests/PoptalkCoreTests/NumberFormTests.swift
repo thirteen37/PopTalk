@@ -48,3 +48,12 @@ func otherwiseNumbersStayAsSaid(said: String, selection: String) {
     #expect(Pipeline.writtenNumbers("112 121st 300 7").map(Pipeline.otherForm) == ["one hundred twelve", "one hundred twenty-first", "three hundred", "seven"])
     #expect(Pipeline.writtenNumbers("twenty-first, twelfth, two thousand").map(Pipeline.otherForm) == ["21st", "12th", "2000"])
 }
+
+@Test(arguments: [
+    ("change noted os to note os", "Open noted OS now.", "Open note OS now."),
+    ("change pdf to csv", "Send the PDF today.", "Send the CSV today."),
+    ("change pdf to file", "Send the PDF today.", "Send the file today."),
+])
+func anAbbreviationKeepsItsCapitals(said: String, selection: String, expected: String) {
+    #expect(Pipeline.changeAsSaid(said, selection: selection) == expected)
+}
