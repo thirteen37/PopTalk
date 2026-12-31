@@ -1067,7 +1067,7 @@ extension Pipeline {
     static func matchingEdges(_ s: String, of selection: String) -> String {
         guard selection.contains(where: { !$0.isWhitespace }) else { return s }
         let end = selection.reversed().prefix(while: \.isWhitespace).reversed()
-        return selection.prefix(while: \.isWhitespace) + s.trimmingCharacters(in: .whitespacesAndNewlines) + String(end)
+        return String(selection.prefix(while: \.isWhitespace)) + s.trimmingCharacters(in: .whitespacesAndNewlines) + String(end)
     }
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
