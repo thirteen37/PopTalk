@@ -1055,9 +1055,10 @@ if let i = args.firstIndex(of: "--replay-edits") {
             p.remembers = false
             (p.instructionComplete, p.stepsComplete) = (instructionCall, stepsCall)
             let t = Date()
-            let hearings = [r.transcript] + (r.alternates ?? []), picked = EditPick.pick(hearings, selection: r.selection)
-            var res = await p.run(Request(transcript: hearings[picked], selection: r.selection,
-                                          context: ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()))
+            let hearings = [r.transcript] + (r.alternates ?? [])
+            let context = ScreenSnapshot(appName: r.app, windowTitle: r.window, text: r.ax, ocrText: r.ocr).redacted()
+            let picked = EditPick.picked(hearings, raw: r.raws ?? [], selection: r.selection, terms: store.terms, context: context)
+            var res = await p.run(Request(transcript: picked.text, selection: r.selection, context: context))
             if r.alternates != nil {
                 res = EditOffer.offered(res, selection: r.selection, boosted: hearings, raw: r.raws ?? [],
                                           context: ScreenSnapshot(text: r.ax, ocrText: r.ocr).redacted(), terms: r.vocabulary)
@@ -1073,7 +1074,7 @@ if let i = args.firstIndex(of: "--replay-edits") {
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
                         fired: res.trace.filter(\.fired).map(\.name),
-                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked, offer: res.nearest?.text)
+                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked.index, offer: res.nearest?.text)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }

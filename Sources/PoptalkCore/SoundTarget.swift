@@ -133,7 +133,10 @@ extension Pipeline {
                 guard follow(i) else { return String(yw[i]) }
                 let old = was[was.count == yw.count ? i : 0], letters = old.filter(\.isLetter)
                 if old.lowercased() == yw[i].lowercased() { return String(old) }
-                guard letters.count > 1, letters.allSatisfy(\.isUppercase) else { return capped(yw[i]) }
+                guard letters.count > 1, letters.allSatisfy(\.isUppercase) else {
+                    // An ordinary word for a name that is none ("Lumora" → "lunar") stays small; "Bill" → "Will" may be another name.
+                    return was.count == 1 && isOrdinary(String(yw[i])) && !isCommonWord(letters) ? String(yw[i]) : capped(yw[i])
+                }
                 return isCommonWord(String(yw[i].filter(\.isLetter))) ? String(yw[i]) : yw[i].uppercased()
             }
             // A word Y keeps stays as it's written there ("Noted Os" to "Note Os" over "noted OS"), unless only the casing
@@ -197,6 +200,7 @@ extension Pipeline {
     /// pass it with Y in the reply. Nil, for the model, when Y would double the word next to X ("to" to "get" over
     /// "To get there").
     static func changeAsSaid(_ utterance: String, selection: String) -> String? {
+        if let (x, y) = changeParts(utterance), recasesAbbreviation(x, to: y, in: selection) { return replacingWord(x, with: y, in: selection) }
         guard let (x, y) = literalChange(utterance), occurrences(of: x, in: selection) == 1,
               let r = wholeWord(x).firstMatch(in: selection, range: NSRange(location: 0, length: (selection as NSString).length))?.range
         else { return nil }
@@ -204,6 +208,27 @@ extension Pipeline {
         guard SpeechMetrics.words(ns.substring(to: r.location)).last != yw.first,
               SpeechMetrics.words(ns.substring(from: NSMaxRange(r))).first != yw.last else { return nil }
         return replacingWord(x, with: y, in: selection, followCase: true)
+    }
+
+    /// Whether "change Pdf to PDF" is about the capitals only: X there once, and Y the same letters all in capitals. Not
+    /// for an ordinary word, which is heard the same as its homophone ("sync").
+    static func recasesAbbreviation(_ x: String, to y: String, in selection: String) -> Bool {
+        guard y.count > 1, y.allSatisfy({ $0.isLetter && $0.isUppercase }), x.lowercased() == y.lowercased(), occurrences(of: x, in: selection) == 1 else { return false }
+        return !isOrdinary(y) && replacingWord(x, with: y, in: selection) != selection
+    }
+
+    /// A dictionary word with a vowel: the spelling check knows "pdf" too.
+    static func isOrdinary(_ word: String) -> Bool { word.lowercased().contains { "aeiouy".contains($0) } && isCommonWord(word) }
+
+    /// Whether `y` still has words that say to write capitals ("capital Capital D", "P D and all caps").
+    static func saysCapitals(_ y: String) -> Bool {
+        y.range(of: #"\bcapital\s+(?:capital\b|\p{L}\b)|\ball\s+caps\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Whether a reply to such a change has "capital" or "caps" in it, which the selection hasn't.
+    static func typesCapitals(_ reply: String, utterance: String, selection: String) -> Bool {
+        guard let y = changeParts(utterance)?.y, saysCapitals(y) else { return false }
+        return !Set(SpeechMetrics.words(reply)).subtracting(SpeechMetrics.words(selection)).isDisjoint(with: ["capital", "caps"])
     }
 
     /// The instructions `writtenAs` carries out: (1) "in caps", "all caps", or "or caps" (heard for "all caps") right
@@ -421,7 +446,7 @@ extension Pipeline {
     /// with the `soundSpan` of X replaced by Y (a spelled Y as its word); nil when it isn't one, X is there, or no span
     /// clearly wins. Words that only point at X ("the", "where it says") are dropped first, and from Y too when it opens with them (#218).
     static func changeBySound(_ utterance: String, selection: String) -> String? {
-        guard let (x, y) = spokenChange(utterance) else { return nil }
+        guard let (x, y) = spokenChange(utterance), !saysCapitals(y) else { return nil }
         // X there as said is the target, even said twice ("change Zorvex to Zorvex" over "the Zorvex sync", #218).
         guard replacingWord(x, with: y, in: selection) == nil,
               let span = soundSpan(x, y, in: selection) else { return nil }
