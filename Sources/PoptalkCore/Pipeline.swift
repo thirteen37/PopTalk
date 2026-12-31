@@ -343,7 +343,9 @@ public struct Pipeline: Sendable {
         }
 
         let ns = transcript as NSString
-        let cased = { (s: String) in Self.matchingCase(s, of: selection, names: transcript + "\n" + r.context.text) }
+        // Saved terms that are no ordinary words are names too; after a dash, as a capital opening a line doesn't tell.
+        let saved = vocabulary.terms.map(\.text).filter { !Self.isDictionaryPhrase($0) }.map { "\n- " + $0 }.joined()
+        let cased = { (s: String) in Self.matchingCase(s, of: selection, names: transcript + "\n" + r.context.text + saved) }
         let literal = Self.literally.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length))
         mark("literally", literal != nil)
         if let m = literal {
@@ -490,11 +492,13 @@ public struct Pipeline: Sendable {
             mark("bareReplace", bareReplace != nil)
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
         }
-        // New text said over the selection, whatever the model called it, takes the selection's looks.
-        let retold = action == .correct && SpeechMetrics.words(edit.text) == SpeechMetrics.words(utterance)
-        if action == .replace || retold {
+        // New text said over the selection takes the selection's looks. Called `correct`, it may be a name put right, so
+        // it only loses the period the recognizer added.
+        if action == .replace {
             edit.text = Self.matchingEndMark(edit.text.trimmingCharacters(in: .whitespaces), of: selection, said: utterance)
             edit.text = Self.matchingEdges(cased(edit.text), of: selection)
+        } else if action == .correct, SpeechMetrics.words(edit.text) == SpeechMetrics.words(utterance) {
+            edit.text = Self.matchingEdges(Self.matchingEndMark(edit.text, of: selection, said: utterance, adds: false), of: selection)
         }
         let outcome: Outcome = switch action {
         case .replace: .replaceSelection(edit.text, label: "Replaced")
@@ -1051,14 +1055,14 @@ extension Pipeline {
     /// `s` replacing `selection`, with a final period only if the selection has one: the recognizer ends even one word with
     /// a period. "?" and "!" stay, on either side. As is when `s` doesn't end in the last word `said`: then the model wrote
     /// the ending, maybe for a "period" said aloud. Nor is the period of "a.m." touched.
-    static func matchingEndMark(_ s: String, of selection: String, said: String) -> String {
+    static func matchingEndMark(_ s: String, of selection: String, said: String, adds: Bool = true) -> String {
         let last = { (s: String) in String(s.split(whereSeparator: \.isWhitespace).last ?? "") }
         guard let word = SpeechMetrics.words(s).last, word == SpeechMetrics.words(said).last else { return s }
         let was = selection.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'”’)]")))
         if s.hasSuffix("."), !s.hasSuffix(".."), !last(s).dropLast().contains("."), was.last.map({ !".!?…".contains($0) }) ?? false {
             return String(s.dropLast())
         }
-        if was.hasSuffix("."), !was.hasSuffix(".."), !last(was).dropLast().contains("."), selection.hasSuffix("."),
+        if adds, was.hasSuffix("."), !was.hasSuffix(".."), !last(was).dropLast().contains("."), selection.hasSuffix("."),
            s.last?.isLetter == true || s.last?.isNumber == true { return s + "." }
         return s
     }

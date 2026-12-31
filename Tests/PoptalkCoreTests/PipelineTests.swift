@@ -207,7 +207,7 @@ func replacementMatchesSelectionCase(utterance: String, selection: String, expec
 @Test(arguments: [
     ("replace", "Blue.", "Blue.", "red", "blue"),
     ("replace", "Blue.", "blue", "red.", "blue."),
-    ("correct", "The blue one.", "The blue one.", "the red one", "the blue one"),
+    ("correct", "The blue one.", "The blue one.", "the red one ", "The blue one "),
     ("replace", "After lunch.", "After lunch.", "Before noon, ", "After lunch "),
     ("replace", "Is it open?", "Is it open?", "It is open", "Is it open?"),
     ("replace", "It is open.", "It is open.", "Is it open?", "It is open."),
@@ -229,6 +229,10 @@ func newTextTakesTheHighlightsEnding(action: String, said: String, reply: String
     let kept = await pipeline(reply: name).run(Request(transcript: "Oslo", selection: "there",
                                                        context: ScreenSnapshot(text: "we flew there and to Oslo")))
     #expect(kept.outcome == .replaceSelection("Oslo", label: "Replaced"))
+    let store = VocabularyStore(url: tmp())
+    _ = try? store.add(VocabTerm(text: "Ajay"))
+    let term = #"{"action":"replace","text":"Ajay.","vocabulary":null,"remember":false}"#
+    #expect(await pipeline(reply: term, store: store).run(req("Ajay.", selection: "a jay")).outcome == .replaceSelection("Ajay", label: "Replaced"))
     let opening = #"{"action":"replace","text":"a","vocabulary":null,"remember":false}"#
     #expect(await pipeline(reply: opening).run(req("a", selection: "The")).outcome == .replaceSelection("A", label: "Replaced"))
 }
