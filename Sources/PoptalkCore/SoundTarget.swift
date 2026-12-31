@@ -121,13 +121,26 @@ extension Pipeline {
         func cased(_ r: NSRange) -> String {
             guard followCase else { return y }
             // Not name capitals: "I" ("some I scream", "I'll"), or a word's only because it opens a sentence.
-            let caps = ns.substring(with: r).split(separator: " ").enumerated().map { i, w in
+            let was = ns.substring(with: r).split(separator: " ")
+            let caps = was.enumerated().map { i, w in
                 w.first?.isUppercase == true && w.prefix(while: \.isLetter) != "I" && !(i == 0 && opens(r))
             }
             let yw = y.split(separator: " ", omittingEmptySubsequences: false)
             let follow = { (i: Int) in caps.count == yw.count ? caps[i] : yw.count == 1 && !caps.contains(false) }
-            let out = y.contains(where: \.isUppercase) ? y
-                : yw.indices.map { follow($0) ? capped(yw[$0]) : String(yw[$0]) }.joined(separator: " ")
+            // A word kept stays as it's written there ("noted OS" → "note OS"), and an abbreviation gives way to another
+            // in capitals ("PDF" → "CSV"), but not to an ordinary word ("PDF" → "file").
+            func word(_ i: Int) -> String {
+                guard follow(i) else { return String(yw[i]) }
+                let old = was[was.count == yw.count ? i : 0], letters = old.filter(\.isLetter)
+                if old.lowercased() == yw[i].lowercased() { return String(old) }
+                guard letters.count > 1, letters.allSatisfy(\.isUppercase) else { return capped(yw[i]) }
+                return isCommonWord(String(yw[i].filter(\.isLetter))) ? String(yw[i]) : yw[i].uppercased()
+            }
+            // A word Y keeps stays as it's written there ("Noted Os" to "Note Os" over "noted OS"), unless only the casing
+            // changes. Y's other capitals stay as heard: "Rose" and "Will" are names and ordinary words.
+            let kept = was.count == yw.count && was.map({ $0.lowercased() }) != yw.map({ $0.lowercased() })
+            func asHeard(_ i: Int) -> String { String(kept && was[i].lowercased() == yw[i].lowercased() ? was[i] : yw[i]) }
+            let out = yw.indices.map(y.contains(where: \.isUppercase) ? asHeard : word).joined(separator: " ")
             // #233: a match left lowercase at a sentence's opening (a selection that starts mid-sentence) stays so.
             return opens(r) && ns.substring(with: r).first?.isUppercase == true ? capped(out) : out
         }
@@ -173,7 +186,7 @@ extension Pipeline {
     /// hesitation and no `howToWrite` words.
     static func isPlainWords(_ y: String) -> Bool {
         let all = NSRange(location: 0, length: (y as NSString).length), said = SpeechMetrics.words(y).joined(separator: " ")
-        return !said.split(separator: " ").contains(where: { $0.count == 1 && $0 != "a" && $0 != "i" })
+        return !said.split(separator: " ").contains(where: { $0.count == 1 && $0.first!.isLetter && $0 != "a" && $0 != "i" })
             && describes.firstMatch(in: y, range: all) == nil
             && hesitation.firstMatch(in: y, range: all) == nil
             && howToWrite.firstMatch(in: said, range: NSRange(location: 0, length: (said as NSString).length)) == nil
