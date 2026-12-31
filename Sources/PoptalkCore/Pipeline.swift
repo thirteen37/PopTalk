@@ -386,11 +386,11 @@ public struct Pipeline: Sendable {
         // #53: "replace this with X" is a whole replacement; the model tends to paste the utterance.
         if let m = Self.replaceWith.firstMatch(in: transcript, range: NSRange(location: 0, length: ns.length)) {
             var text = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
-            if text.hasSuffix("."), !selection.hasSuffix(".") { text.removeLast() }
+            text = Self.matchingEndMark(text, of: selection, said: text)
             if !Self.isBlank(text) {
                 text = await carryOut(text)  // after the check: "/" alone counts as blank
                 mark("replaceWith", true)
-                return PipelineResult(outcome: .replaceSelection(cased(text), label: "Replaced"))
+                return PipelineResult(outcome: .replaceSelection(Self.matchingEdges(cased(text), of: selection), label: "Replaced"))
             }
         }
         mark("replaceWith", false)
@@ -490,8 +490,14 @@ public struct Pipeline: Sendable {
             mark("bareReplace", bareReplace != nil)
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
         }
+        // New text said over the selection, whatever the model called it, takes the selection's looks.
+        let retold = action == .correct && SpeechMetrics.words(edit.text) == SpeechMetrics.words(utterance)
+        if action == .replace || retold {
+            edit.text = Self.matchingEndMark(edit.text.trimmingCharacters(in: .whitespaces), of: selection, said: utterance)
+            edit.text = Self.matchingEdges(cased(edit.text), of: selection)
+        }
         let outcome: Outcome = switch action {
-        case .replace: .replaceSelection(cased(edit.text.trimmingCharacters(in: .whitespaces)), label: "Replaced")
+        case .replace: .replaceSelection(edit.text, label: "Replaced")
         case .correct: .replaceSelection(edit.text, label: "Corrected")
         case .edit: .replaceSelection(edit.text, label: "Edited")
         // Models sometimes repeat the selection in an insert; drop it so it isn't duplicated.
@@ -1040,6 +1046,28 @@ extension Pipeline {
         guard let first = sel.first, first.isLetter else { return s }
         if first.isLowercase { return lowercasingFirstWord(s[...], unlessNamedIn: names) }
         return lowercasingFirstWord(sel, unlessNamedIn: names) == sel ? s : s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    /// `s` replacing `selection`, with a final period only if the selection has one: the recognizer ends even one word with
+    /// a period. "?" and "!" stay, on either side. As is when `s` doesn't end in the last word `said`: then the model wrote
+    /// the ending, maybe for a "period" said aloud. Nor is the period of "a.m." touched.
+    static func matchingEndMark(_ s: String, of selection: String, said: String) -> String {
+        let last = { (s: String) in String(s.split(whereSeparator: \.isWhitespace).last ?? "") }
+        guard let word = SpeechMetrics.words(s).last, word == SpeechMetrics.words(said).last else { return s }
+        let was = selection.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'”’)]")))
+        if s.hasSuffix("."), !s.hasSuffix(".."), !last(s).dropLast().contains("."), was.last.map({ !".!?…".contains($0) }) ?? false {
+            return String(s.dropLast())
+        }
+        if was.hasSuffix("."), !was.hasSuffix(".."), !last(was).dropLast().contains("."), selection.hasSuffix("."),
+           s.last?.isLetter == true || s.last?.isNumber == true { return s + "." }
+        return s
+    }
+
+    /// `s` with the spaces and line breaks around `selection`, so that it doesn't run into the text next to it.
+    static func matchingEdges(_ s: String, of selection: String) -> String {
+        guard selection.contains(where: { !$0.isWhitespace }) else { return s }
+        let end = selection.reversed().prefix(while: \.isWhitespace).reversed()
+        return selection.prefix(while: \.isWhitespace) + s.trimmingCharacters(in: .whitespacesAndNewlines) + String(end)
     }
 
     /// `- `, `* `, `• `, `– ` or `1. ` / `1) ` at the start of a line.
