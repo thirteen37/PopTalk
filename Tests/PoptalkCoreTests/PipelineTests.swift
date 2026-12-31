@@ -203,6 +203,23 @@ func replacementMatchesSelectionCase(utterance: String, selection: String, expec
     #expect(r.outcome == .replaceSelection(expected, label: "Replaced"))
 }
 
+// Text said over a highlight has a final period only if the highlight had one, and keeps the spaces around it.
+@Test(arguments: [
+    ("replace", "Blue.", "Blue.", "red", "blue"),
+    ("replace", "Blue.", "blue", "red.", "blue."),
+    ("correct", "The blue one.", "The blue one.", "the red one ", "The blue one "),
+    ("replace", "After lunch.", "After lunch.", "Before noon, ", "After lunch "),
+    ("replace", "Is it open?", "Is it open?", "It is open", "Is it open?"),
+    ("replace", "It is open.", "It is open.", "Is it open?", "It is open."),
+    ("replace", "Blue period", "Blue.", "red", "blue."),  // said aloud
+    ("replace", "At 9 a.m.", "At 9 a.m.", "at noon", "at 9 a.m."),
+    ("replace", "See you. Bring cake.", "See you. Bring cake.", "see you there", "see you. Bring cake"),
+])
+func newTextTakesTheHighlightsEnding(action: String, said: String, reply: String, selection: String, expected: String) async {
+    let r = await pipeline(reply: edit(action, reply)).run(req(said, selection: selection))
+    #expect(r.outcome == .replaceSelection(expected, label: action == "correct" ? "Corrected" : "Replaced"))
+}
+
 @Test func modelReplaceMatchesSelectionCase() async {
     let reply = #"{"action":"replace","text":"Speedy","vocabulary":null,"remember":false}"#
     let r = await pipeline(reply: reply).run(Request(transcript: "Speedy", selection: "quick",
@@ -212,6 +229,10 @@ func replacementMatchesSelectionCase(utterance: String, selection: String, expec
     let kept = await pipeline(reply: name).run(Request(transcript: "Oslo", selection: "there",
                                                        context: ScreenSnapshot(text: "we flew there and to Oslo")))
     #expect(kept.outcome == .replaceSelection("Oslo", label: "Replaced"))
+    let store = VocabularyStore(url: tmp())
+    _ = try? store.add(VocabTerm(text: "Ajay"))
+    let term = #"{"action":"replace","text":"Ajay.","vocabulary":null,"remember":false}"#
+    #expect(await pipeline(reply: term, store: store).run(req("Ajay.", selection: "a jay")).outcome == .replaceSelection("Ajay", label: "Replaced"))
     let opening = #"{"action":"replace","text":"a","vocabulary":null,"remember":false}"#
     #expect(await pipeline(reply: opening).run(req("a", selection: "The")).outcome == .replaceSelection("A", label: "Replaced"))
 }
@@ -266,7 +287,7 @@ func replaceEditsStillReachModel(utterance: String) async {
 @Test func insertWithoutAskReplaces() async {
     let reply = #"{"action":"insertAfter","text":" Debounce period.","vocabulary":null,"remember":false}"#
     let r = await pipeline(reply: reply).run(req("Debounce period.", selection: "time limit"))
-    #expect(r.outcome == .replaceSelection("debounce period.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("debounce period", label: "Replaced"))
     let before = #"{"action":"insertBefore","text":"Note: ","vocabulary":null,"remember":false}"#
     #expect(await pipeline(reply: before).run(req("Note.", selection: "x")).outcome == .replaceSelection("note:", label: "Replaced"))
 }
@@ -330,7 +351,7 @@ func replaceEditsStillReachModel(utterance: String) async {
 @Test func modelActionIsTheParsedActionBeforeGuards() async {
     let reply = #"{"action":"insertAfter","text":" Debounce period.","vocabulary":null,"remember":false}"#
     let r = await pipeline(reply: reply).run(req("Debounce period.", selection: "time limit"))
-    #expect(r.outcome == .replaceSelection("debounce period.", label: "Replaced"))
+    #expect(r.outcome == .replaceSelection("debounce period", label: "Replaced"))
     #expect(r.modelAction == "insertAfter")
     let blank = #"{"action":"replace","text":"  ","vocabulary":null,"remember":false}"#
     #expect(await pipeline(reply: blank).run(req("x", selection: "y")).modelAction == "replace")
