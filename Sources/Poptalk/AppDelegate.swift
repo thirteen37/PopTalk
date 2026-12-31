@@ -484,8 +484,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let heardBy = [heard.text] + all.alternates.map(\.text)
                     let picked: HypPicked
                     if let selection, !selection.isEmpty {
-                        picked = EditPick.picked(heardBy, selection: selection)
                         hearings = (heardBy, [heard.raw] + all.alternates.map(\.raw))
+                        picked = EditPick.picked(heardBy, raw: hearings.raw, selection: selection, terms: saved + learned + boost, context: snapshot)
                     } else {
                         await prefill?.value  // the scores start from the prefix it stores
                         picked = await Pipeline(complete: { _, _, _, _ in throw Pipeline.ModelLoading() }, vocabulary: store,
@@ -502,14 +502,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                     }
                     heard.text = picked.text
-                    pickChanged = picked.changed
-                    pick = StageRecord((selection ?? "").isEmpty ? "bestOfPick" : "editPick", fired: picked.changed, seconds: picked.seconds, note: "\(picked.distinct)")
+                    pickChanged = picked.changed || picked.text != heardBy[0]  // or its new words are written another way
+                    pick = StageRecord((selection ?? "").isEmpty ? "bestOfPick" : "editPick", fired: pickChanged, seconds: picked.seconds, note: "\(picked.distinct)")
                     // Beyond the default recognizer's own pass, which side by side with the others is itself slower.
                     let extra = all.seconds - heard.asrSeconds - heard.rescoreSeconds
                     Timing.log.info("release: pick \(picked.candidates) candidates, \(picked.distinct) distinct, changed \(picked.changed ? "yes" : "no", privacy: .public), score \(picked.seconds * 1000, format: .fixed(precision: 0))ms, extra asr \(extra * 1000, format: .fixed(precision: 0))ms of \(all.seconds * 1000, format: .fixed(precision: 0))ms")
                 } else {
                     heard = try await transcriber.transcribe(samples, boost: boost)
                     hearings = ([heard.text], [heard.raw])
+                    if let selection, !selection.isEmpty, !asHeard {
+                        heard.text = EditPick.picked([heard.text], raw: [heard.raw], selection: selection, terms: saved + learned + boost, context: snapshot).text
+                        pickChanged = heard.text != hearings.boosted[0]
+                    }
                 }
             } catch {
                 overlay.showError("Transcription failed"); return

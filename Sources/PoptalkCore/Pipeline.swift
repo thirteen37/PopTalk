@@ -479,8 +479,8 @@ public struct Pipeline: Sendable {
             guard !Self.echoesInstruction(text, utterance: utterance, selection: selection) else {
                 return PipelineResult(outcome: .nothing, modelAction: edit.action.rawValue)
             }
-            // The model wrote something other than the letters said.
-            let misspelled = changes && !Self.keepsSpelling(text, utterance: utterance)
+            // The model wrote something other than the letters said, or the words that say to write capitals.
+            let misspelled = changes && (!Self.keepsSpelling(text, utterance: utterance) || Self.typesCapitals(text, utterance: utterance, selection: selection))
             mark("keepsSpelling", misspelled)
             guard !misspelled else { return PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue) }
             let rewrites = Self.rewritesRest(text, utterance: utterance, selection: selection)

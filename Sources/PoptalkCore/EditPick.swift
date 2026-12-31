@@ -16,9 +16,14 @@ public enum EditPick {
         if let word = Pipeline.spelledOut(said[0], selection: selection), word.count > 2 { return 0 }
         let squash = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let changes = said.map { Pipeline.spokenChange($0) }
-        let fits = said.indices.filter { i in
+        // Only the capitals: "change Pdf to capital P, capital D, capital F" over "Pdf".
+        if let caps = said.indices.first(where: { i in changes[i].map { Pipeline.recasesAbbreviation($0.x, to: $0.y, in: selection) } ?? false }) { return caps }
+        var fits = said.indices.filter { i in
             changes[i].map { !squash($0.y).isEmpty && squash($0.x) != squash($0.y) && Pipeline.occurrences(of: $0.x, in: selection) > 0 } ?? false
         }
+        // One that says how to write the word ("P D and all caps") gives way to one that could be read.
+        let read = fits.filter { !Pipeline.saysCapitals(changes[$0]!.y) }
+        if !read.isEmpty { fits = read }
         if !fits.isEmpty {
             let votes = Dictionary(fits.map { (squash(changes[$0]!.y), 1) }, uniquingKeysWith: +)
             let most = votes.values.max()!
@@ -42,10 +47,12 @@ public enum EditPick {
         }
     }
 
-    /// `pick`, as the hypothesis pick reports its own.
-    public static func picked(_ hearings: [String], selection: String) -> HypPicked {
+    /// `pick` with its new words `settled`, as the hypothesis pick reports its own. `raw`: the hearings without the
+    /// boost; `terms`: saved, learned and boosted.
+    public static func picked(_ hearings: [String], raw: [String] = [], selection: String, terms: [VocabTerm] = [], context: ScreenSnapshot = ScreenSnapshot()) -> HypPicked {
         let start = Date(), index = pick(hearings, selection: selection)
-        return HypPicked(text: hearings[index], index: index, candidates: hearings.count,
+        let text = settled(hearings[index], boosted: hearings, raw: raw, selection: selection, terms: terms, screen: context.text + "\n" + context.ocrText)
+        return HypPicked(text: text, index: index, candidates: hearings.count,
                          distinct: HypPick.candidates(hearings[0], alternates: Array(hearings.dropFirst())).count,
                          seconds: Date().timeIntervalSince(start))
     }
