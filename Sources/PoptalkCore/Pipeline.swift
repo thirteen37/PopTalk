@@ -353,7 +353,8 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(cased(text), label: "Replaced"))
         }
         // "Change the third red to blue", "drop the last very": the model says which words, code finds them.
-        let stepped = await editBySteps(transcript, selection: selection, carryOut: carryOut) { mark("editSteps", $0, seconds: $1, note: $2) }
+        var read: [EditStep]?
+        let stepped = await editBySteps(transcript, selection: selection, read: &read, carryOut: carryOut) { mark("editSteps", $0, seconds: $1, note: $2) }
         if let stepped { return stepped }
         // #234: "change X to Y" with Y spelled after the word, spelled with "space", or with how to write it; before
         // `spelledWord`, which would take only the last spelled word ("L E E" of "K A I space L E E").
@@ -426,6 +427,8 @@ public struct Pipeline: Sendable {
         let homophone = Self.wantsHomophone(utterance, selection: selection)
         mark("homophone", homophone)
         if homophone { return PipelineResult(outcome: .error(Self.notFound)) }
+
+        if let removed = await removeByStep(transcript, selection: selection, read: read, mark: { mark("removeByStep", $0, seconds: $1, note: $2) }) { return removed }
 
         let messages = Prompts.edit(instruction: utterance, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String

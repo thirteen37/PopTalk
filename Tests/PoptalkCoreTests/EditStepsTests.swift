@@ -106,3 +106,27 @@ func onlyAnEditThatMayHoldAChoiceOrTwoChangesAsks(_ said: String, _ text: String
         .map { $0.trimmingCharacters(in: .whitespaces).dropFirst().dropLast() }.joined().replacingOccurrences(of: #"\'"#, with: "'")
     #expect(prompt == Pipeline.stepsPrompt)
 }
+
+@Test(arguments: [
+    ("drop the really", "It is a really good plan.", "remove | ? | really", "It is a good plan."),
+    ("lose the rain or shine", "We leave at six, rain or shine, and walk.", "remove | ? | rain or shine", "We leave at six, and walk."),
+    ("delete the big one please", "Grab me a coffee, the big one please.", "remove | ? | the big one please", "Grab me a coffee."),
+    ("delete parking is on me", "Row F. Parking is on me. See you.", "remove | ? | Parking is on me", "Row F. See you."),
+    ("delete parking is on me", "Row F. Parking is on me.", "remove | ? | Parking is on me", "Row F."),
+    ("take out honestly", "Honestly, we should go.", "remove | ? | Honestly", "We should go."),
+])
+func aWordThereOnceIsRemoved(_ said: String, _ text: String, _ steps: String, _ want: String) async {
+    let r = await run(said, over: text, steps: steps)
+    #expect(r.outcome == .replaceSelection(want, label: "Edited"))
+    #expect(r.trace.contains { $0.name == "removeByStep" && $0.fired })
+}
+
+@Test(arguments: [
+    ("drop the bit about the driver", "Your driver was lovely. Thanks.", "remove | ? | driver was lovely"),  // not as said
+    ("drop the really", "It is good.", "remove | ? | really"),
+    ("make it really good", "It is a really good plan.", "NONE"),
+])
+func otherRemovalsGoToTheEditModel(_ said: String, _ text: String, _ steps: String) async {
+    let r = await run(said, over: text, steps: steps, reply: #"{"action":"edit","text":"By the model."}"#)
+    #expect(r.trace.contains { $0.name == "editModel" && $0.fired })
+}
