@@ -494,6 +494,14 @@ public struct Pipeline: Sendable {
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: utterance, selection: selection) : nil
             mark("bareReplace", bareReplace != nil)
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
+            // All of the text replaced by what was said, when that is one word of it put right: offered as that change.
+            let part = SpeechMetrics.words(edit.text) == SpeechMetrics.words(utterance) ? EditOffer.partSaidAgain(utterance, selection: selection) : nil
+            mark("partSaidAgain", part != nil)
+            if let part {
+                var res = PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue)
+                res.nearest = part
+                return res
+            }
         }
         // New text said over the selection takes the selection's looks. Called `correct`, it may be a name put right, so
         // it only loses the period the recognizer added.

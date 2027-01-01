@@ -90,6 +90,7 @@ extension Pipeline {
         Rule("echoesInstruction", .edit, .reject, 188),
         Rule("keepsSpelling", .edit, .reject),
         Rule("rewritesRest", .edit, .reject),
+        Rule("partSaidAgain", .edit, .reject),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
         Rule("nearest", .edit, .parse),

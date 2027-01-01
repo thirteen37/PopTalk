@@ -55,6 +55,20 @@ public enum EditOffer {
         return text == selection ? nil : NearestChange(from: ns.substring(with: from), to: put, text: text)
     }
 
+    /// Only a part of the selection said again ("raft" over "Print it with a draft underneath."): the change of the run
+    /// that sounds like it. Nil when nothing there does (it is new text for the selection), or it is there as said.
+    static func partSaidAgain(_ said: String, selection: String) -> NearestChange? {
+        let said = Pipeline.trimmedSpan(said), key = squash(said), n = tokens(said).count, old = tokens(selection), ns = selection as NSString
+        guard n > 0, key.count > 2, old.count >= n + 2, old.count <= 300, Pipeline.isOfferable(said) else { return nil }
+        let runs = (max(1, n - 1)...(n + 1)).flatMap { k in (0...(old.count - k)).map { ns.substring(with: NSUnionRange(old[$0].range, old[$0 + k - 1].range)) } }
+        guard !runs.contains(where: { squash($0) == key }),
+              let best = runs.map({ ($0, Pipeline.soundSimilarity(squash($0), key)) }).max(by: { $0.1 < $1.1 }), best.1 >= Pipeline.soundSpanMin else { return nil }
+        // Its capital is only the recognizer's start of a sentence.
+        let first = tokens(said)[0].key, to = Pipeline.isCommonWord(first) ? first + said.dropFirst(first.count) : said
+        guard let text = Pipeline.replacingWord(best.0, with: to, in: selection, followCase: true), text != selection else { return nil }
+        return NearestChange(from: best.0, to: to, text: text)
+    }
+
     private static func tokens(_ s: String) -> [(key: String, range: NSRange)] {
         Pipeline.token.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length))
             .map { ((s as NSString).substring(with: $0.range).lowercased().replacingOccurrences(of: "’", with: "'"), $0.range) }
