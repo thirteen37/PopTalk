@@ -66,6 +66,18 @@ private func offered(_ heard: [String], over selection: String, screen: String =
     #expect(offered(["change dolly to tolly", "change Dolly to Tolly."], over: "Ask Dollie about it.", outcome: made).others.isEmpty)
 }
 
+// "panels" for "the panel" and for "panel" is one word, not two to choose from.
+@Test func theSameNewWordIsNotOfferedAgain() {
+    let heard = ["change pannel to panels", "change the pannel to panels", "change pannel two to panels"], text = "Put the panel two rows up."
+    #expect(EditOffer.ranked(selection: text, boosted: heard, raw: heard, around: []).filter { $0.to == "panels" }.count > 1)
+    let r = offered(heard, over: text)
+    #expect(r.nearest?.to == "panels" && r.others.isEmpty)
+    let made = Outcome.replaceSelection("Put the panels two rows up.", label: "Corrected")
+    #expect(offered(heard, over: text, outcome: made).others.isEmpty)
+    let two = offered(heard + ["change pannel to pedals"], over: text)
+    #expect(Set(([two.nearest].compactMap { $0 } + two.others).map { $0.to.lowercased() }).count == 1 + two.others.count)
+}
+
 @Test func aPartSaidAgainIsThatChange() {
     let text = "Print the planter with a draft underneath so it sticks."
     #expect(EditOffer.partSaidAgain("Raft.", selection: text)?.text == "Print the planter with a raft underneath so it sticks.")

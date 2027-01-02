@@ -104,7 +104,8 @@ public enum EditCheck {
     static func named(_ before: String, _ after: String, _ parts: [(old: [String], new: [String])]) -> (String, String) {
         let (old, new) = (parts.map(\.old), parts.map(\.new))
         func join(_ x: [[String]]) -> String { x.filter { !$0.isEmpty }.map { $0.joined(separator: " ") }.joined(separator: " … ") }
-        if !join(old).isEmpty, !join(new).isEmpty {
+        // A moved word went and came the same: named with the words around, like one only added.
+        if !join(old).isEmpty, !join(new).isEmpty, join(old) != join(new) {
             // "cups." to "mugs.": the mark stays, so it isn't part of the change.
             let (x, y) = (join(old), join(new))
             return x.count > 1 && y.count > 1 && x.last == y.last && x.last!.isPunctuation ? (String(x.dropLast()), String(y.dropLast())) : (x, y)

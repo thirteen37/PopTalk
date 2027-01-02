@@ -27,6 +27,7 @@ import Testing
         #expect(named(text, "the red cup on the shelf.") == ["Put the", "the"])
         #expect(named(text, "Put the red cup on the top shelf.") == ["the", "the top"])
         #expect(named("Wash the cups.", "Wash the mugs.") == ["cups", "mugs"])
+        #expect(named("Put the blue panels up.", "Put the panels blue up.") == ["the blue panels", "the panels blue"])
         #expect(named("Yes yes yes", "Yes yes") == ["yes yes", "yes"])
     }
 

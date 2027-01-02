@@ -27,17 +27,22 @@ public enum EditOffer {
         let around = [String(context.text.suffix(4000)), String(context.ocrText.prefix(3000))].flatMap(words) + terms
         let all = ranked(selection: selection, boosted: boosted, raw: raw, around: around)
         var out = result
-        // Not one that only differs in capitals or marks: that isn't another word.
-        let rest = { (text: String) in Array(all.filter { squash($0.text) != squash(text) }.prefix(2)) }
+        // Each another word: not one that only differs in capitals or marks, and not the same one again for other old words.
+        let rest = { (text: String, to: String?) -> [NearestChange] in
+            var used = Set(all.filter { squash($0.text) == squash(text) }.map { squash($0.to) })
+            used.formUnion(EditCheck.changes(selection, text).map { squash($0.new.joined()) })
+            if let to { used.insert(squash(to)) }
+            return Array(all.filter { squash($0.text) != squash(text) && used.insert(squash($0.to)).inserted }.prefix(2))
+        }
         if let made {
-            out.others = rest(made)
+            out.others = rest(made, nil)
             out.trace.append(StageRecord("others", fired: !out.others.isEmpty, seconds: Date().timeIntervalSince(start)))
             return out
         }
-        if let near = result.nearest { out.others = rest(near.text); return out }
+        if let near = result.nearest { out.others = rest(near.text, near.to); return out }
         let best = all.first ?? saidAgain(boosted, selection: selection)
         out.trace.append(StageRecord("offer", fired: best != nil, seconds: Date().timeIntervalSince(start)))
-        if let best { (out.outcome, out.nearest, out.others) = (.error(Pipeline.notFound), best, rest(best.text)) }
+        if let best { (out.outcome, out.nearest, out.others) = (.error(Pipeline.notFound), best, rest(best.text, best.to)) }
         return out
     }
 
