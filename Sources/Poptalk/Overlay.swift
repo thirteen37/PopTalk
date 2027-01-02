@@ -140,7 +140,7 @@ final class Overlay {
         show(Self.nearestHUD(msg, near, others: others, heard: heard, seconds: seconds), for: seconds)
         Sounds.play(.problem)
         tapAccept = onAccept
-        hidesOnTyping = true
+        (hidesOnTyping, hidesOnKey) = (true, true)
     }
     func showNotice(_ msg: String) { show(Self.noticeHUD(msg), for: 2) }
 
@@ -160,6 +160,8 @@ final class Overlay {
     private var tapUndo: (() -> Void)?
     /// Whether typing in the field hides this state (`userTyped`).
     private var hidesOnTyping = false
+    /// Whether any key typed hides it (`keyTyped`): nothing was inserted, so no field is watched for typing.
+    private var hidesOnKey = false
 
     /// A term learned from the user's typed fix (#86). Stays up while they type; a right-⌥ tap runs `onAccept`,
     /// otherwise it times out.
@@ -193,6 +195,11 @@ final class Overlay {
     /// typing and whose offer they have typed past. Hidden rather than redrawn without its keycaps, which would lie.
     func userTyped() {
         if hidesOnTyping { hide() }
+    }
+
+    /// A key typed in any app while a change is offered: they went on without it.
+    func keyTyped() {
+        if hidesOnKey { hide() }
     }
 
     /// How long an outcome (and its undo and offer) stays up: the "Undo window" setting, read per show.
@@ -238,7 +245,7 @@ final class Overlay {
 
     func hide() {
         hideWork?.cancel()
-        (tapAccept, tapUndo, hidesOnTyping) = (nil, nil, false)
+        (tapAccept, tapUndo, hidesOnTyping, hidesOnKey) = (nil, nil, false, false)
         preview = nil
         fieldRead = false
         sparkles = .init()
@@ -467,7 +474,7 @@ final class Overlay {
 
     private func show(_ hud: HUD, for seconds: TimeInterval?) {
         hideWork?.cancel()
-        (tapAccept, tapUndo, hidesOnTyping) = (nil, nil, false)
+        (tapAccept, tapUndo, hidesOnTyping, hidesOnKey) = (nil, nil, false, false)
         generation += 1
         let view = Capsule.view(hud)
         let size = view.frame.size

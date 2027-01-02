@@ -47,6 +47,7 @@ The installed version is in the menu bar's "About PopTalk", with the copyright a
 | Fix screen-term casing before cleanup | On | | Shown only for an E2B fine-tune adapter. See [casing fix](matching-terms.md#casing-fix-before-cleanup). |
 | Match sound-alike terms (experimental) | Off | | Shown under the casing fix, with it on. See [sound-alike terms](matching-terms.md#sound-alike-terms-experimental). |
 | Show speech model details | Off | | Shown with Best of and MLX. When the recognizers heard different words, the outcome adds a row per place they differ, marks the one picked, and stays up 1.5 times as long (#172). |
+| Ask before an unsure edit | On | | Shows a spoken edit PopTalk isn't sure about for a tap, instead of making it. See [asking before an unsure edit](how-it-works.md#asking-before-an-unsure-edit). |
 | Skip cleanup for clean dictations (experimental) | Off | | Inserts a dictation with no fillers or corrections as heard, without the model. See [skip-cleanup gate](how-it-works.md#skip-cleanup-gate-experimental). |
 | Always show key hints | Off | | Keeps the "⇧ hold for raw" keycap in the recording footer past its three uses (#223). |
 

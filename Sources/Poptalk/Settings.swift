@@ -17,7 +17,7 @@ enum Settings {
             d.removeObject(forKey: "vocabularySync")
         }
         d.register(defaults: ModelSettings.defaults)
-        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault, AudioGate.skipSilentKey: true,
+        d.register(defaults: [OutcomeKeys.undoWindowKey: OutcomeKeys.undoWindowDefault, AudioGate.skipSilentKey: true, EditCheck.key: true,
                             Sounds.key: true])
         ModelSettings.migrate(.standard)
     }
@@ -111,6 +111,7 @@ struct SettingsView: View {
     @AppStorage(DictationFeatures.Key.recaseTerms) private var recaseTerms = true
     @AppStorage(DictationFeatures.Key.skipGate) private var skipGate = false
     @AppStorage(AudioGate.skipSilentKey) private var skipSilent = true
+    @AppStorage(EditCheck.key) private var askUnsure = true
     @AppStorage(HypPick.Key.details) private var speechModelDetails = false
     @AppStorage(DictationFeatures.Key.soundAlikeTerms) private var soundAlikeTerms = false
     @AppStorage(CleanupLevel.key) private var cleanupLevel = CleanupLevel.clean
@@ -344,6 +345,9 @@ struct SettingsView: View {
                     Text("When v2, v3 and Ultra heard different words, the result shows what each heard and which one was picked, and stays up half as long again.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Toggle("Ask before an unsure edit", isOn: $askUnsure)
+                Text("When PopTalk isn't sure a spoken edit is the one you asked for, it shows the change and waits for a tap of \(triggerKey.name) instead of making it.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Skip cleanup for clean dictations (experimental)", isOn: $skipGate)
                 Text("Inserts a punctuated dictation with no fillers or corrections as heard, without the language model.")
                     .font(.footnote).foregroundStyle(.secondary)

@@ -1034,10 +1034,10 @@ struct InstructionRun: Encodable {
 // `alternates` and `raws` (optional): what the other recognizers heard, and all of them without the boost, for `EditPick`
 // and `EditOffer` (`vocabulary` is then the boost terms too). out: {id, action, label, output, modelAction?,
 // fired, seconds, instructions?, picked, offer?, others, vocabulary} (`offer`: the text the nearest-word offer would give; `others`:
-// the texts further taps would; `vocabulary`: whether a word was offered for it). Prints progress only: inputs and outputs are history content.
+// the texts further taps would; `check`: how sure `EditCheck` was, and `checkSeconds` its part of `seconds`; `--check off`: without it; `vocabulary`: whether a word was offered for it). Prints progress only: inputs and outputs are history content.
 if let i = args.firstIndex(of: "--replay-edits") {
     struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String]; var alternates, raws: [String]? }
-    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun?; var picked: Int; var offer: String?; var others: [String]; var vocabulary: Bool }
+    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun?; var picked: Int; var offer: String?; var others: [String]; var vocabulary: Bool; var check: String?; var checkSeconds: Double? }
     guard i + 2 < args.count, let model = opt("--edit-model") else { fail("usage: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
@@ -1063,6 +1063,9 @@ if let i = args.firstIndex(of: "--replay-edits") {
             if r.alternates != nil {
                 res = EditOffer.offered(res, selection: r.selection, boosted: hearings, raw: r.raws ?? [],
                                           context: ScreenSnapshot(text: r.ax, ocrText: r.ocr).redacted(), terms: r.vocabulary)
+                if opt("--check") != "off" {
+                    res = await EditCheck.checked(res, selection: r.selection, heard: hearings, model: model, score: MLXProvider.baseYesNoScore)
+                }
             }
             try? FileManager.default.removeItem(at: dir)
             let (action, label, output): (String, String, String) = switch res.outcome {
@@ -1076,7 +1079,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
                         fired: res.trace.filter(\.fired).map(\.name),
                         seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked.index, offer: res.nearest?.text,
-                        others: res.others.map(\.text), vocabulary: res.vocabularyOffer != nil)
+                        others: res.others.map(\.text), vocabulary: res.vocabularyOffer != nil,
+                        check: res.trace.first { $0.name == "editCheck" }?.note, checkSeconds: res.trace.first { $0.name == "editCheck" }?.seconds)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }

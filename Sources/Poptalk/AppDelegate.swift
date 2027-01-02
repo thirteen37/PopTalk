@@ -107,7 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
-        hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
+        hotkey.onEvent = { [weak self] in
+            self?.conventions.handle($0, $1)
+            // Not a shortcut: ⌘C or a switch to another app isn't typing past the offer.
+            if $0 == .keyDown, $1.flags.isDisjoint(with: [.maskCommand, .maskControl]) { self?.overlay.keyTyped() }
+        }
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
         installHotkeyWhenTrusted()  // also checks permissions
@@ -247,6 +251,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return { model, messages, json, timeout in
             guard ready.contains(model) else { throw Pipeline.ModelLoading() }
             return try await call(model, messages, json, timeout)
+        }
+    }
+
+    private func whenReady(_ score: @escaping Pipeline.YesNoScore) -> Pipeline.YesNoScore {
+        let ready = Set(modelStatus.filter { $0.value == .ready }.keys)
+        return { model, messages in
+            guard ready.contains(model) else { throw Pipeline.ModelLoading() }
+            return try await score(model, messages)
         }
     }
 
@@ -584,6 +596,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let selection = request.selection, !hearings.boosted.isEmpty {
             result = EditOffer.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
                                          context: request.context, terms: store.terms.map(\.text) + boost)
+            if UserDefaults.standard.bool(forKey: EditCheck.key) {
+                result = await EditCheck.checked(result, selection: selection, heard: hearings.boosted, model: models.cleanupModel,
+                                                 score: whenReady(MLXProvider.baseYesNoScore))
+            }
         }
         // #97: a redictation re-says a misheard term; offer it as the edit offers do, the earlier hearing as alias.
         // Nothing when both takes heard it the same; the first qualifying change; the new take is taken as right.

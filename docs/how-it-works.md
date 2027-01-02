@@ -176,6 +176,7 @@ Details (`Pipeline.changeBySound`, `Pipeline.bareCorrection`):
 
 - When no word is found but one comes close, the overlay offers it: "Change “train” to “bus”?". Tap right ⌥ to make the change, or ignore it and nothing changes. The tap works only while the same text is still selected (or the last insert is untouched); undo works as for any edit.
 - When other words were close, the overlay names them: "tap to change it, tap again for “buzz” or “truss”". Each tap puts the next one in place of the last, up to three in all. The same goes for a change that was made while the recognizers heard different words ("tap for “buzz” instead"). Only taps of the trigger key count, so nothing you type is caught, and typing hides the overlay. A word offered for the vocabulary waits until there is no next word.
+- An edit PopTalk isn't sure about is offered the same way instead of made ("Ask before an unsure edit", Settings → Advanced, on by default). See [asking before an unsure edit](#asking-before-an-unsure-edit).
 - Split or joined words count ("any way" for "anyway"), and a word at a sentence start keeps its capital. So does a capitalized name: "change dalvenna to dalvenna" over "run by Dalvena" puts in "Dalvenna", unless Y has capitals of its own ("iPhone") (#220).
 - Words split differently count too, even when the letters differ a little: "range toe" or "fern dales" for a one-word name, "vecks macks" for "Vexmax", one heard word for two spoken ones with the sound at the join blurred (b/d/g/v as p/t/k/f). Both sides need 5+ letters (#218).
 - Words that only point at X are dropped first: "change the Brackwell to …", "change where it says Lumiform to …" (#218).
@@ -438,6 +439,15 @@ Um and uh go at every level.
 
 - History records the resolved level with each request, and the timing log names it.
 - `PoptalkDatagen render` takes an item's `cleanup`, and bench cases can carry one. `PoptalkBench --levels` sends it to a candidate model that isn't marked yet.
+
+### Asking before an unsure edit
+
+Before a spoken edit changes the selection, `EditCheck` works out how sure it is that this is the change you asked for. An unsure one leaves the text as it was and shows the change for a tap of right ⌥, like a nearest word. Typing hides the offer.
+
+- **How sure.** The base model is asked twice, in questions whose answers lean opposite ways, whether this is surely the change that was asked for. Its answer counts as much as how many recognizers heard the new words, and how many words changed. Nothing is trained: the ranks and the limit come from invented edits, and the limit held back 5% of the right ones.
+- **Left alone.** Requests for another wording of the whole text ("make it more formal"), rewrites picked from the menu, and every edit when the model doesn't answer.
+- **Cost.** About 0.1 s per edit checked.
+- **Counts.** With usage history on, each edit's trace has how sure it was (`editCheck`). `scripts/edit-check-counts.zsh` counts the changes made, held back, accepted and ignored, without any text.
 
 ### Skip-cleanup gate (experimental)
 

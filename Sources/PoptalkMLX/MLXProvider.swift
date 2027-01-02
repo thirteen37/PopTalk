@@ -421,7 +421,13 @@ public enum MLXProvider {
     /// `Pipeline.YesNoScore`: the term check's scoring for any question; the fidelity probe (#75 step 2) uses it too.
     /// Its shared head (system message and level text, ~100 tokens) comes from the load's `scores` prefix cache (#42),
     /// stored once a second check repeats it; the term check's is too short to store.
-    public static let yesNoScore: Pipeline.YesNoScore = { model, messages in
+    public static let yesNoScore: Pipeline.YesNoScore = { model, messages in try await answerScore(model, messages) }
+
+    /// The same with the LoRA layers off (`EditCheck`): the base model judges a question it wasn't trained on better. Its
+    /// stored prefix is its own, as no other question opens alike.
+    public static let baseYesNoScore: Pipeline.YesNoScore = { model, messages in try await answerScore(model, messages, base: true) }
+
+    private static func answerScore(_ model: String, _ messages: [ChatMessage], base: Bool = false) async throws -> Double {
         let (container, _, scores, _, _, _) = try await models.container(model)
         let name = (model as NSString).lastPathComponent
         let lm = try await container.prepare(input: input(messages))
@@ -429,6 +435,9 @@ public enum MLXProvider {
         let tokens = lm.text.tokens.asArray(Int.self)
         let (plan, entry, _) = scores.plan(tokens, enabled: PrefixCache.enabled)
         let score = try await container.perform(nonSendable: lm) { context, lm in
+            let off = base ? context.model.namedModules().compactMap { $0.1 as? any LoRALayer } : []
+            for l in off { l.loraEnabled = false }
+            defer { for l in off { l.loraEnabled = true } }
             func ids(_ w: String) -> [Int32] {
                 Array(Set(["", " "].flatMap { p in [w, w.capitalized, w.uppercased()].compactMap {
                     context.tokenizer.encode(text: p + $0, addSpecialTokens: false).first.map(Int32.init)

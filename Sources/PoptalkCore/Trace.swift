@@ -96,5 +96,6 @@ extension Pipeline {
         Rule("nearest", .edit, .parse),
         Rule("offer", .edit, .parse),
         Rule("others", .edit, .parse),
+        Rule("editCheck", .edit, .model),
     ]
 }
