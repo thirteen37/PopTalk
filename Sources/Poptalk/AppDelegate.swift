@@ -107,7 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         onDoubleTap: { [weak self] in self?.tapHint.reset(); self?.overlay.doubleTapped() })
         hotkey.onShift = { [weak self] in self?.shifted() }
         hotkey.onLock = { [weak self] in self?.lockedOn() }
-        hotkey.onEvent = { [weak self] in self?.conventions.handle($0, $1) }
+        hotkey.onEvent = { [weak self] in
+            self?.conventions.handle($0, $1)
+            // Not a shortcut: ⌘C or a switch to another app isn't typing past the offer.
+            if $0 == .keyDown, $1.flags.isDisjoint(with: [.maskCommand, .maskControl]) { self?.overlay.keyTyped() }
+        }
         updateConventionsFront()
         PasteLastKey.install { [weak self] in self?.pasteLast() }
         installHotkeyWhenTrusted()  // also checks permissions
@@ -247,6 +251,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return { model, messages, json, timeout in
             guard ready.contains(model) else { throw Pipeline.ModelLoading() }
             return try await call(model, messages, json, timeout)
+        }
+    }
+
+    private func whenReady(_ score: @escaping Pipeline.YesNoScore) -> Pipeline.YesNoScore {
+        let ready = Set(modelStatus.filter { $0.value == .ready }.keys)
+        return { model, messages in
+            guard ready.contains(model) else { throw Pipeline.ModelLoading() }
+            return try await score(model, messages)
         }
     }
 
@@ -584,6 +596,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let selection = request.selection, !hearings.boosted.isEmpty {
             result = EditOffer.offered(result, selection: selection, boosted: hearings.boosted, raw: hearings.raw,
                                          context: request.context, terms: store.terms.map(\.text) + boost)
+            if UserDefaults.standard.bool(forKey: EditCheck.key) {
+                result = await EditCheck.checked(result, selection: selection, heard: hearings.boosted, model: models.cleanupModel,
+                                                 score: whenReady(MLXProvider.baseYesNoScore))
+            }
         }
         // #97: a redictation re-says a misheard term; offer it as the edit offers do, the earlier hearing as alias.
         // Nothing when both takes heard it the same; the first qualifying change; the new take is taken as right.
@@ -700,7 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .nothing: nothing(result, heard: transcript, retry: Self.retryLast); return "Nothing"
         case .error(let msg):
             guard let near = result.nearest else { overlay.showError(msg, heard: transcript, retry: Self.retryLast); return msg }
-            offerNearest(near, msg, heard: transcript, id: id) { [weak self] fixed in
+            offerNearest(near, others: result.others, msg, heard: transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 return await editInsert(last, with: fixed, transcript: transcript, id: id) != Self.editFailed
             }
@@ -729,16 +745,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Offers the nearest word to an edit that found none. `apply` runs the change; false: it couldn't, and said so.
-    private func offerNearest(_ near: NearestChange, _ msg: String, heard: String, id: UUID,
+    /// `others`: the next best ones, which further taps put in its place (`showOutcome`).
+    private func offerNearest(_ near: NearestChange, others: [NearestChange], _ msg: String, heard: String, id: UUID,
                               apply: @escaping (PipelineResult) async -> Bool) {
-        overlay.showNearest(msg, near, heard: heard) { [weak self] in
+        overlay.showNearest(msg, near, others: others, heard: heard) { [weak self] in
             guard let self, !busy, !recording else { return }
             busy = true
             Task {
                 defer { self.busy = false }
-                guard await apply(PipelineResult(outcome: .replaceSelection(near.text, label: "Corrected"))) else { return }
+                var fixed = PipelineResult(outcome: .replaceSelection(near.text, label: "Corrected"))
+                fixed.others = others
+                guard await apply(fixed) else { return }
                 self.history.append(HistoryEvent(.nearestAccepted, id: id))
             }
+        }
+    }
+
+    /// The next word tapped for: the first of `others` in place of the change just made, the rest left for further taps.
+    private func putNext(_ others: [NearestChange], heard: String, id: UUID) {
+        guard !busy, !recording, let last = lastInsert, last.requestID == id, let next = others.first else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            var result = PipelineResult(outcome: .replaceSelection(next.text.trimmingCharacters(in: .whitespacesAndNewlines), label: "Corrected"))
+            result.others = Array(others.dropFirst())
+            guard await editInsert(last, with: result, transcript: heard, id: id) != Self.editFailed else { return }
+            history.append(HistoryEvent(.nearestAccepted, id: id, text: next.text))
         }
     }
 
@@ -1191,7 +1223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlay.showError(msg, heard: edit?.heard, retry: edit?.retry); return msg
             }
             let pid = targetPID
-            offerNearest(near, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
+            offerNearest(near, others: result.others, msg, heard: raw.request.transcript, id: id) { [weak self] fixed in
                 guard let self else { return false }
                 // Only over the same selection, still there: the paste goes wherever the selection is now.
                 guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
@@ -1301,7 +1333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let store = store
         // A newer outcome replaced the old offer unanswered.
         if let old = pendingOffer { resolveOffer(old, .vocabularyDeclined) }
-        if result.vocabularyOffer != nil {
+        if result.vocabularyOffer != nil, result.others.isEmpty {
             stats.update { $0.offerShown(at: Date()) }
             pendingOffer = id
             DispatchQueue.main.asyncAfter(deadline: .now() + Overlay.outcomeSeconds(candidates) + 0.1) { [weak self] in
@@ -1311,7 +1343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // No undo in a terminal (#79) means the insert had a line break: say so rather than drop the keycap (#184).
         let note = undo == nil ? lastInsert.flatMap { $0.terminal != nil && backspaces($0) == nil ? Self.noTerminalUndo : nil } : nil
         overlay.showOutcome(shown, heard: heard, result: text, before: before, edit: edit, candidates: candidates, note: note,
-                            undo: undo, vocabularyOffer: result.vocabularyOffer) { [weak self] in
+                            undo: undo, vocabularyOffer: result.vocabularyOffer, next: undo == nil ? nil : result.others.first?.to,
+                            onNext: { [weak self] in self?.putNext(result.others, heard: heard, id: id) }) { [weak self] in
             guard let term = result.vocabularyOffer else { return }
             self?.resolveOffer(id, .vocabularyAccepted)
             do { try store.add(term) } catch { self?.overlay.showError("Couldn't save vocabulary"); return }

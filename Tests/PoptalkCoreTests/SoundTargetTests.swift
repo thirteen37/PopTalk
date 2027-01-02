@@ -196,15 +196,24 @@ func bareCorrectionReplacesTheSoundAlike(_ said: String, _ reply: String, _ sele
     #expect(await run(said, over: selection, reply: correct(reply)).outcome == .replaceSelection(expected, label: "Corrected"))
 }
 
-// Not a sound-alike, an inflection, too long to be a correction, or over a short selection: as before.
+// Not a clear enough sound-alike to change unasked: offered, rather than put in place of all the text.
 @Test(arguments: [
-    ("shorter", "shorter", "Please shorten the summary before Friday."),
-    ("summarize", "summarize", "I summarized the notes from the call."),
-    ("Thursday", "Thursday", "The review is on Tuesday at noon."),
-    ("sync the folder now", "sync", "We need to sink the shared folder before lunch."),
-    ("sync", "sync", "sink the files"),
+    ("summarize", "summarized", "I summarized the notes from the call."),
+    ("Thursday", "Tuesday", "The review is on Tuesday at noon."),
+    ("sync", "sink", "sink the files"),
 ])
-func bareCorrectionWithoutAClearSoundAlikeIsUnchanged(_ said: String, _ reply: String, _ selection: String) async {
+func bareCorrectionWithoutAClearSoundAlikeIsOffered(_ said: String, _ from: String, _ selection: String) async {
+    let r = await run(said, over: selection, reply: correct(said))
+    #expect(r.outcome == .error(Pipeline.notFound))
+    #expect(r.nearest?.from == from && r.nearest?.to == said)
+}
+
+// Nothing there sounds like it, or a reply that isn't what was said: as before.
+@Test(arguments: [
+    ("postpone", "postpone", "Please shorten the summary before Friday."),
+    ("sync the folder now", "sync", "We need to sink the shared folder before lunch."),
+])
+func bareCorrectionWithoutASoundAlikeIsUnchanged(_ said: String, _ reply: String, _ selection: String) async {
     #expect(await run(said, over: selection, reply: correct(reply)).outcome == .replaceSelection(reply, label: "Corrected"))
 }
 

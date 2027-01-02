@@ -80,6 +80,7 @@ extension Pipeline {
         Rule("changeAsSaid", .edit, .parse, 233),
         Rule("changeBySound", .edit, .parse, 176, 218),
         Rule("homophone", .edit, .reject),
+        Rule("removeByStep", .edit, .model),
         Rule("editModel", .edit, .model, 54, 145),
         Rule("asksToInsert", .edit, .parse),
         Rule("blankReplacement", .edit, .reject),
@@ -89,9 +90,12 @@ extension Pipeline {
         Rule("echoesInstruction", .edit, .reject, 188),
         Rule("keepsSpelling", .edit, .reject),
         Rule("rewritesRest", .edit, .reject),
+        Rule("partSaidAgain", .edit, .reject),
         Rule("bareReplace", .edit, .repair, 185),
         Rule("insertDedupe", .edit, .repair),
         Rule("nearest", .edit, .parse),
         Rule("offer", .edit, .parse),
+        Rule("others", .edit, .parse),
+        Rule("editCheck", .edit, .model),
     ]
 }

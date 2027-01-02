@@ -86,7 +86,8 @@ public struct HistoryEvent: Codable, Equatable, Sendable {
     /// For a correction or redictation: the request that corrected or repeated it.
     public var by: UUID?
     /// For a typed correction: the user's version of the dictated text (`TypedCorrection.text`). For a vocabulary
-    /// offer accepted after a typed fix (#202): the term, which the request doesn't record.
+    /// offer accepted after a typed fix (#202): the term, which the request doesn't record. For a further word tapped for
+    /// after an edit (`PipelineResult.others`): the text with it.
     public var text: String?
 
     public init(_ type: Kind, id: UUID, at: Date = Date(), by: UUID? = nil, text: String? = nil) {

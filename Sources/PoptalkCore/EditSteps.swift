@@ -68,22 +68,49 @@ extension Pipeline {
     /// Texts longer than this (UTF-16) go straight to the edit model: the adapter saw up to about 200 words.
     static let stepsMaxText = 3000
 
+    /// What the steps model replies to an edit, and its time; nil when it wasn't asked or failed.
+    private func readSteps(_ transcript: String, selection: String) async -> (reply: String?, seconds: Double)? {
+        guard let stepsComplete, (selection as NSString).length <= Self.stepsMaxText else { return nil }
+        let start = Date(), words = (transcript + " " + selection).split(whereSeparator: \.isWhitespace).count
+        let messages = [ChatMessage(role: "system", content: Self.stepsPrompt), ChatMessage(role: "user", content: "Text: \(selection)\nSaid: \(transcript)")]
+        let reply = try? await Self.$replyLimit.withValue(transcript.count * 3 + 80) { try await stepsComplete(cleanupModel, messages, false, 1 + 0.01 * Double(words)) }
+        return (reply, Date().timeIntervalSince(start))
+    }
+
+    /// "Drop the really": an edit no rule settled whose only step removes words that are there once. Code takes them out;
+    /// the edit model often leaves them. Nil for any other edit. `read`: the steps, when they were asked for before.
+    func removeByStep(_ transcript: String, selection: String, read: [EditStep]?, mark: (Bool, Double?, String?) -> Void) async -> PipelineResult? {
+        var steps = read, seconds: Double?
+        if steps == nil {
+            // New text shares no word with the selection, so there is nothing to ask.
+            let there = Set(SpeechMetrics.words(selection))
+            guard SpeechMetrics.words(transcript).contains(where: there.contains), let asked = await readSteps(transcript, selection: selection) else { return nil }
+            (steps, seconds) = (asked.reply.flatMap(EditStep.parse), asked.seconds)
+        }
+        // As long as the selection, it is new text for it that only opens like a removal.
+        guard SpeechMetrics.words(transcript).count < SpeechMetrics.words(selection).count,
+              let step = steps?.first, steps?.count == 1, step.new == nil, step.which == .unsaid || step.which == .all,
+              // Words that were said, not a part the model took "the bit about him" to mean.
+              Self.occurrences(of: step.old, in: transcript) > 0, Self.occurrences(of: step.old, in: selection) == 1, case .text(let text)? = Self.applySteps([step], to: selection), !Self.isBlank(text)
+        else { mark(false, seconds, nil); return nil }
+        mark(true, seconds, nil)
+        return PipelineResult(outcome: .replaceSelection(text, label: "Edited"))
+    }
+
     /// The result of an edit whose steps say which of several places is meant, or change more than one thing; nil, for
     /// the rest of `run`, for any other edit and when the reply doesn't fit the text. A plain "change X to Y" keeps its own path.
-    func editBySteps(_ transcript: String, selection: String, carryOut: (String) async -> String, mark: (Bool, Double?, String?) -> Void) async -> PipelineResult? {
-        guard let stepsComplete, (selection as NSString).length <= Self.stepsMaxText else { return nil }
+    /// `read` gets the steps, for `removeByStep`.
+    func editBySteps(_ transcript: String, selection: String, read: inout [EditStep]?, carryOut: (String) async -> String, mark: (Bool, Double?, String?) -> Void) async -> PipelineResult? {
         // Nothing to ask, so no wait: "replace this with …", X there once with a Y spelled out, or with one too short to
         // hold a second change.
         guard Self.mayNeedSteps(transcript, selection: selection) else { return nil }
         let all = NSRange(location: 0, length: (transcript as NSString).length)
         if Self.replaceWith.firstMatch(in: transcript, range: all) != nil || Self.changeAsSpelled(transcript, selection: selection) != nil { return nil }
         if Self.changeAsSaid(transcript, selection: selection) != nil, let y = Self.changeParts(transcript)?.y, SpeechMetrics.words(y).count <= 3 { return nil }
-        let start = Date(), words = (transcript + " " + selection).split(whereSeparator: \.isWhitespace).count
-        let messages = [ChatMessage(role: "system", content: Self.stepsPrompt), ChatMessage(role: "user", content: "Text: \(selection)\nSaid: \(transcript)")]
-        let reply = try? await Self.$replyLimit.withValue(transcript.count * 3 + 80) { try await stepsComplete(cleanupModel, messages, false, 1 + 0.01 * Double(words)) }
-        let seconds = Date().timeIntervalSince(start)
-        guard let reply else { mark(false, seconds, "failed"); return nil }
+        guard let (answer, seconds) = await readSteps(transcript, selection: selection) else { return nil }
+        guard let reply = answer else { mark(false, seconds, "failed"); return nil }
         guard var steps = EditStep.parse(reply) else { mark(false, seconds, "void"); return nil }
+        read = steps
         guard !steps.isEmpty else { mark(false, seconds, "none"); return nil }
         // "all" of a word there once says no more than "?" does.
         let once = Self.wholeWord(steps[0].old).numberOfMatches(in: selection, range: NSRange(location: 0, length: (selection as NSString).length)) == 1
@@ -197,19 +224,32 @@ extension Pipeline {
         return (range, cased(alone(new, at: range, in: ns), at: range, in: ns))
     }
 
-    /// The place with one space next to it; a word that opened a sentence hands its capital on.
+    /// The place with one space next to it, and with a mark that would be left next to another one ("at six, rain or
+    /// shine, and", "It rained. Bring a coat."); a word that opened a sentence hands its capital on.
     private static func removed(_ place: NSRange, in ns: NSString) -> (range: NSRange, new: String) {
         var range = place
-        let next = NSMaxRange(place) < ns.length ? ns.substring(with: NSRange(location: NSMaxRange(place), length: 1)) : ""
-        if next == " " {
+        func at(_ i: Int) -> String { i >= 0 && i < ns.length ? ns.substring(with: NSRange(location: i, length: 1)) : "" }
+        let ends = [".", "!", "?"], mark = at(NSMaxRange(place))
+        var head = place.location
+        while at(head - 1) == " " { head -= 1 }
+        if (ends + [",", ";", ":"]).contains(mark) {
+            let before = at(head - 1)
+            if before == "," || before == ";" {
+                return (NSRange(location: head - 1, length: NSMaxRange(place) - head + 1), "")
+            } else if ends.contains(before) || head == 0 || before == "\n" {
+                // A whole sentence, or what opened one.
+                range.length += 1
+            }
+        }
+        if at(NSMaxRange(range)) == " " {
             range.length += 1
             let head = ns.substring(to: place.location).trimmingCharacters(in: .whitespacesAndNewlines).last
             if head.map({ ".!?".contains($0) }) ?? true, ns.substring(with: place).first?.isUppercase == true, NSMaxRange(range) < ns.length {
                 let first = ns.rangeOfComposedCharacterSequence(at: NSMaxRange(range))
                 return (NSUnionRange(range, first), ns.substring(with: first).uppercased())
             }
-        } else if place.location > 0, ns.substring(with: NSRange(location: place.location - 1, length: 1)) == " " {
-            range = NSRange(location: place.location - 1, length: place.length + 1)
+        } else if at(place.location - 1) == " " {
+            range = NSRange(location: place.location - 1, length: range.length + 1)
         }
         return (range, "")
     }

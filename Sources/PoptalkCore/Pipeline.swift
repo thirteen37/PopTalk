@@ -69,6 +69,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var asSentence: String?
     /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
     public var nearest: NearestChange?
+    /// The next best changes after `nearest`, or after the change made: a tap puts the next one in its place.
+    public var others: [NearestChange] = []
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
     public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.
@@ -353,7 +355,8 @@ public struct Pipeline: Sendable {
             return PipelineResult(outcome: Self.isBlank(text) ? .nothing : .replaceSelection(cased(text), label: "Replaced"))
         }
         // "Change the third red to blue", "drop the last very": the model says which words, code finds them.
-        let stepped = await editBySteps(transcript, selection: selection, carryOut: carryOut) { mark("editSteps", $0, seconds: $1, note: $2) }
+        var read: [EditStep]?
+        let stepped = await editBySteps(transcript, selection: selection, read: &read, carryOut: carryOut) { mark("editSteps", $0, seconds: $1, note: $2) }
         if let stepped { return stepped }
         // #234: "change X to Y" with Y spelled after the word, spelled with "space", or with how to write it; before
         // `spelledWord`, which would take only the last spelled word ("L E E" of "K A I space L E E").
@@ -427,6 +430,8 @@ public struct Pipeline: Sendable {
         mark("homophone", homophone)
         if homophone { return PipelineResult(outcome: .error(Self.notFound)) }
 
+        if let removed = await removeByStep(transcript, selection: selection, read: read, mark: { mark("removeByStep", $0, seconds: $1, note: $2) }) { return removed }
+
         let messages = Prompts.edit(instruction: utterance, selection: selection, context: r.context, vocabulary: vocabulary.terms, model: editModel)
         let raw: String
         let called = Date()
@@ -491,6 +496,14 @@ public struct Pipeline: Sendable {
             let bareReplace = action == .replace ? Self.bareReplace(text, utterance: utterance, selection: selection) : nil
             mark("bareReplace", bareReplace != nil)
             if let fixed = bareReplace { (action, edit.text) = (.correct, fixed) }
+            // All of the text replaced by what was said, when that is one word of it put right: offered as that change.
+            let part = SpeechMetrics.words(edit.text) == SpeechMetrics.words(utterance) ? EditOffer.partSaidAgain(utterance, selection: selection) : nil
+            mark("partSaidAgain", part != nil)
+            if let part {
+                var res = PipelineResult(outcome: .error(Self.notFound), modelAction: edit.action.rawValue)
+                res.nearest = part
+                return res
+            }
         }
         // New text said over the selection takes the selection's looks. Called `correct`, it may be a name put right, so
         // it only loses the period the recognizer added.
