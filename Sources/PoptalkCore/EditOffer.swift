@@ -2,7 +2,8 @@ import Foundation
 
 /// The change offered when an edit gives up ("change X to Y" with X not found, or Y heard as X), from what every
 /// recognizer heard and the words around. Only ever offered, never applied. No model; the weights were fitted on past
-/// edits (training/edit_choices). One change, not a list: wherever a past edit's wanted change was ranked, it was first.
+/// edits (training/edit_choices). The best change is offered, and the next two are a tap away: no untrained model told them
+/// apart better than this order.
 public enum EditOffer {
     /// The four best old words are combined with every new one.
     private static let olds = 4
@@ -12,19 +13,38 @@ public enum EditOffer {
         static let newSaid = 0.86, newBoosted = 0.86, newClosest = 0.06, newMean = 0.14, newAround = 0.74, newSameLetters = 0.5
     }
 
-    /// `result` with `nearest` set when it is an edit that gave up on a change of words and has none; as it was
-    /// otherwise. `boosted`: what each recognizer heard; `raw`: the same without the vocabulary boost. `terms`: saved
-    /// vocabulary and boost terms.
+    /// `result` with `nearest` set when it is an edit that gave up on a change of words and has none, and `others`: the
+    /// next best changes after it, or after a change that was made while the recognizers heard different words.
+    /// `boosted`: what each recognizer heard; `raw`: the same without the vocabulary boost. `terms`: saved vocabulary
+    /// and boost terms.
     public static func offered(_ result: PipelineResult, selection: String, boosted: [String], raw: [String], context: ScreenSnapshot,
                                terms: [String]) -> PipelineResult {
-        guard result.nearest == nil, [.error(Pipeline.notFound), .nothing].contains(result.outcome), !selection.isEmpty else { return result }
+        let gaveUp = [.error(Pipeline.notFound), .nothing].contains(result.outcome)
+        var made: String?
+        if case .replaceSelection(let text, _) = result.outcome, !result.asHeard, differ(boosted, selection: selection) { made = text }
+        guard gaveUp || made != nil, !selection.isEmpty else { return result }
         let start = Date()
         let around = [String(context.text.suffix(4000)), String(context.ocrText.prefix(3000))].flatMap(words) + terms
-        let best = ranked(selection: selection, boosted: boosted, raw: raw, around: around).first ?? saidAgain(boosted, selection: selection)
+        let all = ranked(selection: selection, boosted: boosted, raw: raw, around: around)
         var out = result
+        // Not one that only differs in capitals or marks: that isn't another word.
+        let rest = { (text: String) in Array(all.filter { squash($0.text) != squash(text) }.prefix(2)) }
+        if let made {
+            out.others = rest(made)
+            out.trace.append(StageRecord("others", fired: !out.others.isEmpty, seconds: Date().timeIntervalSince(start)))
+            return out
+        }
+        if let near = result.nearest { out.others = rest(near.text); return out }
+        let best = all.first ?? saidAgain(boosted, selection: selection)
         out.trace.append(StageRecord("offer", fired: best != nil, seconds: Date().timeIntervalSince(start)))
-        if let best { (out.outcome, out.nearest) = (.error(Pipeline.notFound), best) }
+        if let best { (out.outcome, out.nearest, out.others) = (.error(Pipeline.notFound), best, rest(best.text)) }
         return out
+    }
+
+    /// Whether the recognizers heard different new words in a "change X to Y", or not all heard one.
+    private static func differ(_ heard: [String], selection: String) -> Bool {
+        let ys = heard.map { Pipeline.spokenChange(Pipeline.editSaid($0, selection: selection)).map { squash($0.y) } }
+        return Set(ys).count > 1
     }
 
     /// The selection said again instead of an instruction, to fix a word in it: the hearing nearly the same as the

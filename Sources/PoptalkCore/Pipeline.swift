@@ -69,6 +69,8 @@ public struct PipelineResult: Equatable, Sendable {
     public var asSentence: String?
     /// With a `Pipeline.notFound` error: the closest word there and the change it would make, to offer.
     public var nearest: NearestChange?
+    /// The next best changes after `nearest`, or after the change made: a tap puts the next one in its place.
+    public var others: [NearestChange] = []
     /// The history lexicon terms (#206) the cleanup prompt listed after saved vocabulary (replay counts).
     public var lexicon: [String] = []
     /// The stages and rules this request reached, in order (#182): names, whether each fired, seconds. No text.

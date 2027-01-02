@@ -95,5 +95,6 @@ extension Pipeline {
         Rule("insertDedupe", .edit, .repair),
         Rule("nearest", .edit, .parse),
         Rule("offer", .edit, .parse),
+        Rule("others", .edit, .parse),
     ]
 }

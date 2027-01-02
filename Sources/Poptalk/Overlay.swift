@@ -135,9 +135,9 @@ final class Overlay {
         Sounds.play(.problem)
     }
     /// An edit that found no word, with the nearest one offered: a right-⌥ tap runs `onAccept`, otherwise it times out.
-    func showNearest(_ msg: String, _ near: NearestChange, heard: String, onAccept: @escaping () -> Void) {
+    func showNearest(_ msg: String, _ near: NearestChange, others: [NearestChange] = [], heard: String, onAccept: @escaping () -> Void) {
         let seconds = max(Self.outcomeSeconds, 6)
-        show(Self.nearestHUD(msg, near, heard: heard, seconds: seconds), for: seconds)
+        show(Self.nearestHUD(msg, near, others: others, heard: heard, seconds: seconds), for: seconds)
         Sounds.play(.problem)
         tapAccept = onAccept
         hidesOnTyping = true
@@ -208,10 +208,10 @@ final class Overlay {
     /// `note`: after the label, e.g. why there's no undo.
     func showOutcome(_ text: String, heard: String? = nil, result: String? = nil, before: String? = nil, edit: Bool = false,
                      candidates: [HypCandidate] = [], note: String? = nil,
-                     undo: (() async -> Bool)?, vocabularyOffer: VocabTerm?, onAccept: @escaping () -> Void) {
+                     undo: (() async -> Bool)?, vocabularyOffer: VocabTerm?, next: String? = nil, onNext: @escaping () -> Void = {}, onAccept: @escaping () -> Void) {
         let seconds = Self.outcomeSeconds(candidates), groups = HypPick.groups(candidates)
         var card = Self.outcomeHUD(text, heard: heard, result: result, before: before, edit: edit, candidates: groups,
-                                   note: note, undo: undo != nil, vocabulary: vocabularyOffer?.text, strip: statusStrip(), seconds: seconds)
+                                   note: note, undo: undo != nil, vocabulary: next == nil ? vocabularyOffer?.text : nil, next: next, strip: statusStrip(), seconds: seconds)
         card.timerStart = CACurrentMediaTime()
         show(card, for: seconds)
         Sounds.play(.done)
@@ -219,7 +219,7 @@ final class Overlay {
         let diff = edit && !(before ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let read = OutcomeKeys.readTime(window: seconds, detailed: diff || !groups.isEmpty) {
             let g = generation
-            let pill = Self.compactHUD(card, label: text, undo: undo != nil, vocabulary: vocabularyOffer != nil)
+            let pill = Self.compactHUD(card, label: text, undo: undo != nil, vocabulary: next == nil && vocabularyOffer != nil, next: next)
             DispatchQueue.main.asyncAfter(deadline: .now() + read) { [weak self] in
                 guard let self, self.generation == g else { return }
                 self.compact(pill)
@@ -229,7 +229,8 @@ final class Overlay {
         tapUndo = undo.map { undo in
             { [weak self] () -> Void in Task { if await undo() { self?.show(Self.confirmHUD("Undone"), for: 1) } } }
         }
-        tapAccept = vocabularyOffer.map { offer in
+        // Another word may still take this one's place, so it isn't offered for the vocabulary yet.
+        tapAccept = next != nil ? onNext : vocabularyOffer.map { offer in
             { [weak self] in onAccept(); self?.show(Self.confirmHUD("Added “\(offer.text)”"), for: 1.5) }
         }
         hidesOnTyping = true
@@ -330,10 +331,11 @@ final class Overlay {
         return h
     }
 
-    static func nearestHUD(_ msg: String, _ near: NearestChange, heard: String, seconds: TimeInterval) -> HUD {
+    static func nearestHUD(_ msg: String, _ near: NearestChange, others: [NearestChange] = [], heard: String, seconds: TimeInterval) -> HUD {
         var h = errorHUD(msg + ".", heard: heard)
         h.main = "Change “\(near.from)” to “\(near.to)”?"
-        (h.keys, h.timer) = ([(triggerCap, "tap to change it")], seconds)
+        let next = others.map { "“\($0.to)”" }.joined(separator: " or ")
+        (h.keys, h.timer) = ([(triggerCap, others.isEmpty ? "tap to change it" : "tap to change it, tap again for \(next)")], seconds)
         return h
     }
 
@@ -356,7 +358,7 @@ final class Overlay {
     /// new text with the old words struck through in place when it keeps most of them, else before and after. No
     /// result: a raw insert's cleanup ("Cleaned up").
     static func outcomeHUD(_ text: String, heard: String?, result: String?, before: String? = nil, edit: Bool, candidates: [PickGroup] = [],
-                           note: String? = nil, undo: Bool, vocabulary: String?, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
+                           note: String? = nil, undo: Bool, vocabulary: String?, next: String? = nil, strip: [StatusBadge], seconds: TimeInterval) -> HUD {
         let r = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let said = heard?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var h = HUD(glyph: .symbol("checkmark"), tint: Brand.accent, label: note.map { "\(text) · \($0)" } ?? text, strip: strip)
@@ -381,14 +383,15 @@ final class Overlay {
             }
         }
         if undo { h.keys.append((triggerCap, "double-tap to undo")) }
+        if let next { h.keys.append((triggerCap, "tap for “\(next)” instead")) }
         if let v = vocabulary { h.keys.append((triggerCap, "tap to add “\(v)” to vocabulary")) }
-        if undo || vocabulary != nil { h.timer = seconds }
+        if undo || vocabulary != nil || next != nil { h.timer = seconds }
         return h
     }
 
     /// The pill an outcome shrinks to (#205): `card`'s glyph and bar, `label` and one hint (`Capsule.pill`).
-    static func compactHUD(_ card: HUD, label: String, undo: Bool, vocabulary: Bool) -> HUD {
-        var h = HUD(glyph: card.glyph, tint: card.tint, note: vocabulary ? "tap to add" : undo ? "\(TriggerKey.current(.standard).doubleTap) undo" : nil, label: label)
+    static func compactHUD(_ card: HUD, label: String, undo: Bool, vocabulary: Bool, next: String? = nil) -> HUD {
+        var h = HUD(glyph: card.glyph, tint: card.tint, note: next != nil ? "tap for “\(next!)”" : vocabulary ? "tap to add" : undo ? "\(TriggerKey.current(.standard).doubleTap) undo" : nil, label: label)
         (h.timer, h.timerStart) = (card.timer, card.timerStart)
         return h
     }

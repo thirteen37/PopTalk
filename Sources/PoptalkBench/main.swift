@@ -1033,10 +1033,11 @@ struct InstructionRun: Encodable {
 // the last insert) through Pipeline again. in: {id, transcript, selection, app, window, ax, ocr, vocabulary} per line;
 // `alternates` and `raws` (optional): what the other recognizers heard, and all of them without the boost, for `EditPick`
 // and `EditOffer` (`vocabulary` is then the boost terms too). out: {id, action, label, output, modelAction?,
-// fired, seconds, instructions?, picked, offer?} (`offer`: the text the nearest-word offer would give). Prints progress only: inputs and outputs are history content.
+// fired, seconds, instructions?, picked, offer?, others, vocabulary} (`offer`: the text the nearest-word offer would give; `others`:
+// the texts further taps would; `vocabulary`: whether a word was offered for it). Prints progress only: inputs and outputs are history content.
 if let i = args.firstIndex(of: "--replay-edits") {
     struct In: Decodable { var id, transcript, selection, app, window, ax, ocr: String; var vocabulary: [String]; var alternates, raws: [String]? }
-    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun?; var picked: Int; var offer: String? }
+    struct Out: Encodable { var id, action, label, output: String; var modelAction: String?; var fired: [String]; var seconds: Double; var instructions: InstructionRun?; var picked: Int; var offer: String?; var others: [String]; var vocabulary: Bool }
     guard i + 2 < args.count, let model = opt("--edit-model") else { fail("usage: PoptalkBench --replay-edits in.jsonl out.jsonl --edit-model ID") }
     do {
         let lines = try String(contentsOfFile: args[i + 1], encoding: .utf8).split(separator: "\n")
@@ -1074,7 +1075,8 @@ if let i = args.firstIndex(of: "--replay-edits") {
             }
             let o = Out(id: r.id, action: action, label: label, output: output, modelAction: res.modelAction,
                         fired: res.trace.filter(\.fired).map(\.name),
-                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked.index, offer: res.nearest?.text)
+                        seconds: Date().timeIntervalSince(t), instructions: InstructionRun(res.trace), picked: picked.index, offer: res.nearest?.text,
+                        others: res.others.map(\.text), vocabulary: res.vocabularyOffer != nil)
             try out.write(contentsOf: JSONEncoder().encode(o) + Data([0x0A]))
             if (n + 1) % 25 == 0 { print("\(n + 1)/\(lines.count) \(Int(Date().timeIntervalSince(start)))s") }
         }

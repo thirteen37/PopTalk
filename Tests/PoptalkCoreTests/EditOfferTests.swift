@@ -51,3 +51,25 @@ private func offered(_ heard: [String], over selection: String, screen: String =
     #expect(offered(["we could go to the beach instead"], over: text, outcome: .nothing).nearest == nil)
     #expect(offered(["a cat"], over: "The cat.", outcome: .nothing).nearest == nil)
 }
+
+@Test func theNextBestChangesFollowTheFirst() {
+    let heard = ["change dolly to tolly", "change dolly to nolly", "change dolly to tolly"]
+    let r = offered(heard, over: "Ask Dollie about it.")
+    #expect(r.nearest?.to == "tolly")
+    #expect(r.others.first?.text == "Ask Nolly about it." && r.others.count <= 2)
+    // After a change that was made: only when the recognizers heard different words, and never the same words again.
+    let made = Outcome.replaceSelection("Ask Tolly about it.", label: "Corrected")
+    let after = offered(heard, over: "Ask Dollie about it.", outcome: made)
+    #expect(after.outcome == made && after.nearest == nil)
+    #expect(after.others.first?.text == "Ask Nolly about it.")
+    #expect(!after.others.contains { $0.text == "Ask Tolly about it." })
+    #expect(offered(["change dolly to tolly", "change Dolly to Tolly."], over: "Ask Dollie about it.", outcome: made).others.isEmpty)
+}
+
+@Test func aPartSaidAgainIsThatChange() {
+    let text = "Print the planter with a draft underneath so it sticks."
+    #expect(EditOffer.partSaidAgain("Raft.", selection: text)?.text == "Print the planter with a raft underneath so it sticks.")
+    #expect(EditOffer.partSaidAgain("Let's talk tomorrow.", selection: text) == nil)  // new text for the selection
+    #expect(EditOffer.partSaidAgain("Draft", selection: text) == nil)
+    #expect(EditOffer.partSaidAgain("Raft", selection: "draft") == nil)
+}
